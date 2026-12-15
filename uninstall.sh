@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# rex-ssh uninstaller.
+#
+# Usage:
+#   ./uninstall.sh           remove plugin code/binaries and config markers;
+#                            keep data directory and keyring credentials
+#   ./uninstall.sh --purge   also remove keyring entries, data directory and backups
+
+set -euo pipefail
+
+PURGE=0
+for arg in "$@"; do
+  case "$arg" in
+    --purge) PURGE=1 ;;
+    -h|--help)
+      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      echo "uninstall.sh: unknown argument: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
+info() { printf '==> %s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+
+HOME_DIR="${HOME:?HOME is not set}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME_DIR/.config}"
+DATA_HOME="${XDG_DATA_HOME:-$HOME_DIR/.local/share}"
+if [ -n "${REX_CONFIG:-}" ]; then
+  case "$REX_CONFIG" in
+    *.lua) REX_CONFIG_DIR="$(dirname "$REX_CONFIG")" ;;
+    *) REX_CONFIG_DIR="$REX_CONFIG" ;;
+  esac
+else
+  REX_CONFIG_DIR="$CONFIG_HOME/rex"
+fi
+CODE_DIR="${REX_SSH_CODE_DIR:-$REX_CONFIG_DIR/rex-ssh}"
+DATA_DIR="${REX_SSH_DATA_DIR:-$DATA_HOME/rex-ssh}"
+BIN_PATH="${REX_SSH_BIN:-$HOME_DIR/.local/bin/rex-ssh}"
+ASKPASS_PATH="${REX_SSH_ASKPASS:-$(dirname "$BIN_PATH")/rex-ssh-askpass}"
+SSH_DIR="${REX_SSH_SSH_DIR:-$HOME_DIR/.ssh}"
+SSH_CONFIG="${REX_SSH_SSH_CONFIG:-$SSH_DIR/config}"
+INIT_LUA="${REX_SSH_INIT_LUA:-$REX_CONFIG_DIR/init.lua}"
+
+remove_markers_fallback() {
+  command -v python3 >/dev/null 2>&1 || { warn "python3 not found; clean up $SSH_CONFIG and $INIT_LUA manually"; return; }
+  SSH_CONFIG="$SSH_CONFIG" INIT_LUA="$INIT_LUA" python3 - <<'PY'
+import os
+from pathlib import Path
+
+def strip_markers(path_str, start, end, resave=True):
+    path = Path(os.path.expanduser(path_str))
+    if not path.exists():
+        return
+    target = path.resolve()
+    try:
+        text = target.read_text()
+    except OSError as e:
+        print(f"warning: cannot read {target}: {e}", file=os.sys.stderr)
+        return
+    lines = text.splitlines(keepends=True)
+    out = []
+    skipping = False
+    found = False
+    for line in lines:
+        s = line.strip()
+        if s == start:
+            skipping = True
+            found = True
+            continue
+        if s == end:
+            skipping = False
+            continue
+        if not skipping:
+            out.append(line)
+    if not found:
+        return
+    new = "".join(out)
+    if resave:
+        while "\n\n\n" in new:
+            new = new.replace("\n\n\n", "\n\n")
+    mode = target.stat().st_mode & 0o777
+    tmp = target.with_name(f".{target.name}.rex-ssh-tmp")
+    tmp.write_text(new)
+    os.chmod(tmp, mode)
+    os.replace(tmp, target)
+
+strip_markers(SSH_CONFIG, "# >>> rex-ssh managed include >>>", "# <<< rex-ssh managed include <<<", resave=False)
+strip_markers(INIT_LUA, "-- >>> rex-ssh managed load >>>", "-- <<< rex-ssh managed load <<<", resave=True)
+PY
+}
+
+purge_keyring_fallback() {
+  local hosts_file="$DATA_DIR/hosts.json"
+  [ -f "$hosts_file" ] || return 0
+  command -v python3 >/dev/null 2>&1 || { warn "python3 not found; remove keyring entries manually (service rex-ssh)"; return; }
+  if ! command -v secret-tool >/dev/null 2>&1; then
+    warn "secret-tool not found; remove keyring entries manually (service rex-ssh)"
+    return
+  fi
+  local ids
+  ids="$(python3 - "$hosts_file" <<'PY'
+import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+except Exception:
+    data = {}
+ids = []
+hosts = data.get("hosts") or {}
+if isinstance(hosts, dict):
+    ids.extend(hosts.keys())
+ids.extend(data.get("pending_cleanup") or [])
+for i in sorted(set(ids)):
+    print(i)
+PY
+)"
+  local id kind
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    for kind in password passphrase; do
+      secret-tool clear service rex-ssh username "host:${id}:${kind}" 2>/dev/null || true
+    done
+  done <<< "$ids"
+}
+
+if [ -x "$BIN_PATH" ] || [ -f "$BIN_PATH" ]; then
+  info "remove config markers with $BIN_PATH uninit"
+  if [ "$PURGE" = "1" ]; then
+    "$BIN_PATH" uninit --purge || warn "uninit --purge reported errors"
+  else
+    "$BIN_PATH" uninit || warn "uninit reported errors"
+  fi
+else
+  info "remove config markers (binary not found; fallback)"
+  remove_markers_fallback
+  if [ "$PURGE" = "1" ]; then
+    purge_keyring_fallback
+    rm -rf "$DATA_DIR"
+  fi
+fi
+
+info "remove plugin code and binaries"
+rm -rf "$CODE_DIR"
+rm -f "$BIN_PATH" "$ASKPASS_PATH"
+rm -f "${BIN_PATH}.tmp."*
+
+if [ "${REX_SSH_NO_RELOAD:-0}" != "1" ] && command -v rex >/dev/null 2>&1; then
+  if rex config check >/dev/null 2>&1; then
+    rex config reload >/dev/null 2>&1 || true
+  fi
+fi
+
+if [ "$PURGE" = "1" ]; then
+  info "rex-ssh removed (data directory and keyring entries purged)"
+else
+  info "rex-ssh removed"
+  printf 'Preserved data directory: %s\n' "$DATA_DIR"
+  printf 'Preserved keyring credentials (service rex-ssh).\n'
+  printf 'Run uninstall.sh --purge to remove them.\n'
+fi

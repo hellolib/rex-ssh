@@ -1,0 +1,112 @@
+use crate::model::{EffectiveSettings, SettingsPatch};
+use crate::paths::Paths;
+use crate::storage::load_settings_patch;
+
+#[derive(Debug, Clone)]
+pub struct ResolvedSettings {
+    pub setup: SettingsPatch,
+    pub file: SettingsPatch,
+    pub effective: EffectiveSettings,
+}
+
+impl ResolvedSettings {
+    pub fn load(paths: &Paths, setup: SettingsPatch) -> Result<Self, String> {
+        let file = load_settings_patch(paths)?;
+        let mut effective = EffectiveSettings::default();
+        effective.apply(&setup)?;
+        effective.apply(&file)?;
+        Ok(Self {
+            setup,
+            file,
+            effective,
+        })
+    }
+
+    pub fn source_label(&self, field: &str) -> &'static str {
+        let file_set = match field {
+            "panel_layout" => self.file.panel_layout.is_some(),
+            "panel_ratio" => self.file.panel_ratio.is_some(),
+            "open_mode" => self.file.open_mode.is_some(),
+            "tab_session" => self.file.tab_session.is_some(),
+            _ => false,
+        };
+        if file_set {
+            return "settings.json";
+        }
+        let setup_set = match field {
+            "panel_layout" => self.setup.panel_layout.is_some(),
+            "panel_ratio" => self.setup.panel_ratio.is_some(),
+            "open_mode" => self.setup.open_mode.is_some(),
+            "tab_session" => self.setup.tab_session.is_some(),
+            _ => false,
+        };
+        if setup_set {
+            return "setup";
+        }
+        "default"
+    }
+}
+
+pub fn setup_patch_from_env() -> SettingsPatch {
+    std::env::var("REX_SSH_SETUP")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .and_then(|s| serde_json::from_str::<SettingsPatch>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn parse_setup_json(raw: Option<&str>) -> Result<SettingsPatch, String> {
+    match raw {
+        None => Ok(SettingsPatch::default()),
+        Some(s) if s.trim().is_empty() => Ok(SettingsPatch::default()),
+        Some(s) => serde_json::from_str(s).map_err(|e| format!("invalid setup JSON: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn precedence_default_setup_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let vars = vec![
+            ("HOME".into(), dir.path().to_string_lossy().into_owned()),
+            ("REX_SSH_DATA_DIR".into(), dir.path().join("data").to_string_lossy().into_owned()),
+        ];
+        let paths = Paths::resolve(&vars);
+        let setup = SettingsPatch {
+            panel_layout: Some("overlay".into()),
+            panel_ratio: Some(0.3),
+            ..Default::default()
+        };
+        let resolved = ResolvedSettings::load(&paths, setup).unwrap();
+        assert_eq!(resolved.effective.panel_layout, "overlay");
+        assert_eq!(resolved.source_label("panel_layout"), "setup");
+        assert_eq!(resolved.source_label("open_mode"), "default");
+
+        crate::storage::save_settings_patch(
+            &paths,
+            &SettingsPatch {
+                open_mode: Some("session".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let resolved = ResolvedSettings::load(&paths, SettingsPatch::default()).unwrap();
+        assert_eq!(resolved.effective.open_mode, "session");
+        assert_eq!(resolved.source_label("open_mode"), "settings.json");
+        assert_eq!(resolved.effective.panel_layout, "sidecar");
+    }
+
+    #[test]
+    fn invalid_settings_rejected() {
+        let mut e = EffectiveSettings::default();
+        assert!(e
+            .apply(&SettingsPatch {
+                panel_ratio: Some(1.5),
+                ..Default::default()
+            })
+            .is_err());
+    }
+}

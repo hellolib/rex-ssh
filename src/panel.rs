@@ -1,0 +1,3108 @@
+use crate::external::ExternalHost;
+use crate::keyring_store::{self, CredentialKind, KeyringStatus};
+use crate::model::{
+    CredentialsState, HostRecord, RecentEntry, RecentFile, SettingsPatch,
+};
+use crate::paths::Paths;
+use crate::service::{self, SaveError};
+use crate::settings::{self, ResolvedSettings};
+use crate::ssh::{self, TestResult};
+use crate::storage;
+use crate::validation;
+use crossterm::cursor::Show;
+use crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, MouseButton, MouseEventKind,
+};
+use crossterm::execute;
+use crossterm::terminal::{
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+};
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span, Text};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::{Frame, Terminal};
+use std::collections::{BTreeMap, HashSet};
+use std::io::{self, BufRead, BufReader, IsTerminal, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+use unicode_width::UnicodeWidthStr;
+
+static STOP_FLAG: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn handle_signal(_sig: libc::c_int) {
+    STOP_FLAG.store(true, Ordering::SeqCst);
+}
+
+/* ------------------------------------------------------------------ */
+/* Bridge client                                                       */
+/* ------------------------------------------------------------------ */
+
+struct BridgeClient {
+    socket: PathBuf,
+    reader: Option<BufReader<UnixStream>>,
+    next_id: u64,
+}
+
+impl BridgeClient {
+    fn new(socket: &str) -> Self {
+        Self {
+            socket: PathBuf::from(socket),
+            reader: None,
+            next_id: 1,
+        }
+    }
+
+    fn connect(&mut self) -> Result<(), String> {
+        let mut last_err = String::new();
+        for attempt in 0..20 {
+            match UnixStream::connect(&self.socket) {
+                Ok(stream) => {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                    self.reader = Some(BufReader::new(stream));
+                    return Ok(());
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                    if attempt < 19 {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            }
+        }
+        Err(format!("bridge 未就绪: {last_err}"))
+    }
+
+    fn call(&mut self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+        if self.reader.is_none() {
+            self.connect()?;
+        }
+        let id = format!("panel-{}", self.next_id);
+        self.next_id += 1;
+        let req = serde_json::json!({"id": id, "method": method, "params": params});
+        let line = format!("{}\n", req);
+        let result = (|| -> Result<serde_json::Value, String> {
+            let reader = self.reader.as_mut().ok_or_else(|| "bridge not connected".to_string())?;
+            reader
+                .get_mut()
+                .write_all(line.as_bytes())
+                .map_err(|e| format!("bridge write failed: {e}"))?;
+            reader
+                .get_mut()
+                .flush()
+                .map_err(|e| format!("bridge flush failed: {e}"))?;
+            for _ in 0..8 {
+                let mut resp_line = String::new();
+                let n = reader
+                    .read_line(&mut resp_line)
+                    .map_err(|e| format!("bridge read failed: {e}"))?;
+                if n == 0 {
+                    return Err("bridge 连接已关闭".to_string());
+                }
+                let parsed: serde_json::Value = match serde_json::from_str(resp_line.trim()) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+                if parsed.get("id").and_then(|v| v.as_str()) != Some(id.as_str()) {
+                    continue;
+                }
+                if parsed.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                    return Ok(parsed.get("result").cloned().unwrap_or(serde_json::Value::Null));
+                }
+                let err = parsed
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("bridge request failed")
+                    .to_string();
+                return Err(err);
+            }
+            Err("bridge response id mismatch".to_string())
+        })();
+        if result.is_err() {
+            self.reader = None;
+        }
+        result
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Data / UI state                                                     */
+/* ------------------------------------------------------------------ */
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewKind {
+    All,
+    Favorites,
+    Recent,
+}
+
+impl ViewKind {
+    fn label(self) -> &'static str {
+        match self {
+            ViewKind::All => "All",
+            ViewKind::Favorites => "Favorites",
+            ViewKind::Recent => "Recent",
+        }
+    }
+    fn next(self) -> Self {
+        match self {
+            ViewKind::All => ViewKind::Favorites,
+            ViewKind::Favorites => ViewKind::Recent,
+            ViewKind::Recent => ViewKind::All,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SourceFilter {
+    All,
+    Managed,
+    External,
+}
+
+impl SourceFilter {
+    fn label(self) -> &'static str {
+        match self {
+            SourceFilter::All => "全部",
+            SourceFilter::Managed => "受管",
+            SourceFilter::External => "外部",
+        }
+    }
+    fn next(self) -> Self {
+        match self {
+            SourceFilter::All => SourceFilter::Managed,
+            SourceFilter::Managed => SourceFilter::External,
+            SourceFilter::External => SourceFilter::All,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct RowItem {
+    id: String,
+    alias: String,
+    hostname: String,
+    user: Option<String>,
+    port: Option<u16>,
+    group: Option<String>,
+    tags: Vec<String>,
+    favorite: bool,
+    notes: String,
+    managed: bool,
+    source_label: String,
+    credentials: CredentialsState,
+    target: String,
+    recent: Option<RecentEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Btn {
+    ViewAll,
+    ViewFav,
+    ViewRecent,
+    GroupCycle,
+    SourceCycle,
+    Search,
+    Connect,
+    Jump,
+    New,
+    Edit,
+    Copy,
+    Delete,
+    Layout,
+    Settings,
+    Help,
+    Close,
+    FormSave,
+    FormTest,
+    FormCancel,
+    SettingsSave,
+    SettingsReset,
+    SettingsCancel,
+    DeleteConfirm,
+    DeleteCancel,
+    ConflictBack,
+    ConflictRename,
+    ConflictCopy,
+    DirtyDiscard,
+    DirtyCancel,
+    MessageOk,
+    HelpClose,
+}
+
+#[derive(Debug, Clone)]
+enum HitAction {
+    Row(usize),
+    Button(Btn),
+}
+
+#[derive(Debug, Clone)]
+struct Toast {
+    message: String,
+    level: ToastLevel,
+    expires: Instant,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ToastLevel {
+    Info,
+    Ok,
+    Warn,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+struct FormState {
+    existing_id: Option<String>,
+    alias: String,
+    hostname: String,
+    user: String,
+    port: String,
+    identity_file: String,
+    proxy_jump: String,
+    group: String,
+    tags: String,
+    notes: String,
+    extra_options: String,
+    favorite: bool,
+    password: String,
+    passphrase: String,
+    clear_password: bool,
+    clear_passphrase: bool,
+    credentials_initial: CredentialsState,
+    keyring_available: bool,
+    focus: usize,
+    error: Option<String>,
+    testing: bool,
+    initial_snapshot: String,
+}
+
+const F_ALIAS: usize = 0;
+const F_HOSTNAME: usize = 1;
+const F_USER: usize = 2;
+const F_PORT: usize = 3;
+const F_IDENTITY: usize = 4;
+const F_PROXY: usize = 5;
+const F_GROUP: usize = 6;
+const F_TAGS: usize = 7;
+const F_NOTES: usize = 8;
+const F_EXTRA: usize = 9;
+const F_FAVORITE: usize = 10;
+const F_PASSWORD: usize = 11;
+const F_PASSPHRASE: usize = 12;
+const F_CLEAR_PWD: usize = 13;
+const F_CLEAR_PASS: usize = 14;
+const FIELD_COUNT: usize = 15;
+const BTN_SAVE: usize = 15;
+const BTN_TEST: usize = 16;
+const BTN_CANCEL: usize = 17;
+const FORM_ITEMS: usize = 18;
+
+fn form_snapshot(f: &FormState) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        f.alias,
+        f.hostname,
+        f.user,
+        f.port,
+        f.identity_file,
+        f.proxy_jump,
+        f.group,
+        f.tags,
+        f.notes,
+        f.extra_options,
+        f.favorite,
+        f.password.len(),
+        f.passphrase.len(),
+        f.clear_password,
+        f.clear_passphrase,
+        f.existing_id.as_deref().unwrap_or("")
+    )
+}
+
+impl FormState {
+    fn new_blank(group: Option<String>, keyring_available: bool) -> Self {
+        let mut f = Self {
+            existing_id: None,
+            alias: String::new(),
+            hostname: String::new(),
+            user: String::new(),
+            port: String::new(),
+            identity_file: String::new(),
+            proxy_jump: String::new(),
+            group: group.unwrap_or_default(),
+            tags: String::new(),
+            notes: String::new(),
+            extra_options: String::new(),
+            favorite: false,
+            password: String::new(),
+            passphrase: String::new(),
+            clear_password: false,
+            clear_passphrase: false,
+            credentials_initial: CredentialsState::default(),
+            keyring_available,
+            focus: 0,
+            error: None,
+            testing: false,
+            initial_snapshot: String::new(),
+        };
+        f.initial_snapshot = form_snapshot(&f);
+        f
+    }
+
+    fn from_host(host: &HostRecord, keyring_available: bool) -> Self {
+        let mut f = Self {
+            existing_id: Some(host.id.clone()),
+            alias: host.alias.clone(),
+            hostname: host.hostname.clone(),
+            user: host.user.clone().unwrap_or_default(),
+            port: host.port.map(|p| p.to_string()).unwrap_or_default(),
+            identity_file: host.identity_file.clone().unwrap_or_default(),
+            proxy_jump: host.proxy_jump.clone().unwrap_or_default(),
+            group: host.group.clone().unwrap_or_default(),
+            tags: host.tags.join(", "),
+            notes: host.notes.clone(),
+            extra_options: host.extra_options.join("; "),
+            favorite: host.favorite,
+            password: String::new(),
+            passphrase: String::new(),
+            clear_password: false,
+            clear_passphrase: false,
+            credentials_initial: host.credentials.clone(),
+            keyring_available,
+            focus: 0,
+            error: None,
+            testing: false,
+            initial_snapshot: String::new(),
+        };
+        f.initial_snapshot = form_snapshot(&f);
+        f
+    }
+
+    fn is_dirty(&self) -> bool {
+        form_snapshot(self) != self.initial_snapshot
+    }
+
+    fn field_label(idx: usize) -> &'static str {
+        match idx {
+            F_ALIAS => "别名 *",
+            F_HOSTNAME => "主机名 *",
+            F_USER => "用户名",
+            F_PORT => "端口",
+            F_IDENTITY => "私钥文件",
+            F_PROXY => "ProxyJump",
+            F_GROUP => "分组",
+            F_TAGS => "标签（逗号分隔）",
+            F_NOTES => "备注",
+            F_EXTRA => "额外 ssh 选项（分号分隔）",
+            F_FAVORITE => "收藏",
+            F_PASSWORD => "登录密码（存 keyring）",
+            F_PASSPHRASE => "私钥口令（存 keyring）",
+            F_CLEAR_PWD => "清除已保存密码",
+            F_CLEAR_PASS => "清除已保存口令",
+            _ => "",
+        }
+    }
+
+    fn text_mut(&mut self, idx: usize) -> Option<&mut String> {
+        match idx {
+            F_ALIAS => Some(&mut self.alias),
+            F_HOSTNAME => Some(&mut self.hostname),
+            F_USER => Some(&mut self.user),
+            F_PORT => Some(&mut self.port),
+            F_IDENTITY => Some(&mut self.identity_file),
+            F_PROXY => Some(&mut self.proxy_jump),
+            F_GROUP => Some(&mut self.group),
+            F_TAGS => Some(&mut self.tags),
+            F_NOTES => Some(&mut self.notes),
+            F_EXTRA => Some(&mut self.extra_options),
+            F_PASSWORD => Some(&mut self.password),
+            F_PASSPHRASE => Some(&mut self.passphrase),
+            _ => None,
+        }
+    }
+
+    fn text(&self, idx: usize) -> &str {
+        match idx {
+            F_ALIAS => &self.alias,
+            F_HOSTNAME => &self.hostname,
+            F_USER => &self.user,
+            F_PORT => &self.port,
+            F_IDENTITY => &self.identity_file,
+            F_PROXY => &self.proxy_jump,
+            F_GROUP => &self.group,
+            F_TAGS => &self.tags,
+            F_NOTES => &self.notes,
+            F_EXTRA => &self.extra_options,
+            F_PASSWORD => &self.password,
+            F_PASSPHRASE => &self.passphrase,
+            _ => "",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct SettingsState {
+    panel_layout: String,
+    panel_ratio: String,
+    open_mode: String,
+    tab_session: String,
+    focus: usize,
+    error: Option<String>,
+}
+
+const S_LAYOUT: usize = 0;
+const S_RATIO: usize = 1;
+const S_OPEN_MODE: usize = 2;
+const S_TAB_SESSION: usize = 3;
+const S_BTN_SAVE: usize = 4;
+const S_BTN_RESET: usize = 5;
+const S_BTN_CANCEL: usize = 6;
+const S_ITEMS: usize = 7;
+
+#[derive(Debug, Clone)]
+enum Modal {
+    Form(FormState),
+    DeleteConfirm { host_id: String, alias: String, focus: usize },
+    Conflict { form: FormState, alias: String, focus: usize },
+    DirtyConfirm { form: FormState, focus: usize },
+    Message { title: String, message: String, focus: usize },
+    Settings(SettingsState),
+    Help,
+}
+
+impl Modal {
+    fn focus(&self) -> usize {
+        match self {
+            Modal::Form(f) => f.focus,
+            Modal::DeleteConfirm { focus, .. } => *focus,
+            Modal::Conflict { focus, .. } => *focus,
+            Modal::DirtyConfirm { focus, .. } => *focus,
+            Modal::Message { focus, .. } => *focus,
+            Modal::Settings(s) => s.focus,
+            Modal::Help => 0,
+        }
+    }
+}
+
+struct App {
+    paths: Paths,
+    settings: ResolvedSettings,
+    keyring: KeyringStatus,
+    include_active: bool,
+    hosts_map: BTreeMap<String, HostRecord>,
+    external_map: BTreeMap<String, ExternalHost>,
+    recent: RecentFile,
+    recent_alive: BTreeMap<String, bool>,
+    rows: Vec<RowItem>,
+    groups: Vec<String>,
+    view: ViewKind,
+    group_filter: Option<String>,
+    source_filter: SourceFilter,
+    search: String,
+    search_mode: bool,
+    selected: usize,
+    list_scroll: usize,
+    modal: Option<Modal>,
+    toast: Option<Toast>,
+    hits: Vec<(Rect, HitAction)>,
+    bridge: BridgeClient,
+    label: String,
+    client_started_at: Instant,
+    mouse_pos: Option<(u16, u16)>,
+    last_click: Option<(Instant, usize)>,
+    test_rx: Option<Receiver<TestResult>>,
+    quit: bool,
+}
+
+impl App {
+    fn new(paths: Paths, socket: &str, label: &str) -> Self {
+        let keyring = keyring_store::probe_keyring();
+        let setup = settings::setup_patch_from_env();
+        let settings = ResolvedSettings::load(&paths, setup).unwrap_or_else(|_| ResolvedSettings {
+            setup: Default::default(),
+            file: Default::default(),
+            effective: Default::default(),
+        });
+        let mut app = Self {
+            paths,
+            settings,
+            keyring,
+            include_active: false,
+            hosts_map: BTreeMap::new(),
+            external_map: BTreeMap::new(),
+            recent: RecentFile::default(),
+            recent_alive: BTreeMap::new(),
+            rows: Vec::new(),
+            groups: Vec::new(),
+            view: ViewKind::All,
+            group_filter: None,
+            source_filter: SourceFilter::All,
+            search: String::new(),
+            search_mode: false,
+            selected: 0,
+            list_scroll: 0,
+            modal: None,
+            toast: None,
+            hits: Vec::new(),
+            bridge: BridgeClient::new(socket),
+            label: label.to_string(),
+            client_started_at: Instant::now(),
+            mouse_pos: None,
+            last_click: None,
+            test_rx: None,
+            quit: false,
+        };
+        app.refresh_data(None);
+        // Check whether the bridge is alive; if not, keep the UI usable but short-lived.
+        match app.bridge.call("ping", serde_json::json!({})) {
+            Ok(_) => {}
+            Err(e) => app.toast(ToastLevel::Warn, format!("警告：Rex 桥接未就绪（{e}）")),
+        }
+        app
+    }
+
+    fn refresh_settings(&mut self) -> Result<(), String> {
+        let setup = settings::setup_patch_from_env();
+        self.settings = ResolvedSettings::load(&self.paths, setup)?;
+        Ok(())
+    }
+
+    fn refresh_data(&mut self, select_id: Option<&str>) {
+        let prev_id = select_id
+            .map(str::to_string)
+            .or_else(|| self.selected_row().map(|r| r.id.clone()));
+        self.hosts_map = storage::load_hosts(&self.paths)
+            .map(|h| h.hosts)
+            .unwrap_or_default();
+        self.external_map = crate::external::scan_external_hosts(&self.paths).hosts;
+        self.recent = storage::load_recent(&self.paths).unwrap_or_default();
+        self.recent_alive.clear();
+        self.include_active = crate::ssh_config::include_is_active(&self.paths);
+        let _ = self.refresh_settings();
+        let mut groups: Vec<String> = self
+            .hosts_map
+            .values()
+            .filter_map(|h| h.group.clone())
+            .filter(|g| !g.trim().is_empty())
+            .collect();
+        groups.sort_by_key(|a| a.to_lowercase());
+        groups.dedup();
+        self.groups = groups;
+        if let Some(g) = &self.group_filter {
+            if !self.groups.contains(g) {
+                self.group_filter = None;
+            }
+        }
+        self.rebuild_rows(prev_id.as_deref());
+        if self.settings.effective.panel_layout == "overlay" {
+            self.check_selected_recent_liveness();
+        }
+    }
+
+    fn build_all_rows(&self) -> Vec<RowItem> {
+        let mut rows = Vec::new();
+        let latest_recent: BTreeMap<String, RecentEntry> = self
+            .recent
+            .recent
+            .iter()
+            .fold(BTreeMap::new(), |mut acc, e| {
+                acc.entry(e.host_id.clone()).or_insert_with(|| e.clone());
+                acc
+            });
+        for h in self.hosts_map.values() {
+            let row = RowItem {
+                id: h.id.clone(),
+                alias: h.alias.clone(),
+                hostname: h.hostname.clone(),
+                user: h.user.clone(),
+                port: h.port,
+                group: h.group.clone().filter(|g| !g.trim().is_empty()),
+                tags: h.tags.clone(),
+                favorite: h.favorite,
+                notes: h.notes.clone(),
+                managed: true,
+                source_label: "managed".into(),
+                credentials: h.credentials.clone(),
+                target: h.display_target(),
+                recent: latest_recent.get(&h.id).cloned(),
+            };
+            rows.push(row);
+        }
+        for h in self.external_map.values() {
+            if self.hosts_map.values().any(|m| m.alias == h.alias) {
+                continue;
+            }
+            let id = format!("external:{}", h.alias);
+            rows.push(RowItem {
+                id: id.clone(),
+                alias: h.alias.clone(),
+                hostname: h.hostname_or_alias().to_string(),
+                user: h.user.clone(),
+                port: h.port,
+                group: None,
+                tags: Vec::new(),
+                favorite: false,
+                notes: String::new(),
+                managed: false,
+                source_label: h.source_file.clone(),
+                credentials: CredentialsState::default(),
+                target: h.display_target(),
+                recent: latest_recent.get(&id).cloned(),
+            });
+        }
+        rows
+    }
+
+    fn matches_filters(&self, row: &RowItem) -> bool {
+        if let Some(g) = &self.group_filter {
+            if !row.managed || row.group.as_deref() != Some(g.as_str()) {
+                return false;
+            }
+        }
+        match self.source_filter {
+            SourceFilter::All => {}
+            SourceFilter::Managed if !row.managed => return false,
+            SourceFilter::External if row.managed => return false,
+            _ => {}
+        }
+        let q = self.search.trim().to_lowercase();
+        if q.is_empty() {
+            return true;
+        }
+        let hay = format!(
+            "{} {} {} {} {} {}",
+            row.alias,
+            row.hostname,
+            row.user.as_deref().unwrap_or(""),
+            row.group.as_deref().unwrap_or(""),
+            row.tags.join(" "),
+            row.notes
+        )
+        .to_lowercase();
+        hay.contains(&q)
+    }
+
+    fn rebuild_rows(&mut self, select_id: Option<&str>) {
+        let all = self.build_all_rows();
+        let mut rows: Vec<RowItem> = Vec::new();
+        match self.view {
+            ViewKind::All | ViewKind::Favorites => {
+                rows = all
+                    .into_iter()
+                    .filter(|r| self.matches_filters(r))
+                    .filter(|r| self.view != ViewKind::Favorites || (r.managed && r.favorite))
+                    .collect();
+                rows.sort_by(|a, b| {
+                    b.favorite
+                        .cmp(&a.favorite)
+                        .then_with(|| {
+                            let ag = a.group.as_deref().unwrap_or("").to_lowercase();
+                            let bg = b.group.as_deref().unwrap_or("").to_lowercase();
+                            ag.cmp(&bg)
+                        })
+                        .then_with(|| a.alias.to_lowercase().cmp(&b.alias.to_lowercase()))
+                        .then_with(|| a.alias.cmp(&b.alias))
+                });
+            }
+            ViewKind::Recent => {
+                let mut seen = HashSet::new();
+                for entry in &self.recent.recent {
+                    if !seen.insert(entry.host_id.clone()) {
+                        continue;
+                    }
+                    let found = all.iter().find(|r| r.id == entry.host_id).cloned();
+                    let Some(mut row) = found else { continue };
+                    row.recent = Some(entry.clone());
+                    if self.matches_filters(&row) {
+                        rows.push(row);
+                    }
+                    if rows.len() >= 20 {
+                        break;
+                    }
+                }
+            }
+        }
+        self.rows = rows;
+        if let Some(id) = select_id {
+            if let Some(idx) = self.rows.iter().position(|r| r.id == id) {
+                self.selected = idx;
+            } else if self.selected >= self.rows.len() {
+                self.selected = self.rows.len().saturating_sub(1);
+            }
+        } else if self.selected >= self.rows.len() {
+            self.selected = self.rows.len().saturating_sub(1);
+        }
+        if self.rows.is_empty() {
+            self.selected = 0;
+        }
+        if self.settings.effective.panel_layout == "overlay" {
+            self.check_selected_recent_liveness();
+        }
+    }
+
+    fn selected_row(&self) -> Option<&RowItem> {
+        self.rows.get(self.selected)
+    }
+
+    fn selected_row_cloned(&self) -> Option<RowItem> {
+        self.rows.get(self.selected).cloned()
+    }
+
+    fn toast(&mut self, level: ToastLevel, message: impl Into<String>) {
+        let secs = match level {
+            ToastLevel::Info | ToastLevel::Ok => 4,
+            ToastLevel::Warn | ToastLevel::Error => 8,
+        };
+        self.toast = Some(Toast {
+            message: message.into(),
+            level,
+            expires: Instant::now() + Duration::from_secs(secs),
+        });
+    }
+
+    fn check_selected_recent_liveness(&mut self) {
+        let Some(row) = self.selected_row_cloned() else {
+            return;
+        };
+        let Some(rec) = row.recent.clone() else {
+            return;
+        };
+        let key = row.id.clone();
+        if self.recent_alive.contains_key(&key) {
+            return;
+        }
+        let params = serde_json::json!({
+            "server_endpoint": rec.server_endpoint,
+            "session_id": rec.session_id,
+            "window_id": rec.window_id,
+        });
+        let alive = match self.bridge.call("check_location", params) {
+            Ok(v) => v.get("alive").and_then(|b| b.as_bool()).unwrap_or(false),
+            Err(_) => false,
+        };
+        self.recent_alive.insert(key, alive);
+    }
+
+    fn move_selection(&mut self, delta: isize) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let len = self.rows.len() as isize;
+        let mut idx = self.selected as isize + delta;
+        if idx < 0 {
+            idx = 0;
+        }
+        if idx >= len {
+            idx = len - 1;
+        }
+        if idx as usize != self.selected {
+            self.selected = idx as usize;
+            if self.settings.effective.panel_layout == "overlay" {
+                self.check_selected_recent_liveness();
+            }
+        }
+    }
+
+    fn cycle_group(&mut self) {
+        if self.groups.is_empty() {
+            self.group_filter = None;
+            return;
+        }
+        self.group_filter = match &self.group_filter {
+            None => Some(self.groups[0].clone()),
+            Some(g) => {
+                let idx = self.groups.iter().position(|x| x == g);
+                match idx {
+                    Some(i) if i + 1 < self.groups.len() => Some(self.groups[i + 1].clone()),
+                    _ => None,
+                }
+            }
+        };
+        self.rebuild_rows(None);
+    }
+
+    fn cycle_source(&mut self) {
+        self.source_filter = self.source_filter.next();
+        self.rebuild_rows(None);
+    }
+
+    fn cycle_view(&mut self) {
+        self.view = self.view.next();
+        self.rebuild_rows(None);
+    }
+
+    fn copy_selected_external(&mut self) {
+        let Some(row) = self.selected_row_cloned() else {
+            return;
+        };
+        if row.managed {
+            return;
+        }
+        let Some(ext) = self.external_map.get(&row.alias).cloned() else {
+            self.toast(ToastLevel::Error, "外部主机已不存在");
+            return;
+        };
+        match service::copy_external_to_managed(&self.paths, &ext, None) {
+            Ok(rec) => {
+                self.refresh_data(Some(&rec.id));
+                self.toast(ToastLevel::Ok, format!("已复制为受管主机：{}", rec.alias));
+            }
+            Err(e) => self.toast(ToastLevel::Error, format!("复制失败：{e}")),
+        }
+    }
+
+    fn open_form_for_selected(&mut self) {
+        let Some(row) = self.selected_row_cloned() else {
+            return;
+        };
+        if !row.managed {
+            self.toast(ToastLevel::Warn, "外部主机为只读，请先按 c 复制为受管主机");
+            return;
+        }
+        match service::get_host(&self.paths, &row.id) {
+            Ok(Some(host)) => {
+                self.modal = Some(Modal::Form(FormState::from_host(&host, self.keyring.available)));
+            }
+            Ok(None) => self.toast(ToastLevel::Error, "主机不存在"),
+            Err(e) => self.toast(ToastLevel::Error, e),
+        }
+    }
+
+    fn request_delete(&mut self) {
+        let Some(row) = self.selected_row_cloned() else {
+            return;
+        };
+        if !row.managed {
+            self.toast(ToastLevel::Warn, "外部主机为只读，不能删除");
+            return;
+        }
+        self.modal = Some(Modal::DeleteConfirm {
+            host_id: row.id,
+            alias: row.alias,
+            focus: 0,
+        });
+    }
+
+    fn connect_selected(&mut self) {
+        let Some(row) = self.selected_row_cloned() else {
+            return;
+        };
+        if row.managed && !self.include_active {
+            self.toast(
+                ToastLevel::Warn,
+                "Include 未生效：请在 ~/.ssh/config 顶部恢复 rex-ssh 受管 Include 后再连接",
+            );
+            return;
+        }
+        let host_id = row.id.clone();
+        let alias = row.alias.clone();
+        let mut env = serde_json::Map::new();
+        if row.managed {
+            if let Ok(Some(record)) = service::get_host(&self.paths, &host_id) {
+                let has_saved =
+                    record.credentials.password_saved || record.credentials.passphrase_saved;
+                if has_saved && self.keyring.available {
+                    if ssh::ensure_askpass_link(&self.paths).is_ok() {
+                        for (k, v) in ssh::connection_askpass_env(&self.paths, &record) {
+                            env.insert(k, serde_json::Value::String(v));
+                        }
+                    }
+                }
+            }
+        }
+        let params = serde_json::json!({
+            "host_id": host_id,
+            "alias": alias,
+            "env": env,
+            "open_mode": self.settings.effective.open_mode,
+            "tab_session": self.settings.effective.tab_session,
+        });
+        match self.bridge.call("open_host", params) {
+            Ok(v) => {
+                let session_id = v.get("session_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let window_id = v.get("window_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let endpoint = v.get("endpoint").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let warning = v.get("warning").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if !session_id.is_empty() && !window_id.is_empty() {
+                    let _ = service::record_connection(
+                        &self.paths,
+                        &host_id,
+                        &alias,
+                        &endpoint,
+                        &session_id,
+                        &window_id,
+                    );
+                }
+                self.refresh_data(Some(&host_id));
+                if warning.is_empty() {
+                    self.toast(ToastLevel::Ok, format!("已打开 {}", alias));
+                } else {
+                    self.modal = Some(Modal::Message {
+                        title: "已打开连接，但未能切换 Rex 会话".into(),
+                        message: format!(
+                            "已为 {} 创建终端（会话 {}，窗口 {}）。\n\n{}",
+                            alias, session_id, window_id, warning
+                        ),
+                        focus: 0,
+                    });
+                }
+            }
+            Err(e) => self.toast(ToastLevel::Error, format!("连接失败：{e}")),
+        }
+    }
+
+    fn jump_selected(&mut self) {
+        let Some(row) = self.selected_row_cloned() else {
+            return;
+        };
+        let Some(rec) = row.recent else {
+            self.toast(ToastLevel::Info, "该主机没有最近连接记录");
+            return;
+        };
+        let params = serde_json::json!({
+            "server_endpoint": rec.server_endpoint,
+            "session_id": rec.session_id,
+            "window_id": rec.window_id,
+        });
+        match self.bridge.call("jump", params) {
+            Ok(v) => {
+                if let Some(w) = v.get("warning").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                    self.modal = Some(Modal::Message {
+                        title: "无法切换会话".into(),
+                        message: w.to_string(),
+                        focus: 0,
+                    });
+                } else {
+                    self.toast(ToastLevel::Ok, format!("已跳转到 {}", row.alias));
+                }
+            }
+            Err(e) => {
+                self.recent_alive.insert(row.id.clone(), false);
+                self.toast(ToastLevel::Error, format!("最近位置已失效：{e}"));
+            }
+        }
+    }
+
+    fn switch_layout_toggle(&mut self) {
+        let old_layout = self.settings.effective.panel_layout.clone();
+        let new_layout = if old_layout == "sidecar" { "overlay" } else { "sidecar" }.to_string();
+        let ratio = self.settings.effective.panel_ratio;
+        let patch = SettingsPatch {
+            panel_layout: Some(new_layout.clone()),
+            panel_ratio: Some(ratio),
+            open_mode: Some(self.settings.effective.open_mode.clone()),
+            tab_session: Some(self.settings.effective.tab_session.clone()),
+        };
+        if let Err(e) = service::save_settings(&self.paths, &patch) {
+            self.toast(ToastLevel::Error, format!("保存布局设置失败：{e}"));
+            return;
+        }
+        let params = serde_json::json!({"layout": new_layout, "ratio": ratio});
+        match self.bridge.call("switch_layout", params) {
+            Ok(_) => {
+                self.quit = true;
+            }
+            Err(e) => {
+                // Restore previous layout setting if the bridge could not recreate the panel.
+                let restore = SettingsPatch {
+                    panel_layout: Some(old_layout),
+                    panel_ratio: Some(ratio),
+                    open_mode: Some(self.settings.effective.open_mode.clone()),
+                    tab_session: Some(self.settings.effective.tab_session.clone()),
+                };
+                let _ = service::save_settings(&self.paths, &restore);
+                let _ = self.refresh_settings();
+                self.toast(ToastLevel::Error, format!("切换布局失败：{e}"));
+            }
+        }
+    }
+
+    fn request_close(&mut self) {
+        let _ = self.bridge.call("close_panel", serde_json::json!({}));
+        self.quit = true;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Form / settings submit                                              */
+/* ------------------------------------------------------------------ */
+
+fn parse_extra_options(raw: &str) -> Vec<String> {
+    raw.split(|c| c == ';' || c == '\n')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn parse_tags(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
+    let port = if form.port.trim().is_empty() {
+        None
+    } else {
+        let p: u16 = form.port.trim().parse().map_err(|_| "端口必须是 1-65535 的数字".to_string())?;
+        validation::validate_port(p)?;
+        Some(p)
+    };
+    let existing = form
+        .existing_id
+        .as_deref()
+        .and_then(|id| app.hosts_map.get(id))
+        .cloned();
+    let mut record = HostRecord {
+        id: form.existing_id.clone().unwrap_or_default(),
+        alias: form.alias.trim().to_string(),
+        hostname: form.hostname.trim().to_string(),
+        user: Some(form.user.trim().to_string()).filter(|s| !s.is_empty()),
+        port,
+        identity_file: Some(form.identity_file.trim().to_string()).filter(|s| !s.is_empty()),
+        proxy_jump: Some(form.proxy_jump.trim().to_string()).filter(|s| !s.is_empty()),
+        extra_options: parse_extra_options(&form.extra_options),
+        group: Some(form.group.trim().to_string()).filter(|s| !s.is_empty()),
+        tags: parse_tags(&form.tags),
+        favorite: form.favorite,
+        notes: form.notes.trim().to_string(),
+        credentials: existing
+            .as_ref()
+            .map(|h| h.credentials.clone())
+            .unwrap_or_default(),
+    };
+    records_fix_id(&mut record, &form.existing_id);
+    validation::validate_host(&record)?;
+    Ok(record)
+}
+
+fn records_fix_id(record: &mut HostRecord, existing_id: &Option<String>) {
+    if let Some(id) = existing_id {
+        record.id = id.clone();
+    } else {
+        record.id = String::new();
+    }
+}
+
+fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
+    form.error = None;
+    let record = match form_to_record(app, &form) {
+        Ok(r) => r,
+        Err(e) => {
+            form.error = Some(e);
+            return Some(Modal::Form(form));
+        }
+    };
+    let wants_secret = !form.password.is_empty()
+        || !form.passphrase.is_empty()
+        || form.clear_password
+        || form.clear_passphrase;
+    if wants_secret && !form.keyring_available {
+        form.error = Some("此环境不支持保存密码（keyring 不可用）；请使用 ssh-agent 或私钥".into());
+        return Some(Modal::Form(form));
+    }
+    let is_create = form.existing_id.is_none();
+    let saved = if is_create {
+        service::create_host(&app.paths, &record)
+    } else {
+        service::update_host(&app.paths, &record)
+    };
+    let saved = match saved {
+        Ok(h) => h,
+        Err(SaveError::AliasConflictManaged(a)) | Err(SaveError::AliasConflictExternal(a)) => {
+            return Some(Modal::Conflict {
+                form,
+                alias: a,
+                focus: 0,
+            });
+        }
+        Err(e) => {
+            form.error = Some(e.to_string());
+            return Some(Modal::Form(form));
+        }
+    };
+    let host_id = saved.id.clone();
+    let alias = saved.alias.clone();
+    let mut secret_error: Option<String> = None;
+    if !form.password.is_empty() {
+        if let Err(e) = service::set_host_secret(&app.paths, &host_id, &CredentialKind::Password, &form.password) {
+            secret_error = Some(format!("密码保存失败：{e}"));
+        }
+    } else if form.clear_password {
+        if let Err(e) = service::clear_host_secret(&app.paths, &host_id, &CredentialKind::Password) {
+            secret_error = Some(format!("清除密码失败：{e}"));
+        }
+    }
+    if !form.passphrase.is_empty() {
+        if let Err(e) = service::set_host_secret(&app.paths, &host_id, &CredentialKind::Passphrase, &form.passphrase) {
+            secret_error = Some(format!("私钥口令保存失败：{e}"));
+        }
+    } else if form.clear_passphrase {
+        if let Err(e) = service::clear_host_secret(&app.paths, &host_id, &CredentialKind::Passphrase) {
+            secret_error = Some(format!("清除私钥口令失败：{e}"));
+        }
+    }
+    app.refresh_data(Some(&host_id));
+    if let Some(e) = secret_error {
+        return Some(Modal::Message {
+            title: "主机已保存，但凭据操作失败".into(),
+            message: e,
+            focus: 0,
+        });
+    }
+    app.toast(ToastLevel::Ok, format!("已保存 {}", alias));
+    None
+}
+
+fn start_test_connection(app: &mut App, form: &mut FormState) {
+    if app.test_rx.is_some() {
+        return;
+    }
+    form.error = None;
+    let record = match form_to_record(app, form) {
+        Ok(r) => r,
+        Err(e) => {
+            form.error = Some(e);
+            return;
+        }
+    };
+    let paths = app.paths.clone();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = ssh::test_connection(&paths, &record, Duration::from_secs(10));
+        let _ = tx.send(result);
+    });
+    app.test_rx = Some(rx);
+    form.testing = true;
+}
+
+fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
+    let ratio: f64 = match state.panel_ratio.trim().parse() {
+        Ok(r) => r,
+        Err(_) => {
+            let mut s = state.clone();
+            s.error = Some("panel_ratio 必须是 0.05 到 0.90 之间的数字".into());
+            return Some(Modal::Settings(s));
+        }
+    };
+    let patch = SettingsPatch {
+        panel_layout: Some(state.panel_layout.clone()),
+        panel_ratio: Some(ratio),
+        open_mode: Some(state.open_mode.clone()),
+        tab_session: Some(state.tab_session.trim().to_string()),
+    };
+    if let Err(e) = service::save_settings(&app.paths, &patch) {
+        let mut s = state.clone();
+        s.error = Some(e);
+        return Some(Modal::Settings(s));
+    }
+    let old_layout = app.settings.effective.panel_layout.clone();
+    let old_ratio = app.settings.effective.panel_ratio;
+    if let Err(e) = app.refresh_settings() {
+        let mut s = state.clone();
+        s.error = Some(e);
+        return Some(Modal::Settings(s));
+    }
+    let new_layout = app.settings.effective.panel_layout.clone();
+    let layout_changed = old_layout != new_layout
+        || (new_layout == "sidecar" && (old_ratio - ratio).abs() > f64::EPSILON);
+    if layout_changed {
+        match app
+            .bridge
+            .call("switch_layout", serde_json::json!({"layout": new_layout, "ratio": ratio}))
+        {
+            Ok(_) => {
+                app.quit = true;
+                None
+            }
+            Err(e) => {
+                let mut s = state.clone();
+                s.error = Some(format!("布局设置已保存，但切换失败：{e}"));
+                Some(Modal::Settings(s))
+            }
+        }
+    } else {
+        app.toast(ToastLevel::Ok, "设置已保存");
+        None
+    }
+}
+
+fn reset_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
+    if let Err(e) = service::reset_settings(&app.paths) {
+        let mut s = state.clone();
+        s.error = Some(e);
+        return Some(Modal::Settings(s));
+    }
+    let old_layout = app.settings.effective.panel_layout.clone();
+    let old_ratio = app.settings.effective.panel_ratio;
+    if let Err(e) = app.refresh_settings() {
+        let mut s = state.clone();
+        s.error = Some(e);
+        return Some(Modal::Settings(s));
+    }
+    let new_layout = app.settings.effective.panel_layout.clone();
+    let new_ratio = app.settings.effective.panel_ratio;
+    let layout_changed = old_layout != new_layout
+        || (new_layout == "sidecar" && (old_ratio - new_ratio).abs() > f64::EPSILON);
+    if layout_changed {
+        match app
+            .bridge
+            .call("switch_layout", serde_json::json!({"layout": new_layout, "ratio": new_ratio}))
+        {
+            Ok(_) => {
+                app.quit = true;
+                None
+            }
+            Err(e) => {
+                let mut s = state.clone();
+                s.error = Some(format!("设置已重置，但切换布局失败：{e}"));
+                Some(Modal::Settings(s))
+            }
+        }
+    } else {
+        app.toast(ToastLevel::Ok, "已恢复默认设置");
+        None
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Terminal guard                                                      */
+/* ------------------------------------------------------------------ */
+
+struct TermGuard {
+    active: bool,
+}
+
+impl TermGuard {
+    fn enter() -> Result<Self, String> {
+        enable_raw_mode().map_err(|e| format!("enable raw mode failed: {e}"))?;
+        let mut out = io::stdout();
+        execute!(out, EnterAlternateScreen, EnableMouseCapture)
+            .map_err(|e| format!("enter alternate screen failed: {e}"))?;
+        Ok(Self { active: true })
+    }
+    fn restore(&mut self) {
+        if self.active {
+            self.active = false;
+            let mut out = io::stdout();
+            let _ = execute!(out, LeaveAlternateScreen, crossterm::cursor::Show);
+            let _ = execute!(out, crossterm::event::DisableMouseCapture);
+            let _ = disable_raw_mode();
+        }
+    }
+}
+
+impl Drop for TermGuard {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Drawing helpers                                                     */
+/* ------------------------------------------------------------------ */
+
+fn truncate_width(s: &str, max: usize) -> String {
+    if max == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(s) <= max {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    let mut width = 0usize;
+    let target = max.saturating_sub(1);
+    for ch in s.chars() {
+        let w = UnicodeWidthStr::width(ch.to_string().as_str());
+        if width + w > target {
+            break;
+        }
+        out.push(ch);
+        width += w;
+    }
+    out.push('…');
+    out
+}
+
+fn draw_button(
+    f: &mut Frame,
+    app: &mut App,
+    x: u16,
+    y: u16,
+    max_x: u16,
+    label: &str,
+    btn: Btn,
+    focused: bool,
+    disabled: bool,
+) -> u16 {
+    if x >= max_x {
+        return x;
+    }
+    let full = format!(" {label} ");
+    let max_w = max_x.saturating_sub(x);
+    let w = (UnicodeWidthStr::width(full.as_str()) as u16).min(max_w);
+    if w == 0 {
+        return x;
+    }
+    let rect = Rect::new(x, y, w, 1);
+    let style = if disabled {
+        Style::default().fg(Color::DarkGray)
+    } else if focused {
+        Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::Cyan)
+    };
+    let text = if w >= full.len() as u16 {
+        full
+    } else {
+        format!(" {} ", truncate_width(label, w.saturating_sub(2) as usize))
+    };
+    f.render_widget(Paragraph::new(text).style(style), rect);
+    if !disabled && w > 0 {
+        app.hits.push((rect, HitAction::Button(btn)));
+    }
+    x + w + 1
+}
+
+fn draw_button_flow(
+    f: &mut Frame,
+    app: &mut App,
+    inner: Rect,
+    y_start: u16,
+    y_limit: u16,
+    buttons: &[(Btn, &str, bool, bool)],
+) {
+    let mut x = inner.x;
+    let mut y = y_start;
+    for (btn, label, focused, disabled) in buttons {
+        if y >= y_limit {
+            break;
+        }
+        let need_w = (UnicodeWidthStr::width(*label) as u16) + 2;
+        if x > inner.x && x + need_w > inner.x + inner.width {
+            x = inner.x;
+            y += 1;
+            if y >= y_limit {
+                break;
+            }
+        }
+        let next_x = draw_button(f, app, x, y, inner.x + inner.width, label, *btn, *focused, *disabled);
+        if next_x > inner.x + inner.width && next_x == x {
+            x = inner.x;
+            y += 1;
+            continue;
+        }
+        x = next_x;
+    }
+}
+
+fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
+    let vertical = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(percent_y),
+            Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(r);
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(vertical[1])[1]
+}
+
+fn row_line(app: &App, row: &RowItem, selected: bool, hovered: bool) -> Line<'static> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mark = if selected { "▶ " } else { "  " };
+    spans.push(Span::raw(mark.to_string()));
+    spans.push(Span::styled(
+        if row.favorite { "★ ".to_string() } else { "  ".to_string() },
+        Style::default().fg(Color::Yellow),
+    ));
+    spans.push(Span::styled(
+        format!("{} ", if row.managed { "[M]" } else { "[E]" }),
+        Style::default().fg(if row.managed { Color::Green } else { Color::Magenta }),
+    ));
+    let alias_style = if selected {
+        Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)
+    } else if hovered {
+        Style::default().bg(Color::DarkGray).fg(Color::White)
+    } else {
+        Style::default().fg(Color::White).add_modifier(Modifier::BOLD)
+    };
+    spans.push(Span::styled(row.alias.clone(), alias_style));
+    if let Some(g) = &row.group {
+        spans.push(Span::styled(format!("  ({g})"), Style::default().fg(Color::Blue)));
+    }
+    let pos = format!("  {}", row.target);
+    let width_so_far: usize = spans
+        .iter()
+        .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
+        .sum();
+    let line_width = app.settings_hint_list_width();
+    if line_width > width_so_far + 4 {
+        spans.push(Span::styled(
+            truncate_width(&pos, line_width.saturating_sub(width_so_far)),
+            Style::default().fg(Color::Gray),
+        ));
+    }
+    Line::from(spans)
+}
+
+impl App {
+    fn settings_hint_list_width(&self) -> usize {
+        200
+    }
+}
+
+fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
+    let label_style = Style::default().fg(Color::Cyan);
+    let title_style = Style::default().fg(Color::White).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    lines.push(Line::from(Span::styled(row.alias.clone(), title_style)));
+    lines.push(Line::from(vec![
+        Span::styled("来源: ", label_style),
+        Span::raw(if row.managed { "受管主机" } else { "外部只读" }.to_string()),
+    ]));
+    if !row.managed {
+        lines.push(Line::from(vec![
+            Span::styled("配置文件: ", label_style),
+            Span::raw(row.source_label.clone()),
+        ]));
+    }
+    lines.push(Line::from(vec![
+        Span::styled("目标: ", label_style),
+        Span::raw(row.target.clone()),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("主机名: ", label_style),
+        Span::raw(row.hostname.clone()),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("用户名: ", label_style),
+        Span::raw(row.user.clone().unwrap_or_else(|| "（默认）".into())),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("端口: ", label_style),
+        Span::raw(row.port.map(|p| p.to_string()).unwrap_or_else(|| "22".into())),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("分组: ", label_style),
+        Span::raw(row.group.clone().unwrap_or_else(|| "未分组".into())),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("标签: ", label_style),
+        Span::raw(if row.tags.is_empty() { "—".into() } else { row.tags.join(", ") }),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("收藏: ", label_style),
+        Span::raw(if row.favorite { "是" } else { "否" }.to_string()),
+    ]));
+    if row.managed {
+        if let Some(h) = app.hosts_map.get(&row.id) {
+            lines.push(Line::from(vec![
+                Span::styled("私钥文件: ", label_style),
+                Span::raw(h.identity_file.clone().unwrap_or_else(|| "—".into())),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled("ProxyJump: ", label_style),
+                Span::raw(h.proxy_jump.clone().unwrap_or_else(|| "—".into())),
+            ]));
+            if !h.extra_options.is_empty() {
+                lines.push(Line::from(vec![
+                    Span::styled("额外选项: ", label_style),
+                    Span::raw(h.extra_options.join("; ")),
+                ]));
+            }
+            if !h.notes.is_empty() {
+                lines.push(Line::from(vec![
+                    Span::styled("备注: ", label_style),
+                    Span::raw(h.notes.clone()),
+                ]));
+            }
+        }
+        lines.push(Line::from(vec![
+            Span::styled("登录密码: ", label_style),
+            Span::raw(
+                if row.credentials.password_saved { "已保存在 keyring" } else { "未保存" }.to_string(),
+            ),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled("私钥口令: ", label_style),
+            Span::raw(
+                if row.credentials.passphrase_saved { "已保存在 keyring" } else { "未保存" }.to_string(),
+            ),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled("Keyring: ", label_style),
+            Span::styled(
+                if app.keyring.available { "可用" } else { "不可用（不能保存密码）" }.to_string(),
+                Style::default().fg(if app.keyring.available { Color::Green } else { Color::Red }),
+            ),
+        ]));
+    }
+    match &row.recent {
+        Some(rec) => {
+            lines.push(Line::from(Span::styled(
+                "最近连接".to_string(),
+                label_style,
+            )));
+            lines.push(Line::from(format!("  时间: {}", rec.connected_at)));
+            lines.push(Line::from(format!(
+                "  位置: {} / {} / {}",
+                rec.server_endpoint, rec.session_id, rec.window_id
+            )));
+            let alive = app.recent_alive.get(&row.id).copied();
+            let (text, color) = match alive {
+                Some(true) => ("可用", Color::Green),
+                Some(false) => ("失效", Color::Red),
+                None => ("未检查", Color::Gray),
+            };
+            lines.push(Line::from(vec![
+                Span::styled("  状态: ", label_style),
+                Span::styled(text.to_string(), Style::default().fg(color)),
+            ]));
+        }
+        None => {
+            lines.push(Line::from(Span::styled("最近连接: —".to_string(), label_style)));
+        }
+    }
+    lines.push(Line::from(Span::styled(
+        "Enter 连接 · J 跳转上次位置 · Esc 关闭".to_string(),
+        Style::default().fg(Color::DarkGray),
+    )));
+    lines
+}
+
+fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
+    app.hits.clear();
+    let layout = app.settings.effective.panel_layout.clone();
+    let is_sidecar = layout == "sidecar";
+    let border = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(if is_sidecar { Color::Blue } else { Color::Cyan }))
+        .title(if is_sidecar { " rex-ssh " } else { " rex-ssh (overlay) " });
+    let inner = border.inner(area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    f.render_widget(border, area);
+
+    let bottom_h: u16 = if is_sidecar { 3.min(inner.height) } else { 2.min(inner.height) };
+    let top_h: u16 = if inner.height > 6 {
+        let mut h = 4u16; // view tabs, group/source, search, optional warning
+        if !app.include_active || !app.keyring.available {
+            h += 1;
+        }
+        h.min(inner.height.saturating_sub(bottom_h + 1))
+    } else {
+        0
+    };
+    let mut y = inner.y;
+    let right_x = inner.x + inner.width;
+
+    // Row 1: view tabs + close hit button at top-right
+    if y < inner.y + top_h {
+        let mut x = draw_button(f, app, inner.x, y, right_x, "All", Btn::ViewAll, app.view == ViewKind::All, false);
+        x = draw_button(f, app, x, y, right_x, "Favorites", Btn::ViewFav, app.view == ViewKind::Favorites, false);
+        x = draw_button(f, app, x, y, right_x, "Recent", Btn::ViewRecent, app.view == ViewKind::Recent, false);
+        // close button on the right
+        let close_w = 5u16.min(inner.width);
+        let cx = right_x.saturating_sub(close_w);
+        let crect = Rect::new(cx, y, close_w, 1);
+        f.render_widget(
+            Paragraph::new(" [x] ").style(Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
+            crect,
+        );
+        app.hits.push((crect, HitAction::Button(Btn::Close)));
+        let _ = x;
+        y += 1;
+    }
+    // Row 2: group + source filters
+    if y < inner.y + top_h {
+        let mut x = inner.x;
+        let glabel = match &app.group_filter {
+            Some(g) => format!("分组: {}", truncate_width(g, 16)),
+            None => "分组: 全部".to_string(),
+        };
+        let gbtn = draw_button(f, app, x, y, right_x, &glabel, Btn::GroupCycle, false, app.groups.is_empty());
+        x = gbtn;
+        let slabel = format!("来源: {}", app.source_filter.label());
+        draw_button(f, app, x, y, right_x, &slabel, Btn::SourceCycle, false, false);
+        y += 1;
+    }
+    // Row 3: search box
+    if y < inner.y + top_h {
+        let rect = Rect::new(inner.x, y, inner.width, 1);
+        let search_style = if app.search_mode {
+            Style::default().fg(Color::Black).bg(Color::Yellow)
+        } else {
+            Style::default().fg(Color::White)
+        };
+        let text = if app.search.is_empty() && !app.search_mode {
+            " / 搜索: alias / hostname / 标签 / 备注".to_string()
+        } else {
+            format!(" / 搜索: {}{}", app.search, if app.search_mode { "▏" } else { "" })
+        };
+        f.render_widget(Paragraph::new(truncate_width(&text, inner.width as usize)).style(search_style), rect);
+        app.hits.push((rect, HitAction::Button(Btn::Search)));
+        y += 1;
+    }
+    // Warning line
+    if y < inner.y + top_h {
+        if !app.include_active {
+            let rect = Rect::new(inner.x, y, inner.width, 1);
+            f.render_widget(
+                Paragraph::new(truncate_width(
+                    " ⚠ ~/.ssh/config Include 未生效，受管主机连接已禁用",
+                    inner.width as usize,
+                ))
+                .style(Style::default().fg(Color::Black).bg(Color::Yellow)),
+                rect,
+            );
+            y += 1;
+        } else if !app.keyring.available {
+            let rect = Rect::new(inner.x, y, inner.width, 1);
+            f.render_widget(
+                Paragraph::new(truncate_width(
+                    " ⚠ 此环境不支持保存密码（keyring 不可用）",
+                    inner.width as usize,
+                ))
+                .style(Style::default().fg(Color::Black).bg(Color::Yellow)),
+                rect,
+            );
+            y += 1;
+        }
+    }
+
+    let list_top = y;
+    let bottom_y = inner.y + inner.height - bottom_h;
+    let list_bottom = bottom_y;
+    if list_bottom > list_top {
+        let list_full = Rect::new(inner.x, list_top, inner.width, list_bottom - list_top);
+        if is_sidecar || inner.width < 64 {
+            draw_list(f, app, list_full);
+        } else {
+            let chunks = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
+                .split(list_full);
+            draw_list(f, app, chunks[0]);
+            draw_detail(f, app, chunks[1]);
+        }
+    }
+
+    // Bottom button rows
+    let buttons = [
+        (Btn::Connect, "Connect", false, false),
+        (Btn::Jump, "Jump", false, false),
+        (Btn::New, "New", false, false),
+        (Btn::Edit, "Edit", false, false),
+        (Btn::Copy, "Copy", false, false),
+        (Btn::Delete, "Delete", false, false),
+        (Btn::Layout, "Layout", false, false),
+        (Btn::Settings, "Settings", false, false),
+        (Btn::Help, "?", false, false),
+        (Btn::Close, "Close", false, false),
+    ];
+    let btn_area = Rect::new(inner.x, bottom_y, inner.width, bottom_h);
+    draw_button_flow(f, app, btn_area, bottom_y, inner.y + inner.height, &buttons);
+    draw_toast(f, app, inner);
+}
+
+fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::DarkGray))
+        .title(format!(" 主机 ({}) ", app.rows.len()));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.height == 0 || inner.width == 0 {
+        return;
+    }
+    if app.rows.is_empty() {
+        let msg = if app.search.is_empty() && app.group_filter.is_none() && app.source_filter == SourceFilter::All {
+            "还没有主机。\n按 n 新建 SSH 连接，符合配置的主机也会显示在这里。"
+        } else {
+            "没有匹配的主机。\n按 Esc 退出搜索或按 g / x 调整筛选。"
+        };
+        let p = Paragraph::new(msg)
+            .style(Style::default().fg(Color::Gray))
+            .wrap(Wrap { trim: false });
+        f.render_widget(p, inner);
+        return;
+    }
+    let height = inner.height as usize;
+    if app.selected < app.list_scroll {
+        app.list_scroll = app.selected;
+    }
+    if app.selected >= app.list_scroll + height {
+        app.list_scroll = app.selected + 1 - height;
+    }
+    if app.list_scroll + height > app.rows.len() {
+        app.list_scroll = app.rows.len().saturating_sub(height);
+    }
+    for i in 0..height {
+        let idx = app.list_scroll + i;
+        if idx >= app.rows.len() {
+            break;
+        }
+        let row = app.rows[idx].clone();
+        let selected = idx == app.selected;
+        let rect = Rect::new(inner.x, inner.y + i as u16, inner.width, 1);
+        let hovered = app
+            .mouse_pos
+            .is_some_and(|(c, r)| c >= rect.x && c < rect.x + rect.width && r >= rect.y && r < rect.y + rect.height);
+        let line = row_line(app, &row, selected, hovered);
+        f.render_widget(Paragraph::new(Text::from(vec![line])), rect);
+        app.hits.push((rect, HitAction::Row(idx)));
+    }
+    // Scroll indicator
+    if app.rows.len() > height && inner.height > 0 {
+        let pos = format!(" {}/{} ", app.selected + 1, app.rows.len());
+        let w = pos.len() as u16;
+        let r = Rect::new(
+            inner.x + inner.width.saturating_sub(w),
+            inner.y,
+            w.min(inner.width),
+            1,
+        );
+        f.render_widget(Paragraph::new(pos).style(Style::default().fg(Color::Yellow)), r);
+    }
+}
+
+fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::DarkGray))
+        .title(" 详情 ");
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.height == 0 || inner.width == 0 {
+        return;
+    }
+    let Some(row) = app.selected_row_cloned() else {
+        f.render_widget(Paragraph::new("未选择主机").style(Style::default().fg(Color::Gray)), inner);
+        return;
+    };
+    let lines = detail_lines(app, &row);
+    let p = Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false });
+    f.render_widget(p, inner);
+}
+
+fn draw_toast(f: &mut Frame, app: &App, inner: Rect) {
+    let Some(toast) = &app.toast else { return };
+    if Instant::now() >= toast.expires {
+        return;
+    }
+    if inner.height == 0 {
+        return;
+    }
+    let (bg, fg) = match toast.level {
+        ToastLevel::Info => (Color::Blue, Color::White),
+        ToastLevel::Ok => (Color::Green, Color::Black),
+        ToastLevel::Warn => (Color::Yellow, Color::Black),
+        ToastLevel::Error => (Color::Red, Color::White),
+    };
+    let msg = truncate_width(&format!(" {} ", toast.message), inner.width as usize);
+    let rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
+    f.render_widget(Paragraph::new(msg).style(Style::default().fg(fg).bg(bg)), rect);
+}
+
+fn modal_block(title: &str, area: Rect) -> (Block<'static>, Rect) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Cyan))
+        .title(format!(" {title} "));
+    let inner = block.inner(area);
+    (block, inner)
+}
+
+fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
+    app.hits.clear();
+    let Some(modal) = app.modal.clone() else { return };
+    match modal {
+        Modal::Help => draw_help_modal(f, app, full_area),
+        Modal::Message { title, message, .. } => draw_message_modal(f, app, full_area, &title, &message),
+        Modal::DeleteConfirm { alias, focus, .. } => {
+            draw_confirm_modal(f, app, full_area, "删除主机", &format!("确定删除受管主机 {alias} 吗？\n将同时移除受管 ssh 配置、metadata 和 keyring 凭据；已打开的会话不会被强制关闭。"), &[("Cancel", Btn::DeleteCancel), ("Delete", Btn::DeleteConfirm)], focus)
+        }
+        Modal::Conflict { alias, focus, .. } => {
+            draw_confirm_modal(f, app, full_area, "别名冲突", &format!("别名 {alias} 已被使用。\n请修改别名，或复制为带后缀的新主机。"), &[("Cancel", Btn::ConflictBack), ("修改别名", Btn::ConflictRename), ("复制后缀", Btn::ConflictCopy)], focus)
+        }
+        Modal::DirtyConfirm { focus, .. } => {
+            draw_confirm_modal(f, app, full_area, "放弃未保存修改", "表单有未保存的修改，确定放弃吗？", &[("Cancel", Btn::DirtyCancel), ("Discard", Btn::DirtyDiscard)], focus)
+        }
+        Modal::Form(form) => draw_form_modal(f, app, full_area, &form),
+        Modal::Settings(state) => draw_settings_modal(f, app, full_area, &state),
+    }
+}
+
+fn draw_confirm_modal(
+    f: &mut Frame,
+    app: &mut App,
+    full_area: Rect,
+    title: &str,
+    message: &str,
+    buttons: &[(&str, Btn)],
+    focus: usize,
+) {
+    let area = centered_rect(70, 40, full_area);
+    f.render_widget(Clear, area);
+    let (block, inner) = modal_block(title, area);
+    f.render_widget(block, area);
+    let msg_h = inner.height.saturating_sub(2);
+    let msg_rect = Rect::new(inner.x, inner.y, inner.width, msg_h);
+    f.render_widget(
+        Paragraph::new(message.to_string())
+            .wrap(Wrap { trim: false })
+            .style(Style::default().fg(Color::White)),
+        msg_rect,
+    );
+    let mut x = inner.x;
+    let y = inner.y + inner.height.saturating_sub(1);
+    for (i, (label, btn)) in buttons.iter().enumerate() {
+        x = draw_button(f, app, x, y, inner.x + inner.width, label, *btn, focus == i, false);
+    }
+}
+
+fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, message: &str) {
+    let area = centered_rect(72, 50, full_area);
+    f.render_widget(Clear, area);
+    let (block, inner) = modal_block(title, area);
+    f.render_widget(block, area);
+    let msg_h = inner.height.saturating_sub(2);
+    f.render_widget(
+        Paragraph::new(message.to_string())
+            .wrap(Wrap { trim: false })
+            .style(Style::default().fg(Color::White)),
+        Rect::new(inner.x, inner.y, inner.width, msg_h),
+    );
+    let y = inner.y + inner.height.saturating_sub(1);
+    draw_button(f, app, inner.x, y, inner.x + inner.width, "OK", Btn::MessageOk, true, false);
+}
+
+fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
+    let area = centered_rect(72, 72, full_area);
+    f.render_widget(Clear, area);
+    let (block, inner) = modal_block("帮助", area);
+    f.render_widget(block, area);
+    let text = "快捷键\n  j / k / ↑ / ↓    选择主机\n  Enter             连接（每次新建，遵循 open_mode）\n  J                 跳转到最近一次连接位置\n  /                 搜索\n  n                 新建主机\n  e                 编辑受管主机\n  d                 删除受管主机\n  c                 将外部主机复制为受管主机\n  g                 切换分组筛选\n  x                 切换来源筛选\n  v                 切换 All / Favorites / Recent\n  s                 设置\n  l                 切换 sidecar / overlay 布局\n  ?                 本帮助\n  Esc               关闭面板（弹窗中为取消/关闭）\n\n鼠标\n  单击选择 · 双击连接 · 滚轮滚动列表 · 点击按钮\n\nEnter 每次新建连接；外部 ssh config 主机只读，需复制后编辑。";
+    let msg_h = inner.height.saturating_sub(2);
+    f.render_widget(
+        Paragraph::new(text)
+            .wrap(Wrap { trim: false })
+            .style(Style::default().fg(Color::White)),
+        Rect::new(inner.x, inner.y, inner.width, msg_h),
+    );
+    let y = inner.y + inner.height.saturating_sub(1);
+    draw_button(f, app, inner.x, y, inner.x + inner.width, "Close", Btn::HelpClose, true, false);
+}
+
+fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormState) {
+    let area = centered_rect(86, 88, full_area);
+    f.render_widget(Clear, area);
+    let title = if form.existing_id.is_some() { "编辑 SSH 主机" } else { "新建 SSH 主机" };
+    let (block, inner) = modal_block(title, area);
+    f.render_widget(block, area);
+    if inner.height < 6 || inner.width < 20 {
+        return;
+    }
+    let button_rows: u16 = 2;
+    let error_h: u16 = if form.error.is_some() { 2 } else { 0 };
+    let fields_h = inner.height.saturating_sub(button_rows + error_h + 1);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for idx in 0..FIELD_COUNT {
+        let focused = form.focus == idx;
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        spans.push(Span::styled(
+            if focused { "▶ ".to_string() } else { "  ".to_string() },
+            Style::default().fg(Color::Yellow),
+        ));
+        spans.push(Span::styled(
+            format!("{:<18}", FormState::field_label(idx)),
+            Style::default().fg(Color::Cyan),
+        ));
+        let content = match idx {
+            F_FAVORITE => format!("[{}] {}", if form.favorite { "x" } else { " " }, if form.favorite { "收藏" } else { "未收藏" }),
+            F_CLEAR_PWD => format!(
+                "[{}] 清除已保存密码（当前：{}）",
+                if form.clear_password { "x" } else { " " },
+                if form.credentials_initial.password_saved { "已保存" } else { "未保存" }
+            ),
+            F_CLEAR_PASS => format!(
+                "[{}] 清除已保存口令（当前：{}）",
+                if form.clear_passphrase { "x" } else { " " },
+                if form.credentials_initial.passphrase_saved { "已保存" } else { "未保存" }
+            ),
+            F_PASSWORD => {
+                let saved = if form.credentials_initial.password_saved { "已保存" } else { "未保存" };
+                let typed = if form.password.is_empty() { String::new() } else { format!(" {}", "*".repeat(form.password.chars().count())) };
+                format!("{}{}（输入新值则替换）", saved, typed)
+            }
+            F_PASSPHRASE => {
+                let saved = if form.credentials_initial.passphrase_saved { "已保存" } else { "未保存" };
+                let typed = if form.passphrase.is_empty() { String::new() } else { format!(" {}", "*".repeat(form.passphrase.chars().count())) };
+                format!("{}{}（输入新值则替换）", saved, typed)
+            }
+            F_EXTRA => {
+                if form.extra_options.is_empty() { "—".to_string() } else { form.extra_options.clone() }
+            }
+            _ => {
+                let t = form.text(idx);
+                if t.is_empty() { "—".to_string() } else { t.to_string() }
+            }
+        };
+        spans.push(Span::styled(
+            content,
+            if focused {
+                Style::default().fg(Color::Black).bg(Color::Cyan)
+            } else {
+                Style::default().fg(Color::White)
+            },
+        ));
+        lines.push(Line::from(spans));
+    }
+    let fields_rect = Rect::new(inner.x, inner.y, inner.width, fields_h);
+    f.render_widget(
+        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false }),
+        fields_rect,
+    );
+    let mut y = inner.y + fields_h;
+    if let Some(err) = &form.error {
+        f.render_widget(
+            Paragraph::new(truncate_width(&format!("错误：{err}"), inner.width as usize))
+                .style(Style::default().fg(Color::White).bg(Color::Red)),
+            Rect::new(inner.x, y, inner.width, 1),
+        );
+        y += 1;
+    }
+    if !form.keyring_available {
+        f.render_widget(
+            Paragraph::new(truncate_width(
+                "提示：keyring 不可用，无法保存密码；可使用 ssh-agent 或私钥。",
+                inner.width as usize,
+            ))
+            .style(Style::default().fg(Color::Yellow)),
+            Rect::new(inner.x, y, inner.width, 1),
+        );
+    }
+    let btn_y = inner.y + inner.height.saturating_sub(button_rows);
+    let buttons = [
+        (Btn::FormSave, "Save", form.focus == BTN_SAVE, false),
+        (Btn::FormTest, if form.testing { "Testing..." } else { "Test Connection" }, form.focus == BTN_TEST, form.testing || app.test_rx.is_some()),
+        (Btn::FormCancel, "Cancel", form.focus == BTN_CANCEL, false),
+    ];
+    draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
+
+    // Clickable field rows
+    let clickable = fields_h.min(FIELD_COUNT as u16);
+    for idx in 0..clickable as usize {
+        let rect = Rect::new(inner.x, inner.y + idx as u16, inner.width, 1);
+        // Use a synthetic HitAction via app.hits handled in mouse code for form fields
+        app.hits.push((rect, HitAction::Row(usize::MAX - idx)));
+    }
+}
+
+fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &SettingsState) {
+    let area = centered_rect(72, 66, full_area);
+    f.render_widget(Clear, area);
+    let (block, inner) = modal_block("设置", area);
+    f.render_widget(block, area);
+    if inner.height < 5 || inner.width < 20 {
+        return;
+    }
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let fields = [
+        (
+            S_LAYOUT,
+            "panel_layout",
+            state.panel_layout.clone(),
+            format!("[{}]  Enter/←→ 切换", state.panel_layout),
+            app.settings.source_label("panel_layout"),
+        ),
+        (
+            S_RATIO,
+            "panel_ratio",
+            state.panel_ratio.clone(),
+            state.panel_ratio.clone(),
+            app.settings.source_label("panel_ratio"),
+        ),
+        (
+            S_OPEN_MODE,
+            "open_mode",
+            state.open_mode.clone(),
+            format!("[{}]  Enter/←→ 切换", state.open_mode),
+            app.settings.source_label("open_mode"),
+        ),
+        (
+            S_TAB_SESSION,
+            "tab_session",
+            state.tab_session.clone(),
+            state.tab_session.clone(),
+            app.settings.source_label("tab_session"),
+        ),
+    ];
+    for (idx, name, _val, shown, source) in fields {
+        let focused = state.focus == idx;
+        let mut spans = vec![
+            Span::styled(if focused { "▶ " } else { "  " }, Style::default().fg(Color::Yellow)),
+            Span::styled(format!("{:<15}", name), Style::default().fg(Color::Cyan)),
+        ];
+        spans.push(Span::styled(
+            format!("{:<24}", truncate_width(&shown, 24)),
+            if focused {
+                Style::default().fg(Color::Black).bg(Color::Cyan)
+            } else {
+                Style::default().fg(Color::White)
+            },
+        ));
+        spans.push(Span::styled(format!("  来源: {source}"), Style::default().fg(Color::DarkGray)));
+        lines.push(Line::from(spans));
+    }
+    lines.push(Line::from(Span::styled(
+        "tab_session: current | ssh | <自定义 label>；panel_ratio 范围 0.05-0.90。",
+        Style::default().fg(Color::Gray),
+    )));
+    lines.push(Line::from(Span::styled(
+        "确认保存后写 settings.json 并优先于 setup 参数；Reset 清除 settings.json。",
+        Style::default().fg(Color::Gray),
+    )));
+    let fields_h = inner.height.saturating_sub(3);
+    f.render_widget(
+        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false }),
+        Rect::new(inner.x, inner.y, inner.width, fields_h),
+    );
+    let mut y = inner.y + inner.height.saturating_sub(3);
+    if let Some(err) = &state.error {
+        f.render_widget(
+            Paragraph::new(truncate_width(&format!("错误：{err}"), inner.width as usize))
+                .style(Style::default().fg(Color::White).bg(Color::Red)),
+            Rect::new(inner.x, y, inner.width, 1),
+        );
+        y += 1;
+    }
+    let buttons = [
+        (Btn::SettingsSave, "Save", state.focus == S_BTN_SAVE, false),
+        (Btn::SettingsReset, "Reset", state.focus == S_BTN_RESET, false),
+        (Btn::SettingsCancel, "Cancel", state.focus == S_BTN_CANCEL, false),
+    ];
+    draw_button_flow(f, app, inner, y, inner.y + inner.height, &buttons);
+    for idx in 0..4u16 {
+        let rect = Rect::new(inner.x, inner.y + idx, inner.width, 1);
+        app.hits.push((rect, HitAction::Row(usize::MAX - 100 - idx as usize)));
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Keyboard / mouse                                                    */
+/* ------------------------------------------------------------------ */
+
+fn cycle_form_focus(form: &mut FormState, delta: isize) {
+    let n = FORM_ITEMS as isize;
+    let mut idx = form.focus as isize + delta;
+    if idx < 0 {
+        idx = n - 1;
+    }
+    if idx >= n {
+        idx = 0;
+    }
+    form.focus = idx as usize;
+}
+
+fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<Modal> {
+    if form.testing && app.test_rx.is_some() {
+        // Allow navigation/cancel while testing, but not editing? keep simple: allow all except submit.
+    }
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc, _) => {
+            if form.is_dirty() {
+                return Some(Modal::DirtyConfirm { form, focus: 0 });
+            }
+            return None;
+        }
+        (KeyCode::Tab, KeyModifiers::SHIFT) | (KeyCode::BackTab, _) => {
+            cycle_form_focus(&mut form, -1);
+            return Some(Modal::Form(form));
+        }
+        (KeyCode::Tab, _) => {
+            cycle_form_focus(&mut form, 1);
+            return Some(Modal::Form(form));
+        }
+        (KeyCode::Up, _) => {
+            cycle_form_focus(&mut form, -1);
+            return Some(Modal::Form(form));
+        }
+        (KeyCode::Down, _) => {
+            cycle_form_focus(&mut form, 1);
+            return Some(Modal::Form(form));
+        }
+        (KeyCode::Enter, _) => {
+            match form.focus {
+                F_FAVORITE => {
+                    form.favorite = !form.favorite;
+                    return Some(Modal::Form(form));
+                }
+                F_CLEAR_PWD => {
+                    form.clear_password = !form.clear_password;
+                    return Some(Modal::Form(form));
+                }
+                F_CLEAR_PASS => {
+                    form.clear_passphrase = !form.clear_passphrase;
+                    return Some(Modal::Form(form));
+                }
+                BTN_SAVE => return submit_form(app, form),
+                BTN_TEST => {
+                    start_test_connection(app, &mut form);
+                    return Some(Modal::Form(form));
+                }
+                BTN_CANCEL => {
+                    if form.is_dirty() {
+                        return Some(Modal::DirtyConfirm { form, focus: 0 });
+                    }
+                    return None;
+                }
+                _ => {
+                    cycle_form_focus(&mut form, 1);
+                    return Some(Modal::Form(form));
+                }
+            }
+        }
+        (KeyCode::Left, _) | (KeyCode::Right, _) => {
+            match form.focus {
+                F_FAVORITE => form.favorite = !form.favorite,
+                F_CLEAR_PWD => form.clear_password = !form.clear_password,
+                F_CLEAR_PASS => form.clear_passphrase = !form.clear_passphrase,
+                BTN_SAVE | BTN_TEST | BTN_CANCEL => {
+                    if matches!(key.code, KeyCode::Left) {
+                        cycle_form_focus(&mut form, -1);
+                    } else {
+                        cycle_form_focus(&mut form, 1);
+                    }
+                }
+                _ => {}
+            }
+            return Some(Modal::Form(form));
+        }
+        (KeyCode::Char(c), KeyModifiers::CONTROL) if c == 'u' => {
+            if let Some(t) = form.text_mut(form.focus) {
+                t.clear();
+            }
+            return Some(Modal::Form(form));
+        }
+        (KeyCode::Char(c), _) => {
+            let focus = form.focus;
+            if focus == F_PORT && !c.is_ascii_digit() {
+                return Some(Modal::Form(form));
+            }
+            if !c.is_control() {
+                if let Some(t) = form.text_mut(focus) {
+                    t.push(c);
+                }
+            }
+            return Some(Modal::Form(form));
+        }
+        (KeyCode::Backspace, _) => {
+            if let Some(t) = form.text_mut(form.focus) {
+                t.pop();
+            }
+            return Some(Modal::Form(form));
+        }
+        _ => {}
+    }
+    Some(Modal::Form(form))
+}
+
+fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -> Option<Modal> {
+    match key.code {
+        KeyCode::Esc => return None,
+        KeyCode::Tab | KeyCode::Down => {
+            state.focus = (state.focus + 1) % S_ITEMS;
+            return Some(Modal::Settings(state));
+        }
+        KeyCode::BackTab | KeyCode::Up => {
+            state.focus = (state.focus + S_ITEMS - 1) % S_ITEMS;
+            return Some(Modal::Settings(state));
+        }
+        KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') => {
+            match state.focus {
+                S_LAYOUT => {
+                    state.panel_layout = if state.panel_layout == "sidecar" { "overlay" } else { "sidecar" }.into();
+                    return Some(Modal::Settings(state));
+                }
+                S_OPEN_MODE => {
+                    state.open_mode = if state.open_mode == "tab" { "session" } else { "tab" }.into();
+                    return Some(Modal::Settings(state));
+                }
+                S_RATIO | S_TAB_SESSION => {
+                    if let KeyCode::Char(' ') = key.code {
+                        if let Some(t) = settings_text_mut(&mut state) {
+                            t.push(' ');
+                        }
+                    }
+                    return Some(Modal::Settings(state));
+                }
+                _ => {}
+            }
+        }
+        KeyCode::Enter => {
+            return match state.focus {
+                S_BTN_SAVE => save_settings_modal(app, &state),
+                S_BTN_RESET => reset_settings_modal(app, &state),
+                S_BTN_CANCEL => None,
+                S_LAYOUT => {
+                    state.panel_layout = if state.panel_layout == "sidecar" { "overlay" } else { "sidecar" }.into();
+                    Some(Modal::Settings(state))
+                }
+                S_OPEN_MODE => {
+                    state.open_mode = if state.open_mode == "tab" { "session" } else { "tab" }.into();
+                    Some(Modal::Settings(state))
+                }
+                _ => {
+                    state.focus = (state.focus + 1) % S_ITEMS;
+                    Some(Modal::Settings(state))
+                }
+            };
+        }
+        KeyCode::Char(c) if state.focus == S_RATIO || state.focus == S_TAB_SESSION => {
+            if state.focus == S_RATIO && !(c.is_ascii_digit() || c == '.') {
+                return Some(Modal::Settings(state));
+            }
+            if !c.is_control() {
+                if let Some(t) = settings_text_mut(&mut state) {
+                    t.push(c);
+                }
+            }
+            return Some(Modal::Settings(state));
+        }
+        KeyCode::Backspace => {
+            if let Some(t) = settings_text_mut(&mut state) {
+                t.pop();
+            }
+            return Some(Modal::Settings(state));
+        }
+        _ => {}
+    }
+    Some(Modal::Settings(state))
+}
+
+fn settings_text_mut(state: &mut SettingsState) -> Option<&mut String> {
+    match state.focus {
+        S_RATIO => Some(&mut state.panel_ratio),
+        S_TAB_SESSION => Some(&mut state.tab_session),
+        _ => None,
+    }
+}
+
+fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal> {
+    match modal {
+        Modal::Form(form) => handle_form_key(app, form, key),
+        Modal::Settings(state) => handle_settings_key(app, state, key),
+        Modal::Help => {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('?')) {
+                None
+            } else {
+                Some(Modal::Help)
+            }
+        }
+        Modal::Message { title, message, .. } => {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' ')) {
+                None
+            } else {
+                Some(Modal::Message { title, message, focus: 0 })
+            }
+        }
+        Modal::DeleteConfirm { host_id, alias, focus } => {
+            let n = 2usize;
+            match key.code {
+                KeyCode::Esc => None,
+                KeyCode::Left | KeyCode::Up | KeyCode::BackTab => {
+                    Some(Modal::DeleteConfirm { host_id, alias, focus: (focus + n - 1) % n })
+                }
+                KeyCode::Right | KeyCode::Down | KeyCode::Tab => {
+                    Some(Modal::DeleteConfirm { host_id, alias, focus: (focus + 1) % n })
+                }
+                KeyCode::Enter => {
+                    if focus == 1 {
+                        delete_confirmed(app, &host_id, &alias);
+                        None
+                    } else {
+                        None
+                    }
+                }
+                _ => Some(Modal::DeleteConfirm { host_id, alias, focus }),
+            }
+        }
+        Modal::Conflict { mut form, alias, focus } => {
+            let n = 3usize;
+            match key.code {
+                KeyCode::Esc => {
+                    form.focus = F_ALIAS;
+                    Some(Modal::Form(form))
+                }
+                KeyCode::Left | KeyCode::Up | KeyCode::BackTab => {
+                    Some(Modal::Conflict { form, alias, focus: (focus + n - 1) % n })
+                }
+                KeyCode::Right | KeyCode::Down | KeyCode::Tab => {
+                    Some(Modal::Conflict { form, alias, focus: (focus + 1) % n })
+                }
+                KeyCode::Enter => match focus {
+                    0 | 1 => {
+                        form.focus = F_ALIAS;
+                        form.error = Some(format!("别名 {alias} 冲突，请修改别名"));
+                        Some(Modal::Form(form))
+                    }
+                    2 => {
+                        let base = form.alias.trim().trim_end_matches('-').to_string();
+                        let mut idx = 2u32;
+                        let candidate = loop {
+                            let c = format!("{base}-{idx}");
+                            if !alias_exists(app, &c) {
+                                break c;
+                            }
+                            idx += 1;
+                            if idx > 999 {
+                                break format!("{base}-{}", uuid::Uuid::new_v4().simple());
+                            }
+                        };
+                        form.alias = candidate;
+                        form.existing_id = None;
+                        form.credentials_initial = CredentialsState::default();
+                        form.favorite = false;
+                        return submit_form(app, form);
+                    }
+                    _ => Some(Modal::Conflict { form, alias, focus }),
+                },
+                _ => Some(Modal::Conflict { form, alias, focus }),
+            }
+        }
+        Modal::DirtyConfirm { form, focus } => {
+            let n = 2usize;
+            match key.code {
+                KeyCode::Esc => Some(Modal::Form(form)),
+                KeyCode::Left | KeyCode::Up | KeyCode::BackTab => {
+                    Some(Modal::DirtyConfirm { form, focus: (focus + n - 1) % n })
+                }
+                KeyCode::Right | KeyCode::Down | KeyCode::Tab => {
+                    Some(Modal::DirtyConfirm { form, focus: (focus + 1) % n })
+                }
+                KeyCode::Enter => {
+                    if focus == 1 {
+                        None
+                    } else {
+                        Some(Modal::Form(form))
+                    }
+                }
+                _ => Some(Modal::DirtyConfirm { form, focus }),
+            }
+        }
+    }
+}
+
+fn alias_exists(app: &App, alias: &str) -> bool {
+    let managed = app.hosts_map.values().any(|h| h.alias == alias);
+    let external = app.external_map.contains_key(alias) && !managed;
+    managed || external
+}
+
+fn delete_confirmed(app: &mut App, host_id: &str, alias: &str) {
+    match service::delete_host(&app.paths, host_id) {
+        Ok(Some(_)) => {
+            app.refresh_data(None);
+            app.toast(ToastLevel::Ok, format!("已删除 {alias}"));
+        }
+        Ok(None) => {
+            app.refresh_data(None);
+            app.toast(ToastLevel::Info, "主机已不存在");
+        }
+        Err(e) => app.toast(ToastLevel::Error, format!("删除失败：{e}")),
+    }
+}
+
+fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
+    match modal {
+        Modal::DeleteConfirm { host_id, alias, .. } => match btn {
+            Btn::DeleteConfirm => {
+                delete_confirmed(app, &host_id, &alias);
+                None
+            }
+            Btn::DeleteCancel => None,
+            _ => Some(Modal::DeleteConfirm { host_id, alias, focus: 0 }),
+        },
+        Modal::Conflict { mut form, alias, .. } => match btn {
+            Btn::ConflictBack => {
+                form.focus = F_ALIAS;
+                Some(Modal::Form(form))
+            }
+            Btn::ConflictRename => {
+                form.focus = F_ALIAS;
+                form.error = Some(format!("别名 {alias} 冲突，请修改别名"));
+                Some(Modal::Form(form))
+            }
+            Btn::ConflictCopy => {
+                let base = form.alias.trim().trim_end_matches('-').to_string();
+                let mut idx = 2u32;
+                let candidate = loop {
+                    let c = format!("{base}-{idx}");
+                    if !alias_exists(app, &c) {
+                        break c;
+                    }
+                    idx += 1;
+                    if idx > 999 {
+                        break format!("{base}-{}", uuid::Uuid::new_v4().simple());
+                    }
+                };
+                form.alias = candidate;
+                form.existing_id = None;
+                form.credentials_initial = CredentialsState::default();
+                form.favorite = false;
+                submit_form(app, form)
+            }
+            _ => Some(Modal::Conflict { form, alias, focus: 0 }),
+        },
+        Modal::DirtyConfirm { form, .. } => match btn {
+            Btn::DirtyDiscard => None,
+            Btn::DirtyCancel => Some(Modal::Form(form)),
+            _ => Some(Modal::DirtyConfirm { form, focus: 0 }),
+        },
+        Modal::Message { title, message, .. } => match btn {
+            Btn::MessageOk => None,
+            _ => Some(Modal::Message { title, message, focus: 0 }),
+        },
+        Modal::Help => match btn {
+            Btn::HelpClose => None,
+            _ => Some(Modal::Help),
+        },
+        Modal::Settings(state) => match btn {
+            Btn::SettingsSave => save_settings_modal(app, &state),
+            Btn::SettingsReset => reset_settings_modal(app, &state),
+            Btn::SettingsCancel => None,
+            _ => Some(Modal::Settings(state)),
+        },
+        Modal::Form(mut form) => match btn {
+            Btn::FormSave => submit_form(app, form),
+            Btn::FormTest => {
+                start_test_connection(app, &mut form);
+                Some(Modal::Form(form))
+            }
+            Btn::FormCancel => {
+                if form.is_dirty() {
+                    Some(Modal::DirtyConfirm { form, focus: 0 })
+                } else {
+                    None
+                }
+            }
+            _ => Some(Modal::Form(form)),
+        },
+    }
+}
+
+fn handle_form_field_click(app: &mut App, mut form: FormState, idx: usize) -> Option<Modal> {
+    if idx >= FIELD_COUNT {
+        return Some(Modal::Form(form));
+    }
+    form.focus = idx;
+    match idx {
+        F_FAVORITE => form.favorite = !form.favorite,
+        F_CLEAR_PWD => form.clear_password = !form.clear_password,
+        F_CLEAR_PASS => form.clear_passphrase = !form.clear_passphrase,
+        _ => {}
+    }
+    let _ = app;
+    Some(Modal::Form(form))
+}
+
+fn handle_settings_field_click(app: &mut App, mut state: SettingsState, idx: usize) -> Option<Modal> {
+    if idx >= 4 {
+        return Some(Modal::Settings(state));
+    }
+    if state.focus == idx {
+        match idx {
+            S_LAYOUT => state.panel_layout = if state.panel_layout == "sidecar" { "overlay" } else { "sidecar" }.into(),
+            S_OPEN_MODE => state.open_mode = if state.open_mode == "tab" { "session" } else { "tab" }.into(),
+            _ => {}
+        }
+    }
+    state.focus = idx;
+    let _ = app;
+    Some(Modal::Settings(state))
+}
+
+fn handle_main_key(app: &mut App, key: KeyEvent) {
+    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        app.request_close();
+        return;
+    }
+    if app.search_mode {
+        match key.code {
+            KeyCode::Esc => {
+                app.search_mode = false;
+            }
+            KeyCode::Enter => {
+                app.search_mode = false;
+            }
+            KeyCode::Backspace => {
+                app.search.pop();
+                app.rebuild_rows(None);
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                app.search.clear();
+                app.rebuild_rows(None);
+            }
+            KeyCode::Char(c) if !c.is_control() => {
+                app.search.push(c);
+                app.rebuild_rows(None);
+            }
+            _ => {}
+        }
+        return;
+    }
+    match key.code {
+        KeyCode::Char('j') | KeyCode::Down => app.move_selection(1),
+        KeyCode::Char('k') | KeyCode::Up => app.move_selection(-1),
+        KeyCode::Home => {
+            app.selected = 0;
+        }
+        KeyCode::End => {
+            if !app.rows.is_empty() {
+                app.selected = app.rows.len() - 1;
+            }
+        }
+        KeyCode::PageDown => app.move_selection(10),
+        KeyCode::PageUp => app.move_selection(-10),
+        KeyCode::Enter => app.connect_selected(),
+        KeyCode::Char('J') => app.jump_selected(),
+        KeyCode::Char('/') => {
+            app.search_mode = true;
+            app.hits.clear();
+        }
+        KeyCode::Char('n') => {
+            let group = app.group_filter.clone();
+            app.modal = Some(Modal::Form(FormState::new_blank(group, app.keyring.available)));
+        }
+        KeyCode::Char('e') => app.open_form_for_selected(),
+        KeyCode::Char('d') => app.request_delete(),
+        KeyCode::Char('c') => app.copy_selected_external(),
+        KeyCode::Char('g') => app.cycle_group(),
+        KeyCode::Char('x') => app.cycle_source(),
+        KeyCode::Char('v') => app.cycle_view(),
+        KeyCode::Char('s') => {
+            let eff = &app.settings.effective;
+            app.modal = Some(Modal::Settings(SettingsState {
+                panel_layout: eff.panel_layout.clone(),
+                panel_ratio: format!("{:.2}", eff.panel_ratio),
+                open_mode: eff.open_mode.clone(),
+                tab_session: eff.tab_session.clone(),
+                focus: 0,
+                error: None,
+            }));
+        }
+        KeyCode::Char('l') => app.switch_layout_toggle(),
+        KeyCode::Char('?') => app.modal = Some(Modal::Help),
+        KeyCode::Esc => app.request_close(),
+        KeyCode::Char('q') => app.request_close(),
+        _ => {}
+    }
+}
+
+fn handle_button(app: &mut App, btn: Btn) {
+    match btn {
+        Btn::ViewAll => {
+            app.view = ViewKind::All;
+            app.rebuild_rows(None);
+        }
+        Btn::ViewFav => {
+            app.view = ViewKind::Favorites;
+            app.rebuild_rows(None);
+        }
+        Btn::ViewRecent => {
+            app.view = ViewKind::Recent;
+            app.rebuild_rows(None);
+        }
+        Btn::GroupCycle => app.cycle_group(),
+        Btn::SourceCycle => app.cycle_source(),
+        Btn::Search => {
+            app.search_mode = true;
+        }
+        Btn::Connect => app.connect_selected(),
+        Btn::Jump => app.jump_selected(),
+        Btn::New => {
+            let group = app.group_filter.clone();
+            app.modal = Some(Modal::Form(FormState::new_blank(group, app.keyring.available)));
+        }
+        Btn::Edit => app.open_form_for_selected(),
+        Btn::Copy => app.copy_selected_external(),
+        Btn::Delete => app.request_delete(),
+        Btn::Layout => app.switch_layout_toggle(),
+        Btn::Settings => {
+            let eff = &app.settings.effective;
+            app.modal = Some(Modal::Settings(SettingsState {
+                panel_layout: eff.panel_layout.clone(),
+                panel_ratio: format!("{:.2}", eff.panel_ratio),
+                open_mode: eff.open_mode.clone(),
+                tab_session: eff.tab_session.clone(),
+                focus: 0,
+                error: None,
+            }));
+        }
+        Btn::Help => app.modal = Some(Modal::Help),
+        Btn::Close => app.request_close(),
+        _ => {}
+    }
+}
+
+fn hit_at(app: &App, col: u16, row: u16) -> Option<HitAction> {
+    for (rect, action) in &app.hits {
+        if col >= rect.x && col < rect.x + rect.width && row >= rect.y && row < rect.y + rect.height {
+            return Some(action.clone());
+        }
+    }
+    None
+}
+
+fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
+    app.mouse_pos = Some((col, row));
+    match kind {
+        MouseEventKind::Moved => {}
+        MouseEventKind::ScrollDown => {
+            if app.modal.is_none() {
+                app.move_selection(1);
+            }
+        }
+        MouseEventKind::ScrollUp => {
+            if app.modal.is_none() {
+                app.move_selection(-1);
+            }
+        }
+        MouseEventKind::Down(MouseButton::Left) => {
+            let Some(hit) = hit_at(app, col, row) else { return };
+            if let Some(modal) = app.modal.take() {
+                match hit {
+                    HitAction::Button(btn) => {
+                        app.modal = handle_modal_button(app, modal, btn);
+                    }
+                    HitAction::Row(encoded) => {
+                        if encoded >= usize::MAX - 1000 {
+                            if encoded <= usize::MAX - 100 {
+                                // settings field index: usize::MAX - 100 - idx
+                                let idx = usize::MAX - 100 - encoded;
+                                if let Modal::Settings(state) = modal {
+                                    app.modal = handle_settings_field_click(app, state, idx);
+                                } else {
+                                    app.modal = Some(modal);
+                                }
+                            } else {
+                                // form field index: usize::MAX - idx
+                                let idx = usize::MAX - encoded;
+                                if let Modal::Form(form) = modal {
+                                    app.modal = handle_form_field_click(app, form, idx);
+                                } else {
+                                    app.modal = Some(modal);
+                                }
+                            }
+                        } else {
+                            app.modal = Some(modal);
+                        }
+                    }
+                }
+                return;
+            }
+            match hit {
+                HitAction::Button(btn) => handle_button(app, btn),
+                HitAction::Row(idx) => {
+                    if idx < app.rows.len() {
+                        let is_double = app
+                            .last_click
+                            .map(|(t, i)| i == idx && t.elapsed() < Duration::from_millis(450))
+                            .unwrap_or(false);
+                        app.selected = idx;
+                        app.last_click = Some((Instant::now(), idx));
+                        if is_double {
+                            app.connect_selected();
+                        } else if app.settings.effective.panel_layout == "overlay" {
+                            app.check_selected_recent_liveness();
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Main loop                                                           */
+/* ------------------------------------------------------------------ */
+
+fn drain_test_result(app: &mut App) {
+    let Some(rx) = &app.test_rx else { return };
+    match rx.try_recv() {
+        Ok(result) => {
+            app.test_rx = None;
+            let title = if result.ok { "Test Connection 成功" } else { "Test Connection 失败" };
+            let message = format!(
+                "{}\n耗时 {} ms{}\n\n{}",
+                result.summary,
+                result.elapsed_ms,
+                if result.timed_out { "（超时）" } else { "" },
+                result.detail
+            );
+            if let Some(Modal::Form(form)) = &mut app.modal {
+                form.testing = false;
+            }
+            app.modal = Some(Modal::Message {
+                title: title.to_string(),
+                message,
+                focus: 0,
+            });
+        }
+        Err(TryRecvError::Empty) => {}
+        Err(TryRecvError::Disconnected) => {
+            app.test_rx = None;
+            if let Some(Modal::Form(form)) = &mut app.modal {
+                form.testing = false;
+            }
+            app.toast(ToastLevel::Error, "Test Connection 工作线程异常结束");
+        }
+    }
+}
+
+fn restore_terminal_best_effort() {
+    let _ = disable_raw_mode();
+    let _ = execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen, Show);
+}
+
+pub fn run_panel(socket: &str, label: &str) -> i32 {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        eprintln!("rex-ssh panel must run in a terminal");
+        return 2;
+    }
+    STOP_FLAG.store(false, Ordering::SeqCst);
+    unsafe {
+        libc::signal(libc::SIGINT, handle_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGHUP, handle_signal as *const () as libc::sighandler_t);
+    }
+    let paths = Paths::from_env();
+    let _ = paths.ensure_data_dir();
+    let mut guard = match TermGuard::enter() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore_terminal_best_effort();
+        prev_hook(info);
+    }));
+    let backend = CrosstermBackend::new(io::stdout());
+    let mut terminal = match Terminal::new(backend) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("create terminal failed: {e}");
+            guard.restore();
+            return 1;
+        }
+    };
+    let _ = terminal.hide_cursor();
+    let mut app = App::new(paths, socket, label);
+    let mut last_tick = Instant::now();
+    loop {
+        if STOP_FLAG.load(Ordering::SeqCst) || app.quit {
+            break;
+        }
+        drain_test_result(&mut app);
+        if let Some(toast) = &app.toast {
+            if Instant::now() >= toast.expires {
+                app.toast = None;
+            }
+        }
+        if let Err(e) = terminal.draw(|f| {
+            let area = f.area();
+            draw_main(f, &mut app, area);
+            if app.modal.is_some() {
+                draw_modal(f, &mut app, area);
+            }
+            draw_toast(f, &mut app, area);
+        }) {
+            eprintln!("draw error: {e}");
+            break;
+        }
+        let timeout = Duration::from_millis(50);
+        match event::poll(timeout) {
+            Ok(true) => {
+                if let Ok(ev) = event::read() {
+                    match ev {
+                        Event::Key(key) if key.kind == KeyEventKind::Press => {
+                            if let Some(modal) = app.modal.take() {
+                                app.modal = handle_modal_key(&mut app, modal, key);
+                            } else {
+                                handle_main_key(&mut app, key);
+                            }
+                        }
+                        Event::Mouse(mouse) => {
+                            handle_mouse(&mut app, mouse.kind, mouse.column, mouse.row);
+                        }
+                        Event::Resize(_, _) => {}
+                        _ => {}
+                    }
+                }
+            }
+            Ok(false) => {}
+            Err(_) => break,
+        }
+        if last_tick.elapsed() > Duration::from_secs(60) {
+            // Keep long-running panel responsive even if no input arrives.
+            last_tick = Instant::now();
+            let _ = last_tick;
+        }
+        if app.settings.effective.panel_layout == "overlay" {
+            // Refresh liveness map when selection changed but check was missed.
+            app.check_selected_recent_liveness();
+        }
+    }
+    // If the bridge disappeared entirely, try to close the panel only when we
+    // still have a usable connection; Drop handles best-effort shutdown.
+    guard.restore();
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn temp_paths() -> (tempfile::TempDir, Paths) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let vars = vec![
+            ("HOME".to_string(), root.to_string_lossy().into_owned()),
+            ("REX_SSH_DATA_DIR".to_string(), root.join("data").to_string_lossy().into_owned()),
+            ("REX_SSH_SSH_DIR".to_string(), root.join("ssh").to_string_lossy().into_owned()),
+            ("REX_SSH_SSH_CONFIG".to_string(), root.join("ssh/config").to_string_lossy().into_owned()),
+            ("REX_SSH_INIT_LUA".to_string(), root.join("init.lua").to_string_lossy().into_owned()),
+        ];
+        (dir, Paths::resolve(&vars))
+    }
+
+    fn test_app(paths: Paths) -> App {
+        let settings = ResolvedSettings::load(&paths, SettingsPatch::default())
+            .unwrap_or_else(|_| ResolvedSettings {
+                setup: Default::default(),
+                file: Default::default(),
+                effective: Default::default(),
+            });
+        let mut app = App {
+            paths,
+            settings,
+            keyring: KeyringStatus {
+                available: true,
+                message: "test".into(),
+            },
+            include_active: false,
+            hosts_map: BTreeMap::new(),
+            external_map: BTreeMap::new(),
+            recent: RecentFile::default(),
+            recent_alive: BTreeMap::new(),
+            rows: Vec::new(),
+            groups: Vec::new(),
+            view: ViewKind::All,
+            group_filter: None,
+            source_filter: SourceFilter::All,
+            search: String::new(),
+            search_mode: false,
+            selected: 0,
+            list_scroll: 0,
+            modal: None,
+            toast: None,
+            hits: Vec::new(),
+            bridge: BridgeClient::new("/tmp/rex-ssh-panel-nonexistent-test.sock"),
+            label: "rex-ssh".into(),
+            client_started_at: Instant::now(),
+            mouse_pos: None,
+            last_click: None,
+            test_rx: None,
+            quit: false,
+        };
+        app.refresh_data(None);
+        app
+    }
+
+    fn render_text(app: &mut App, width: u16, height: u16) -> String {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_main(f, app, area);
+                if app.modal.is_some() {
+                    draw_modal(f, app, area);
+                }
+                draw_toast(f, app, area);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let mut out = String::new();
+        for y in 0..height {
+            let mut x = 0u16;
+            while x < width {
+                let sym = buf.cell((x, y)).map(|c| c.symbol()).unwrap_or(" ");
+                out.push_str(sym);
+                let span = UnicodeWidthStr::width(sym).max(1) as u16;
+                x = x.saturating_add(span);
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn seed_hosts(paths: &Paths) {
+        service::ensure_ready(paths).unwrap();
+        let mut prod = HostRecord::new("prod", "10.0.0.1");
+        prod.user = Some("deploy".into());
+        prod.group = Some("web".into());
+        prod.favorite = true;
+        prod.notes = "production db".into();
+        prod.tags = vec!["db".into(), "prod".into()];
+        let saved = service::create_host(paths, &prod).unwrap();
+        service::record_connection(
+            paths,
+            &saved.id,
+            "prod",
+            "unix:///tmp/test.sock",
+            "session:s1",
+            "window:w1",
+        )
+        .unwrap();
+        let mut stage = HostRecord::new("staging", "10.0.0.2");
+        stage.group = Some("edge".into());
+        service::create_host(paths, &stage).unwrap();
+        let mut ext_dir = paths.ssh_dir.clone();
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        let mut content = std::fs::read_to_string(&paths.ssh_config).unwrap_or_default();
+        content.push_str("Host legacy\n  HostName 192.168.1.5\n  User ops\n");
+        std::fs::write(&paths.ssh_config, content).unwrap();
+        ext_dir.push("dummy");
+    }
+
+    fn press_key(app: &mut App, key: KeyEvent) {
+        if let Some(modal) = app.modal.take() {
+            app.modal = handle_modal_key(app, modal, key);
+        } else {
+            handle_main_key(app, key);
+        }
+    }
+
+    #[test]
+    fn renders_list_and_filters_without_panicking() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        assert_eq!(app.rows.len(), 3);
+        let text = render_text(&mut app, 100, 30);
+        assert!(text.contains("prod"), "missing prod: {text}");
+        assert!(text.contains("staging"));
+        assert!(text.contains("legacy"));
+        assert!(text.contains("rex-ssh"));
+
+        // Favorites view
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.view, ViewKind::Favorites);
+        assert_eq!(app.rows.len(), 1);
+        assert_eq!(app.rows[0].alias, "prod");
+
+        // Recent view
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.view, ViewKind::Recent);
+        assert_eq!(app.rows.len(), 1);
+
+        // Back to All, search by notes
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert!(app.search_mode);
+        for ch in "production".chars() {
+            press_key(&mut app, KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert_eq!(app.rows.len(), 1);
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.search_mode);
+        assert_eq!(app.rows.len(), 1);
+        // Re-enter search and clear the query with Ctrl-U; Esc closes search mode.
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.rows.len(), 3);
+    }
+
+    #[test]
+    fn renders_forms_settings_and_help_modals() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+
+        // Help
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Help)));
+        let text = render_text(&mut app, 100, 30);
+        assert!(text.contains("Help") || text.contains("帮助") || text.contains("Enter"));
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+
+        // New form
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Form(_))));
+        let text = render_text(&mut app, 110, 34);
+        assert!(text.contains("Alias") || text.contains("别名"), "form text: {text}");
+        assert!(text.contains("HostName") || text.contains("主机名"));
+        // Esc on clean form closes directly
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+
+        // Edit form for managed host
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Form(_))));
+        // Type into alias field to make dirty, then Esc triggers dirty confirm
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::DirtyConfirm { .. })));
+        let _ = render_text(&mut app, 100, 30);
+        // Esc cancels the confirm and returns to editing.
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Form(_))));
+        // Esc again -> DirtyConfirm; Right moves to Discard, Enter discards.
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+
+        // Settings
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Settings(_))));
+        let text = render_text(&mut app, 100, 30);
+        assert!(text.contains("panel_layout") || text.contains("布局"));
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+
+        // Delete confirm for managed host -> default focus Cancel, Esc closes
+        press_key(&mut app, KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::DeleteConfirm { .. })));
+        let _ = render_text(&mut app, 100, 30);
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+    }
+}

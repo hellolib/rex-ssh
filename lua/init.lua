@@ -1,0 +1,435 @@
+-- rex-ssh: SSH connection manager plugin for Rex (Lua entry point).
+--
+-- Usage in ~/.config/rex/init.lua:
+--   require("rex-ssh").setup{}
+--
+-- setup options:
+--   key             shortcut to toggle the manager panel (default "cmd+shift+s")
+--   panel_layout    "sidecar" | "overlay" (default "sidecar")
+--   panel_ratio     sidecar width ratio (default 0.25)
+--   open_mode       "tab" | "session" (default "tab")
+--   tab_session     "current" | "ssh" | "<session label>" (default "current")
+--   bin             path to the rex-ssh binary (default: $REX_SSH_BIN or
+--                   ~/.local/bin/rex-ssh)
+
+local M = {}
+
+local active_opts = {}
+local BIN_DEFAULT_NAME = "rex-ssh"
+
+local function trim(s)
+  if type(s) ~= "string" then
+    return ""
+  end
+  return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function getenv(name)
+  local ok, value = pcall(function()
+    return os.getenv(name)
+  end)
+  if ok and type(value) == "string" and value ~= "" then
+    return value
+  end
+  return nil
+end
+
+local function expand_home(path)
+  if type(path) ~= "string" then
+    return path
+  end
+  local home = getenv("HOME") or ""
+  if path == "~" then
+    return home
+  end
+  if path:sub(1, 2) == "~/" then
+    return home .. path:sub(2)
+  end
+  return path
+end
+
+local function run_capture(argv)
+  -- In config/action context `rex.exec` is not callable directly; use the
+  -- exec.start handle and wait for the captured result.
+  local ok, h = pcall(rex.exec.start, argv)
+  if not ok or not h then
+    return nil
+  end
+  local wok, r = pcall(function()
+    return h:wait()
+  end)
+  if not wok or type(r) ~= "table" then
+    return nil
+  end
+  return r
+end
+
+local function home_dir()
+  local h = getenv("HOME")
+  if h then
+    return h
+  end
+  local r = run_capture({ "sh", "-c", "printf %s \"$HOME\"" })
+  if r and type(r.stdout) == "string" and r.stdout ~= "" then
+    return trim(r.stdout)
+  end
+  return "/tmp"
+end
+
+local function data_dir()
+  local override = getenv("REX_SSH_DATA_DIR")
+  if override then
+    return expand_home(override)
+  end
+  local xdg = getenv("XDG_DATA_HOME")
+  if xdg then
+    return expand_home(xdg) .. "/rex-ssh"
+  end
+  return home_dir() .. "/.local/share/rex-ssh"
+end
+
+local function runtime_dir()
+  local xdg = getenv("XDG_RUNTIME_DIR")
+  if xdg then
+    return expand_home(xdg) .. "/rex-ssh"
+  end
+  return "/tmp/rex-ssh-runtime"
+end
+
+local function code_dir()
+  local ok, info = pcall(function()
+    return debug and debug.getinfo and debug.getinfo(1, "S") or nil
+  end)
+  local source = ok and info and info.source or ""
+  local path = source:match("^@(.*)$") or source
+  if path:find("/") then
+    return path:match("^(.*)/[^/]+$") or "."
+  end
+  if active_opts.code_dir then
+    return active_opts.code_dir
+  end
+  return home_dir() .. "/.config/rex/rex-ssh"
+end
+
+local function rex_bin()
+  local override = active_opts.rex_bin or getenv("REX_BIN")
+  if override and override ~= "" then
+    return override
+  end
+  local r = run_capture({ "sh", "-c", "command -v rex 2>/dev/null" })
+  if r and r.ok and type(r.stdout) == "string" then
+    local p = trim(r.stdout)
+    if p ~= "" then
+      return p
+    end
+  end
+  return "rex"
+end
+
+local function plugin_bin(opts)
+  local candidate = opts and opts.bin
+  if not candidate or candidate == "" then
+    candidate = getenv("REX_SSH_BIN")
+  end
+  if not candidate or candidate == "" then
+    return expand_home(home_dir() .. "/.local/bin/rex-ssh")
+  end
+  return expand_home(candidate)
+end
+
+local function read_json_file(path)
+  local f = io.open(path, "r")
+  if not f then
+    return {}
+  end
+  local content = f:read("*a")
+  f:close()
+  if not content or content == "" then
+    return {}
+  end
+  local ok, decoded = pcall(rex.json.decode, content)
+  if ok and type(decoded) == "table" then
+    return decoded
+  end
+  return {}
+end
+
+local function settings_file_patch()
+  local data = read_json_file(data_dir() .. "/settings.json")
+  local patch = {}
+  for _, field in ipairs({ "panel_layout", "panel_ratio", "open_mode", "tab_session" }) do
+    if data[field] ~= nil then
+      patch[field] = data[field]
+    end
+  end
+  return patch
+end
+
+local function setup_patch(opts)
+  local patch = {}
+  for _, field in ipairs({ "panel_layout", "panel_ratio", "open_mode", "tab_session" }) do
+    if opts[field] ~= nil then
+      patch[field] = opts[field]
+    end
+  end
+  return patch
+end
+
+local function effective_layout(opts)
+  local file_patch = settings_file_patch()
+  local layout = "sidecar"
+  local ratio = 0.25
+  if opts.panel_layout ~= nil then
+    layout = opts.panel_layout
+  end
+  if file_patch.panel_layout ~= nil then
+    layout = file_patch.panel_layout
+  end
+  if opts.panel_ratio ~= nil then
+    ratio = tonumber(opts.panel_ratio) or 0.25
+  end
+  if file_patch.panel_ratio ~= nil then
+    ratio = tonumber(file_patch.panel_ratio) or 0.25
+  end
+  if layout ~= "overlay" then
+    layout = "sidecar"
+  end
+  if ratio < 0.05 then
+    ratio = 0.05
+  end
+  if ratio > 0.9 then
+    ratio = 0.9
+  end
+  return layout, ratio
+end
+
+local function server_endpoint()
+  local status = rex.call("server.status", {})
+  if type(status) ~= "table" or type(status.listeners) ~= "table" then
+    return ""
+  end
+  local fallback
+  for _, listener in ipairs(status.listeners) do
+    local ep = listener.endpoint
+    if type(ep) == "string" and ep:match("^unix://") then
+      if listener.primary then
+        return ep
+      end
+      if not fallback then
+        fallback = ep
+      end
+    end
+  end
+  return fallback or ""
+end
+
+local function sanitize_name(s)
+  return (tostring(s):gsub("[^%w]", "-"))
+end
+
+local function socket_path(session_id)
+  local uid = getenv("UID") or ""
+  if uid == "" then
+    local r = run_capture({ "id", "-u" })
+    if r and r.ok and type(r.stdout) == "string" then
+      uid = trim(r.stdout)
+    end
+  end
+  if uid == "" then
+    uid = "0"
+  end
+  return runtime_dir() .. "/" .. sanitize_name(uid) .. "-" .. sanitize_name(session_id) .. ".sock"
+end
+
+local function find_panel(session_id)
+  local view = rex.call("session.view", { session_id = session_id })
+  if type(view) ~= "table" then
+    return nil
+  end
+  for _, window in ipairs(view.windows or {}) do
+    for _, layer in ipairs(window.layers or {}) do
+      for _, block in ipairs(layer.blocks or {}) do
+        if block.label == "rex-ssh" and block.creator_name == "com.superlogical.terminal" then
+          return {
+            block_id = block.block_id,
+            layer_id = layer.layer_id,
+            window_id = window.window_id,
+            kind = layer.kind,
+          }
+        end
+      end
+    end
+  end
+  return nil
+end
+
+local function close_panel(session_id, panel)
+  if not panel then
+    return false
+  end
+  if panel.kind == "floating" and panel.layer_id then
+    local ok = rex.call("session.close_layer", {
+      session_id = session_id,
+      layer_id = panel.layer_id,
+    })
+    return ok ~= nil
+  end
+  local ok = rex.call("block.close", {
+    session_id = session_id,
+    block_id = panel.block_id,
+  })
+  return ok ~= nil
+end
+
+local function panel_layout_node(opts, setup_json, sock)
+  local bin = plugin_bin(opts)
+  local cwd = home_dir()
+  return rex.layout.block{
+    flavor = "com.superlogical.terminal.shell",
+    label = "rex-ssh",
+    options = {
+      cwd = cwd,
+      command = { bin, "panel", "--socket", sock },
+      env = {
+        REX_SSH_SETUP = setup_json,
+      },
+    },
+  }
+end
+
+local function probe_bridge(bin, sock)
+  local r = run_capture({ bin, "probe-bridge", sock })
+  return r ~= nil and r.ok == true
+end
+
+local function ensure_bridge(opts, ctx, session_id, sock, setup_json)
+  local bin = plugin_bin(opts)
+  -- The binary must be installed and executable. Running init is idempotent.
+  local init_res = run_capture({ bin, "init" })
+  if not init_res or not init_res.ok then
+    rex.log("rex-ssh: init failed: " .. tostring(init_res and init_res.stderr or "binary not found"))
+  end
+
+  if probe_bridge(bin, sock) then
+    return true
+  end
+
+  local endpoint = server_endpoint()
+  if endpoint == "" then
+    rex.log("rex-ssh: no local unix server endpoint found")
+    return false
+  end
+
+  local args = {
+    sock = sock,
+    session_id = session_id,
+    client_id = tostring(ctx and ctx.client_id or ""),
+    panel_bin = bin,
+    setup_json = setup_json,
+    home = home_dir(),
+    code_dir = code_dir(),
+  }
+
+  local args_json = rex.json.encode(args)
+  local argv = {
+    rex_bin(),
+    "-S", endpoint,
+    "do",
+    code_dir() .. "/bridge.lua",
+    "--session", session_id,
+    "--args", args_json,
+  }
+  local ok, started = pcall(function()
+    return rex.exec.start(argv, { detach = true, cwd = home_dir() })
+  end)
+  if not ok or not started then
+    rex.log("rex-ssh: failed to start bridge: " .. tostring(started))
+    return false
+  end
+
+  -- Give the helper a short window to bind its socket before the panel starts.
+  for _ = 1, 20 do
+    run_capture({ "sleep", "0.05" })
+    if probe_bridge(bin, sock) then
+      return true
+    end
+  end
+  rex.log("rex-ssh: bridge did not become ready in time")
+  return false
+end
+
+function M.open_panel(ctx, opts)
+  opts = opts or active_opts or {}
+  local session_id = ctx and ctx.session_id
+  if not session_id or session_id == "" then
+    rex.log("rex-ssh: no current session")
+    return false
+  end
+
+  local existing = find_panel(session_id)
+  if existing then
+    close_panel(session_id, existing)
+    return true
+  end
+
+  local sock = socket_path(session_id)
+  local setup_json = rex.json.encode(setup_patch(opts))
+  if not ensure_bridge(opts, ctx, session_id, sock, setup_json) then
+    return false
+  end
+
+  local layout_name, ratio = effective_layout(opts)
+  local layout = panel_layout_node(opts, setup_json, sock)
+  local created, err
+  if layout_name == "overlay" then
+    created, err = rex.call("session.new_layer", {
+      session_id = session_id,
+      bounds = { 0.04, 0.06, 0.92, 0.86 },
+      focus = true,
+      layout = layout,
+    })
+  else
+    local params = {
+      session_id = session_id,
+      direction = "horizontal",
+      side = "before",
+      ratio = ratio,
+      focus = true,
+      layout = layout,
+    }
+    if ctx and ctx.block_id and ctx.block_id ~= "" then
+      params.anchor_id = ctx.block_id
+    end
+    created, err = rex.call("session.new_split", params)
+  end
+  if not created then
+    rex.log("rex-ssh: failed to open panel: " .. tostring(err))
+    return false
+  end
+  return true
+end
+
+function M.setup(opts)
+  opts = opts or {}
+  active_opts = opts
+  local key = opts.key
+  if key == nil then
+    key = "cmd+shift+s"
+  end
+  rex.action{
+    name = "rex_ssh_open",
+    title = "SSH Connection Manager",
+    description = "Open the rex-ssh connection manager panel",
+    category = "rex-ssh",
+    keywords = "ssh, remote, connection, rex-ssh",
+    run = function(ctx)
+      return M.open_panel(ctx, active_opts)
+    end,
+  }
+  if key ~= false and key ~= "" then
+    rex.bind(key, "rex_ssh_open")
+  end
+  return M
+end
+
+return M
