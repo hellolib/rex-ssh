@@ -1,0 +1,35 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Build and release output
+/dist/
+/build/
+/release/
+*.tar.gz
+*.zip
+*.AppImage
+
+# Editors and IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local environment and logs
+.env
+.env.*
+*.log
+*.tmp
+/tmp/
+
+# Test and coverage output
+/coverage/
+*.profraw
+*.profdata
