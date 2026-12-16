@@ -218,7 +218,6 @@ enum Btn {
     SourceCycle,
     Search,
     Connect,
-    Jump,
     New,
     Edit,
     Copy,
@@ -464,6 +463,8 @@ struct SettingsState {
     panel_ratio: String,
     open_mode: String,
     tab_session: String,
+    auto_import_external: bool,
+    jump_on_open: bool,
     focus: usize,
     error: Option<String>,
 }
@@ -472,10 +473,11 @@ const S_LAYOUT: usize = 0;
 const S_RATIO: usize = 1;
 const S_OPEN_MODE: usize = 2;
 const S_TAB_SESSION: usize = 3;
-const S_BTN_SAVE: usize = 4;
-const S_BTN_RESET: usize = 5;
-const S_BTN_CANCEL: usize = 6;
-const S_ITEMS: usize = 7;
+const S_AUTO_IMPORT: usize = 4;
+const S_JUMP_ON_OPEN: usize = 5;
+const S_BTN_SAVE: usize = 6;
+const S_BTN_RESET: usize = 7;
+const S_BTN_CANCEL: usize = 8;
 
 #[derive(Debug, Clone)]
 enum Modal {
@@ -525,7 +527,7 @@ struct App {
     hosts_map: BTreeMap<String, HostRecord>,
     external_map: BTreeMap<String, ExternalHost>,
     recent: RecentFile,
-    recent_alive: BTreeMap<String, bool>,
+    manual_external_scan: bool,
     rows: Vec<RowItem>,
     groups: Vec<String>,
     view: ViewKind,
@@ -564,7 +566,7 @@ impl App {
             hosts_map: BTreeMap::new(),
             external_map: BTreeMap::new(),
             recent: RecentFile::default(),
-            recent_alive: BTreeMap::new(),
+            manual_external_scan: false,
             rows: Vec::new(),
             groups: Vec::new(),
             view: ViewKind::All,
@@ -607,11 +609,15 @@ impl App {
         self.hosts_map = storage::load_hosts(&self.paths)
             .map(|h| h.hosts)
             .unwrap_or_default();
-        self.external_map = crate::external::scan_external_hosts(&self.paths).hosts;
-        self.recent = storage::load_recent(&self.paths).unwrap_or_default();
-        self.recent_alive.clear();
-        self.include_active = crate::ssh_config::include_is_active(&self.paths);
         let _ = self.refresh_settings();
+        self.external_map =
+            if self.settings.effective.auto_import_external || self.manual_external_scan {
+                crate::external::scan_external_hosts(&self.paths).hosts
+            } else {
+                BTreeMap::new()
+            };
+        self.recent = storage::load_recent(&self.paths).unwrap_or_default();
+        self.include_active = crate::ssh_config::include_is_active(&self.paths);
         let mut groups: Vec<String> = self
             .hosts_map
             .values()
@@ -627,9 +633,17 @@ impl App {
             }
         }
         self.rebuild_rows(prev_id.as_deref());
-        if self.settings.effective.panel_layout == "overlay" {
-            self.check_selected_recent_liveness();
+    }
+
+    fn scan_external_now(&mut self) {
+        if self.settings.effective.auto_import_external {
+            self.toast(ToastLevel::Info, "自动导入已开启，外部主机已显示");
+            return;
         }
+        self.manual_external_scan = true;
+        self.refresh_data(None);
+        let count = self.external_map.len();
+        self.toast(ToastLevel::Info, format!("已扫描外部主机 {count} 台"));
     }
 
     fn build_all_rows(&self) -> Vec<RowItem> {
@@ -768,9 +782,6 @@ impl App {
         if self.rows.is_empty() {
             self.selected = 0;
         }
-        if self.settings.effective.panel_layout == "overlay" {
-            self.check_selected_recent_liveness();
-        }
     }
 
     fn selected_row(&self) -> Option<&RowItem> {
@@ -793,29 +804,6 @@ impl App {
         });
     }
 
-    fn check_selected_recent_liveness(&mut self) {
-        let Some(row) = self.selected_row_cloned() else {
-            return;
-        };
-        let Some(rec) = row.recent.clone() else {
-            return;
-        };
-        let key = row.id.clone();
-        if self.recent_alive.contains_key(&key) {
-            return;
-        }
-        let params = serde_json::json!({
-            "server_endpoint": rec.server_endpoint,
-            "session_id": rec.session_id,
-            "window_id": rec.window_id,
-        });
-        let alive = match self.bridge.call("check_location", params) {
-            Ok(v) => v.get("alive").and_then(|b| b.as_bool()).unwrap_or(false),
-            Err(_) => false,
-        };
-        self.recent_alive.insert(key, alive);
-    }
-
     fn move_selection(&mut self, delta: isize) {
         if self.rows.is_empty() {
             return;
@@ -830,9 +818,6 @@ impl App {
         }
         if idx as usize != self.selected {
             self.selected = idx as usize;
-            if self.settings.effective.panel_layout == "overlay" {
-                self.check_selected_recent_liveness();
-            }
         }
     }
 
@@ -952,6 +937,7 @@ impl App {
             "env": env,
             "open_mode": self.settings.effective.open_mode,
             "tab_session": self.settings.effective.tab_session,
+            "jump_on_open": self.settings.effective.jump_on_open,
         });
         match self.bridge.call("open_host", params) {
             Ok(v) => {
@@ -975,6 +961,7 @@ impl App {
                     .and_then(|x| x.as_str())
                     .unwrap_or("")
                     .to_string();
+                let jumped = v.get("jumped").and_then(|x| x.as_bool()).unwrap_or(true);
                 if !session_id.is_empty() && !window_id.is_empty() {
                     let _ = service::record_connection(
                         &self.paths,
@@ -987,7 +974,11 @@ impl App {
                 }
                 self.refresh_data(Some(&host_id));
                 if warning.is_empty() {
-                    self.toast(ToastLevel::Ok, format!("已打开 {}", alias));
+                    if jumped {
+                        self.toast(ToastLevel::Ok, format!("已打开 {}", alias));
+                    } else {
+                        self.toast(ToastLevel::Ok, format!("已在后台打开 {}（未跳转）", alias));
+                    }
                 } else {
                     self.modal = Some(Modal::Message {
                         title: "已打开连接，但未能切换 Rex 会话".into(),
@@ -1000,46 +991,6 @@ impl App {
                 }
             }
             Err(e) => self.toast(ToastLevel::Error, format!("连接失败：{e}")),
-        }
-    }
-
-    fn jump_selected(&mut self) {
-        let Some(row) = self.selected_row_cloned() else {
-            return;
-        };
-        let Some(rec) = row.recent else {
-            self.toast(ToastLevel::Info, "该主机没有最近连接记录");
-            return;
-        };
-        if self.recent_alive.get(&row.id) == Some(&false) {
-            self.toast(ToastLevel::Error, "最近位置已失效，请重新连接");
-            return;
-        }
-        let params = serde_json::json!({
-            "server_endpoint": rec.server_endpoint,
-            "session_id": rec.session_id,
-            "window_id": rec.window_id,
-        });
-        match self.bridge.call("jump", params) {
-            Ok(v) => {
-                if let Some(w) = v
-                    .get("warning")
-                    .and_then(|x| x.as_str())
-                    .filter(|s| !s.is_empty())
-                {
-                    self.modal = Some(Modal::Message {
-                        title: "无法切换会话".into(),
-                        message: w.to_string(),
-                        focus: 0,
-                    });
-                } else {
-                    self.toast(ToastLevel::Ok, format!("已跳转到 {}", row.alias));
-                }
-            }
-            Err(e) => {
-                self.recent_alive.insert(row.id.clone(), false);
-                self.toast(ToastLevel::Error, format!("最近位置已失效：{e}"));
-            }
         }
     }
 
@@ -1057,6 +1008,8 @@ impl App {
             panel_ratio: None,
             open_mode: None,
             tab_session: None,
+            auto_import_external: None,
+            jump_on_open: None,
         };
         if let Err(e) = service::save_settings(&self.paths, &patch) {
             self.toast(ToastLevel::Error, format!("保存布局设置失败：{e}"));
@@ -1074,6 +1027,8 @@ impl App {
                     panel_ratio: None,
                     open_mode: None,
                     tab_session: None,
+                    auto_import_external: None,
+                    jump_on_open: None,
                 };
                 let _ = service::save_settings(&self.paths, &restore);
                 let _ = self.refresh_settings();
@@ -1286,11 +1241,15 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
     };
     let eff = &app.settings.effective;
     let tab_session = state.tab_session.trim().to_string();
+    let show_tab_session = state.open_mode == "tab";
     let patch = SettingsPatch {
         panel_layout: (state.panel_layout != eff.panel_layout).then(|| state.panel_layout.clone()),
         panel_ratio: ((ratio - eff.panel_ratio).abs() > f64::EPSILON).then_some(ratio),
         open_mode: (state.open_mode != eff.open_mode).then(|| state.open_mode.clone()),
-        tab_session: (tab_session != eff.tab_session).then_some(tab_session),
+        tab_session: (show_tab_session && tab_session != eff.tab_session).then_some(tab_session),
+        auto_import_external: (state.auto_import_external != eff.auto_import_external)
+            .then_some(state.auto_import_external),
+        jump_on_open: (state.jump_on_open != eff.jump_on_open).then_some(state.jump_on_open),
     };
     if let Err(e) = service::save_settings(&app.paths, &patch) {
         let mut s = state.clone();
@@ -1304,6 +1263,7 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         s.error = Some(e);
         return Some(Modal::Settings(s));
     }
+    app.refresh_data(None);
     let new_layout = app.settings.effective.panel_layout.clone();
     let layout_changed = old_layout != new_layout
         || (new_layout == "sidecar" && (old_ratio - ratio).abs() > f64::EPSILON);
@@ -1341,6 +1301,8 @@ fn reset_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         s.error = Some(e);
         return Some(Modal::Settings(s));
     }
+    app.manual_external_scan = false;
+    app.refresh_data(None);
     let new_layout = app.settings.effective.panel_layout.clone();
     let new_ratio = app.settings.effective.panel_ratio;
     let layout_changed = old_layout != new_layout
@@ -1725,16 +1687,6 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
                 "  位置: {} / {} / {}",
                 rec.server_endpoint, rec.session_id, rec.window_id
             )));
-            let alive = app.recent_alive.get(&row.id).copied();
-            let (text, color) = match alive {
-                Some(true) => ("可用", Color::Green),
-                Some(false) => ("失效", Color::Red),
-                None => ("未检查", Color::Gray),
-            };
-            lines.push(Line::from(vec![
-                Span::styled("  状态: ", label_style),
-                Span::styled(text.to_string(), Style::default().fg(color)),
-            ]));
         }
         None => {
             lines.push(Line::from(Span::styled(
@@ -1744,7 +1696,7 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
         }
     }
     lines.push(Line::from(Span::styled(
-        "Enter 连接 · J 跳转上次位置 · Esc 关闭".to_string(),
+        "Enter 连接 · Esc 关闭".to_string(),
         Style::default().fg(Color::DarkGray),
     )));
     lines
@@ -1937,7 +1889,6 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     // Bottom button rows
     let buttons = [
         (Btn::Connect, "Connect", false, false),
-        (Btn::Jump, "Jump", false, false),
         (Btn::New, "New", false, false),
         (Btn::Edit, "Edit", false, false),
         (Btn::Copy, "Copy", false, false),
@@ -2163,7 +2114,7 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     f.render_widget(Clear, area);
     let (block, inner) = modal_block("帮助", area);
     f.render_widget(block, area);
-    let text = "快捷键\n  j / k / ↑ / ↓    选择主机\n  Enter             连接（每次新建，遵循 open_mode）\n  J                 跳转到最近一次连接位置\n  /                 搜索\n  n                 新建主机\n  e                 编辑受管主机\n  d                 删除受管主机\n  c                 将外部主机复制为受管主机\n  g                 切换分组筛选\n  x                 切换来源筛选\n  v                 切换 All / Favorites / Recent\n  s                 设置\n  l                 切换 sidecar / overlay 布局\n  ?                 本帮助\n  Esc               关闭面板（弹窗中为取消/关闭）\n\n鼠标\n  单击选择 · 双击连接 · 滚轮滚动列表 · 点击按钮\n\nEnter 每次新建连接；外部 ssh config 主机只读，需复制后编辑。";
+    let text = "快捷键\n  j / k / ↑ / ↓    选择主机\n  Enter             连接（每次新建，遵循 open_mode / jump_on_open）\n  /                 搜索\n  n                 新建主机\n  i                 手动扫描一次外部 ~/.ssh/config 主机\n  e                 编辑受管主机\n  d                 删除受管主机\n  c                 将外部主机复制为受管主机\n  g                 切换分组筛选\n  x                 切换来源筛选\n  v                 切换 All / Favorites / Recent\n  s                 设置\n  l                 切换 sidecar / overlay 布局\n  ?                 本帮助\n  Esc               关闭面板（弹窗中为取消/关闭）\n\n鼠标\n  单击选择 · 双击连接 · 滚轮滚动列表 · 点击按钮\n\nEnter 每次新建连接；外部 ssh config 主机默认不自动导入，可按 i 手动扫描或到设置开启。";
     let msg_h = inner.height.saturating_sub(2);
     f.render_widget(
         Paragraph::new(text)
@@ -2388,44 +2339,53 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         return;
     }
     let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut field_rows: Vec<(usize, u16)> = Vec::new();
     let fields = [
         (
             S_LAYOUT,
             "panel_layout",
-            state.panel_layout.clone(),
             format!("[{}]  Enter/←→ 切换", state.panel_layout),
-            app.settings.source_label("panel_layout"),
         ),
-        (
-            S_RATIO,
-            "panel_ratio",
-            state.panel_ratio.clone(),
-            state.panel_ratio.clone(),
-            app.settings.source_label("panel_ratio"),
-        ),
+        (S_RATIO, "panel_ratio", state.panel_ratio.clone()),
         (
             S_OPEN_MODE,
             "open_mode",
-            state.open_mode.clone(),
             format!("[{}]  Enter/←→ 切换", state.open_mode),
-            app.settings.source_label("open_mode"),
+        ),
+        (S_TAB_SESSION, "tab_session", state.tab_session.clone()),
+        (
+            S_AUTO_IMPORT,
+            "auto_import_external",
+            format!(
+                "[{}]  Enter/←→ 切换",
+                if state.auto_import_external {
+                    "开"
+                } else {
+                    "关"
+                }
+            ),
         ),
         (
-            S_TAB_SESSION,
-            "tab_session",
-            state.tab_session.clone(),
-            state.tab_session.clone(),
-            app.settings.source_label("tab_session"),
+            S_JUMP_ON_OPEN,
+            "jump_on_open",
+            format!(
+                "[{}]  Enter/←→ 切换",
+                if state.jump_on_open { "开" } else { "关" }
+            ),
         ),
     ];
-    for (idx, name, _val, shown, source) in fields {
+    for (idx, name, shown) in fields {
+        if idx == S_TAB_SESSION && state.open_mode != "tab" {
+            continue;
+        }
         let focused = state.focus == idx;
+        let source = app.settings.source_label(name);
         let mut spans = vec![
             Span::styled(
                 if focused { "▶ " } else { "  " },
                 Style::default().fg(Color::Yellow),
             ),
-            Span::styled(format!("{:<15}", name), Style::default().fg(Color::Cyan)),
+            Span::styled(format!("{:<20}", name), Style::default().fg(Color::Cyan)),
         ];
         spans.push(Span::styled(
             format!("{:<24}", truncate_width(&shown, 24)),
@@ -2439,14 +2399,19 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             format!("  来源: {source}"),
             Style::default().fg(Color::DarkGray),
         ));
+        field_rows.push((idx, lines.len() as u16));
         lines.push(Line::from(spans));
     }
     lines.push(Line::from(Span::styled(
-        "tab_session: current | ssh | <自定义 label>；panel_ratio 范围 0.05-0.90。",
+        "tab 模式: current | ssh | <自定义 label>；panel_ratio 范围 0.05-0.90。",
         Style::default().fg(Color::Gray),
     )));
     lines.push(Line::from(Span::styled(
-        "确认保存后写 settings.json 并优先于 setup 参数；Reset 清除 settings.json。",
+        "Session 模式隐藏页签会话；auto_import_external 默认关，jump_on_open 默认开。",
+        Style::default().fg(Color::Gray),
+    )));
+    lines.push(Line::from(Span::styled(
+        "保存写 settings.json 并优先于 setup 参数；Reset 清除 settings.json。",
         Style::default().fg(Color::Gray),
     )));
     let fields_h = inner.height.saturating_sub(3);
@@ -2482,10 +2447,12 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         ),
     ];
     draw_button_flow(f, app, inner, y, inner.y + inner.height, &buttons);
-    for idx in 0..4u16 {
-        let rect = Rect::new(inner.x, inner.y + idx, inner.width, 1);
-        app.hits
-            .push((rect, HitAction::Row(usize::MAX - 100 - idx as usize)));
+    for (idx, line_no) in field_rows {
+        if line_no < fields_h {
+            let rect = Rect::new(inner.x, inner.y + line_no, inner.width, 1);
+            app.hits
+                .push((rect, HitAction::Row(usize::MAX - 100 - idx)));
+        }
     }
 }
 
@@ -2622,80 +2589,127 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
     Some(Modal::Form(form))
 }
 
+fn settings_tab_visible(open_mode: &str) -> bool {
+    open_mode == "tab"
+}
+
+fn settings_visible_items(open_mode: &str) -> Vec<usize> {
+    let mut items = vec![S_LAYOUT, S_RATIO, S_OPEN_MODE];
+    if settings_tab_visible(open_mode) {
+        items.push(S_TAB_SESSION);
+    }
+    items.extend([
+        S_AUTO_IMPORT,
+        S_JUMP_ON_OPEN,
+        S_BTN_SAVE,
+        S_BTN_RESET,
+        S_BTN_CANCEL,
+    ]);
+    items
+}
+
+fn settings_fix_focus(state: &mut SettingsState) {
+    let items = settings_visible_items(&state.open_mode);
+    if !items.contains(&state.focus) {
+        state.focus = items
+            .iter()
+            .copied()
+            .find(|idx| *idx >= state.focus)
+            .unwrap_or(items[0]);
+    }
+}
+
+fn settings_move_focus(state: &mut SettingsState, delta: isize) {
+    let items = settings_visible_items(&state.open_mode);
+    let n = items.len() as isize;
+    let next = match items.iter().position(|idx| *idx == state.focus) {
+        Some(pos) => (pos as isize + delta).rem_euclid(n) as usize,
+        None if delta > 0 => items
+            .iter()
+            .position(|idx| *idx >= state.focus)
+            .unwrap_or(0),
+        None => items
+            .iter()
+            .rposition(|idx| *idx <= state.focus)
+            .unwrap_or(items.len() - 1),
+    };
+    state.focus = items[next];
+}
+
+fn settings_toggle_focus(state: &mut SettingsState) {
+    match state.focus {
+        S_LAYOUT => {
+            state.panel_layout = if state.panel_layout == "sidecar" {
+                "overlay"
+            } else {
+                "sidecar"
+            }
+            .into();
+        }
+        S_OPEN_MODE => {
+            state.open_mode = if state.open_mode == "tab" {
+                "session"
+            } else {
+                "tab"
+            }
+            .into();
+            settings_fix_focus(state);
+        }
+        S_AUTO_IMPORT => state.auto_import_external = !state.auto_import_external,
+        S_JUMP_ON_OPEN => state.jump_on_open = !state.jump_on_open,
+        _ => {}
+    }
+}
+
 fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -> Option<Modal> {
     match key.code {
         KeyCode::Esc => return None,
         KeyCode::Tab | KeyCode::Down => {
-            state.focus = (state.focus + 1) % S_ITEMS;
+            settings_move_focus(&mut state, 1);
             return Some(Modal::Settings(state));
         }
         KeyCode::BackTab | KeyCode::Up => {
-            state.focus = (state.focus + S_ITEMS - 1) % S_ITEMS;
+            settings_move_focus(&mut state, -1);
             return Some(Modal::Settings(state));
         }
-        KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') => match state.focus {
-            S_LAYOUT => {
-                state.panel_layout = if state.panel_layout == "sidecar" {
-                    "overlay"
-                } else {
-                    "sidecar"
-                }
-                .into();
+        KeyCode::Left | KeyCode::Right => {
+            settings_toggle_focus(&mut state);
+            return Some(Modal::Settings(state));
+        }
+        KeyCode::Char(' ') => {
+            if matches!(state.focus, S_RATIO | S_TAB_SESSION) {
                 return Some(Modal::Settings(state));
             }
-            S_OPEN_MODE => {
-                state.open_mode = if state.open_mode == "tab" {
-                    "session"
-                } else {
-                    "tab"
-                }
-                .into();
-                return Some(Modal::Settings(state));
-            }
-            S_RATIO | S_TAB_SESSION => {
-                if let KeyCode::Char(' ') = key.code {
-                    if let Some(t) = settings_text_mut(&mut state) {
-                        t.push(' ');
-                    }
-                }
-                return Some(Modal::Settings(state));
-            }
-            _ => {}
-        },
+            settings_toggle_focus(&mut state);
+            return Some(Modal::Settings(state));
+        }
         KeyCode::Enter => {
             return match state.focus {
                 S_BTN_SAVE => save_settings_modal(app, &state),
                 S_BTN_RESET => reset_settings_modal(app, &state),
                 S_BTN_CANCEL => None,
-                S_LAYOUT => {
-                    state.panel_layout = if state.panel_layout == "sidecar" {
-                        "overlay"
-                    } else {
-                        "sidecar"
-                    }
-                    .into();
-                    Some(Modal::Settings(state))
-                }
-                S_OPEN_MODE => {
-                    state.open_mode = if state.open_mode == "tab" {
-                        "session"
-                    } else {
-                        "tab"
-                    }
-                    .into();
+                S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN => {
+                    settings_toggle_focus(&mut state);
                     Some(Modal::Settings(state))
                 }
                 _ => {
-                    state.focus = (state.focus + 1) % S_ITEMS;
+                    settings_move_focus(&mut state, 1);
                     Some(Modal::Settings(state))
                 }
             };
         }
-        KeyCode::Char(c) if state.focus == S_RATIO || state.focus == S_TAB_SESSION => {
-            if state.focus == S_RATIO && !(c.is_ascii_digit() || c == '.') {
-                return Some(Modal::Settings(state));
-            }
-            if !c.is_control() {
+        KeyCode::Char(c)
+            if state.focus == S_RATIO
+                || (state.focus == S_TAB_SESSION && settings_tab_visible(&state.open_mode)) =>
+        {
+            if state.focus == S_RATIO {
+                if !(c.is_ascii_digit() || c == '.') {
+                    return Some(Modal::Settings(state));
+                }
+                if let Some(t) = settings_text_mut(&mut state) {
+                    t.push(c);
+                }
+            } else if !c.is_control() && !c.is_whitespace() {
                 if let Some(t) = settings_text_mut(&mut state) {
                     t.push(c);
                 }
@@ -2987,31 +3001,19 @@ fn handle_settings_field_click(
     mut state: SettingsState,
     idx: usize,
 ) -> Option<Modal> {
-    if idx >= 4 {
+    if !settings_visible_items(&state.open_mode).contains(&idx) {
         return Some(Modal::Settings(state));
     }
     if state.focus == idx {
         match idx {
-            S_LAYOUT => {
-                state.panel_layout = if state.panel_layout == "sidecar" {
-                    "overlay"
-                } else {
-                    "sidecar"
-                }
-                .into()
-            }
-            S_OPEN_MODE => {
-                state.open_mode = if state.open_mode == "tab" {
-                    "session"
-                } else {
-                    "tab"
-                }
-                .into()
+            S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN => {
+                settings_toggle_focus(&mut state)
             }
             _ => {}
         }
     }
     state.focus = idx;
+    settings_fix_focus(&mut state);
     let _ = app;
     Some(Modal::Settings(state))
 }
@@ -3059,7 +3061,6 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         KeyCode::PageDown => app.move_selection(10),
         KeyCode::PageUp => app.move_selection(-10),
         KeyCode::Enter => app.connect_selected(),
-        KeyCode::Char('J') => app.jump_selected(),
         KeyCode::Char('/') => {
             app.search_mode = true;
             app.hits.clear();
@@ -3071,6 +3072,7 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
                 app.keyring.available,
             )));
         }
+        KeyCode::Char('i') => app.scan_external_now(),
         KeyCode::Char('e') => app.open_form_for_selected(),
         KeyCode::Char('d') => app.request_delete(),
         KeyCode::Char('c') => app.copy_selected_external(),
@@ -3084,6 +3086,8 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
                 panel_ratio: format!("{:.2}", eff.panel_ratio),
                 open_mode: eff.open_mode.clone(),
                 tab_session: eff.tab_session.clone(),
+                auto_import_external: eff.auto_import_external,
+                jump_on_open: eff.jump_on_open,
                 focus: 0,
                 error: None,
             }));
@@ -3131,7 +3135,6 @@ fn handle_button(app: &mut App, btn: Btn) {
             app.search_mode = true;
         }
         Btn::Connect => app.connect_selected(),
-        Btn::Jump => app.jump_selected(),
         Btn::New => {
             let group = app.group_filter.clone();
             app.modal = Some(Modal::Form(FormState::new_blank(
@@ -3150,6 +3153,8 @@ fn handle_button(app: &mut App, btn: Btn) {
                 panel_ratio: format!("{:.2}", eff.panel_ratio),
                 open_mode: eff.open_mode.clone(),
                 tab_session: eff.tab_session.clone(),
+                auto_import_external: eff.auto_import_external,
+                jump_on_open: eff.jump_on_open,
                 focus: 0,
                 error: None,
             }));
@@ -3231,8 +3236,6 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                         app.last_click = Some((Instant::now(), idx));
                         if is_double {
                             app.connect_selected();
-                        } else if app.settings.effective.panel_layout == "overlay" {
-                            app.check_selected_recent_liveness();
                         }
                     }
                 }
@@ -3389,10 +3392,6 @@ pub fn run_panel(socket: &str, label: &str) -> i32 {
             last_tick = Instant::now();
             let _ = last_tick;
         }
-        if app.settings.effective.panel_layout == "overlay" {
-            // Refresh liveness map when selection changed but check was missed.
-            app.check_selected_recent_liveness();
-        }
     }
     // If the bridge disappeared entirely, try to close the panel only when we
     // still have a usable connection; Drop handles best-effort shutdown.
@@ -3451,7 +3450,7 @@ mod tests {
             hosts_map: BTreeMap::new(),
             external_map: BTreeMap::new(),
             recent: RecentFile::default(),
-            recent_alive: BTreeMap::new(),
+            manual_external_scan: false,
             rows: Vec::new(),
             groups: Vec::new(),
             view: ViewKind::All,
@@ -3546,12 +3545,21 @@ mod tests {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths);
-        assert_eq!(app.rows.len(), 3);
+        assert_eq!(app.rows.len(), 2);
         let text = render_text(&mut app, 100, 30);
         assert!(text.contains("prod"), "missing prod: {text}");
         assert!(text.contains("staging"));
-        assert!(text.contains("legacy"));
+        assert!(!text.contains("legacy"));
         assert!(text.contains("rex-ssh"));
+
+        // Auto-import is off by default; `i` performs a one-time scan.
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE),
+        );
+        assert_eq!(app.rows.len(), 3);
+        let text = render_text(&mut app, 100, 30);
+        assert!(text.contains("legacy"));
 
         // Favorites view
         press_key(
@@ -3679,5 +3687,130 @@ mod tests {
         let _ = render_text(&mut app, 100, 30);
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.modal.is_none());
+    }
+
+    #[test]
+    fn settings_booleans_persist_and_control_auto_import() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        assert_eq!(app.rows.len(), 2);
+
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        );
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            assert!(!state.auto_import_external);
+            assert!(state.jump_on_open);
+            state.focus = S_AUTO_IMPORT;
+        } else {
+            panic!("settings modal not open");
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        match &app.modal {
+            Some(Modal::Settings(state)) => {
+                assert_eq!(state.focus, S_JUMP_ON_OPEN);
+                assert!(state.auto_import_external);
+            }
+            _ => panic!("settings modal missing"),
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.focus = S_BTN_SAVE;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        assert!(app.settings.effective.auto_import_external);
+        assert!(!app.settings.effective.jump_on_open);
+        assert_eq!(app.rows.len(), 3);
+        let saved = storage::load_settings_patch(&app.paths).unwrap();
+        assert_eq!(saved.auto_import_external, Some(true));
+        assert_eq!(saved.jump_on_open, Some(false));
+        assert_eq!(saved.panel_layout, None);
+
+        // Turning auto-import off again hides unmanaged hosts unless manually scanned.
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        );
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.focus = S_AUTO_IMPORT;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.focus = S_BTN_SAVE;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.settings.effective.auto_import_external);
+        assert_eq!(app.rows.len(), 2);
+    }
+
+    #[test]
+    fn tab_session_hidden_and_not_saved_in_session_mode() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        service::save_settings(
+            &app.paths,
+            &SettingsPatch {
+                open_mode: Some("tab".into()),
+                tab_session: Some("ssh".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        app.refresh_data(None);
+
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        );
+        let text = render_text(&mut app, 100, 32);
+        assert!(text.contains("tab_session"), "{text}");
+        assert!(text.contains("auto_import_external"), "{text}");
+        assert!(text.contains("jump_on_open"), "{text}");
+
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.focus = S_OPEN_MODE;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        match &app.modal {
+            Some(Modal::Settings(state)) => assert_eq!(state.open_mode, "session"),
+            _ => panic!("settings modal missing"),
+        }
+        let text = render_text(&mut app, 100, 32);
+        assert!(!text.contains("tab_session"), "{text}");
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        match &app.modal {
+            Some(Modal::Settings(state)) => assert_eq!(state.focus, S_AUTO_IMPORT),
+            _ => panic!("settings modal missing"),
+        }
+
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.tab_session = "other".into();
+            state.focus = S_BTN_SAVE;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let saved = storage::load_settings_patch(&app.paths).unwrap();
+        assert_eq!(saved.open_mode.as_deref(), Some("session"));
+        assert_eq!(saved.tab_session.as_deref(), Some("ssh"));
+
+        // Reset clears settings and returns to tab mode with defaults.
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        );
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.focus = S_BTN_RESET;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        assert_eq!(app.settings.effective.open_mode, "tab");
+        assert_eq!(app.settings.effective.tab_session, "current");
+        assert_eq!(app.settings.effective.panel_ratio, 0.30);
+        let saved = storage::load_settings_patch(&app.paths).unwrap();
+        assert_eq!(saved, SettingsPatch::default());
     }
 }

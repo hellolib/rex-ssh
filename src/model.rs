@@ -144,6 +144,10 @@ pub struct SettingsPatch {
     pub open_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_import_external: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_on_open: Option<bool>,
 }
 
 impl Default for SettingsPatch {
@@ -153,6 +157,8 @@ impl Default for SettingsPatch {
             panel_ratio: None,
             open_mode: None,
             tab_session: None,
+            auto_import_external: None,
+            jump_on_open: None,
         }
     }
 }
@@ -163,15 +169,19 @@ pub struct EffectiveSettings {
     pub panel_ratio: f64,
     pub open_mode: String,
     pub tab_session: String,
+    pub auto_import_external: bool,
+    pub jump_on_open: bool,
 }
 
 impl Default for EffectiveSettings {
     fn default() -> Self {
         Self {
             panel_layout: "sidecar".to_string(),
-            panel_ratio: 0.25,
+            panel_ratio: 0.30,
             open_mode: "tab".to_string(),
             tab_session: "current".to_string(),
+            auto_import_external: false,
+            jump_on_open: true,
         }
     }
 }
@@ -207,6 +217,12 @@ impl EffectiveSettings {
                 return Err("invalid tab_session".to_string());
             }
             self.tab_session = v;
+        }
+        if let Some(v) = patch.auto_import_external {
+            self.auto_import_external = v;
+        }
+        if let Some(v) = patch.jump_on_open {
+            self.jump_on_open = v;
         }
         Ok(())
     }

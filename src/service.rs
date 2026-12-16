@@ -540,12 +540,31 @@ pub fn record_connection(
 }
 
 pub fn save_settings(paths: &Paths, patch: &SettingsPatch) -> Result<(), String> {
+    let mut merged = crate::storage::load_settings_patch(paths)?;
+    if patch.panel_layout.is_some() {
+        merged.panel_layout = patch.panel_layout.clone();
+    }
+    if patch.panel_ratio.is_some() {
+        merged.panel_ratio = patch.panel_ratio;
+    }
+    if patch.open_mode.is_some() {
+        merged.open_mode = patch.open_mode.clone();
+    }
+    if patch.tab_session.is_some() {
+        merged.tab_session = patch.tab_session.clone();
+    }
+    if patch.auto_import_external.is_some() {
+        merged.auto_import_external = patch.auto_import_external;
+    }
+    if patch.jump_on_open.is_some() {
+        merged.jump_on_open = patch.jump_on_open;
+    }
     // Validate effective result before save.
     let setup = crate::settings::setup_patch_from_env();
     let mut eff = crate::model::EffectiveSettings::default();
     eff.apply(&setup)?;
-    eff.apply(patch)?;
-    save_settings_patch(paths, patch)
+    eff.apply(&merged)?;
+    save_settings_patch(paths, &merged)
 }
 
 pub fn load_effective_settings(paths: &Paths) -> Result<ResolvedSettings, String> {
@@ -558,7 +577,7 @@ pub fn reset_settings(paths: &Paths) -> Result<(), String> {
 }
 
 fn save_settingspatch_empty(paths: &Paths) -> Result<(), String> {
-    save_settings(paths, &SettingsPatch::default())
+    save_settings_patch(paths, &SettingsPatch::default())
 }
 
 pub fn uninstall_markers(paths: &Paths, purge: bool) -> Result<(), String> {

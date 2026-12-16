@@ -6,9 +6,11 @@
 -- setup options:
 --   key             shortcut to toggle the manager panel (default "ctrl+alt+s")
 --   panel_layout    "sidecar" | "overlay" (default "sidecar")
---   panel_ratio     sidecar width ratio (default 0.25)
+--   panel_ratio     sidecar width ratio (default 0.30)
 --   open_mode       "tab" | "session" (default "tab")
 --   tab_session     "current" | "ssh" | "<session label>" (default "current")
+--   auto_import_external  show unmanaged hosts from ~/.ssh/config (default false)
+--   jump_on_open    focus/switch to the opened tab or session (default true)
 --   bin             path to the rex-ssh binary (default: $REX_SSH_BIN or
 --                   ~/.local/bin/rex-ssh)
 
@@ -184,7 +186,14 @@ end
 local function settings_file_patch()
   local data = read_json_file(data_dir() .. "/settings.json")
   local patch = {}
-  for _, field in ipairs({ "panel_layout", "panel_ratio", "open_mode", "tab_session" }) do
+  for _, field in ipairs({
+    "panel_layout",
+    "panel_ratio",
+    "open_mode",
+    "tab_session",
+    "auto_import_external",
+    "jump_on_open",
+  }) do
     if data[field] ~= nil then
       patch[field] = data[field]
     end
@@ -194,7 +203,14 @@ end
 
 local function setup_patch(opts)
   local patch = {}
-  for _, field in ipairs({ "panel_layout", "panel_ratio", "open_mode", "tab_session" }) do
+  for _, field in ipairs({
+    "panel_layout",
+    "panel_ratio",
+    "open_mode",
+    "tab_session",
+    "auto_import_external",
+    "jump_on_open",
+  }) do
     if opts[field] ~= nil then
       patch[field] = opts[field]
     end
@@ -205,7 +221,7 @@ end
 local function effective_layout(opts)
   local file_patch = settings_file_patch()
   local layout = "sidecar"
-  local ratio = 0.25
+  local ratio = 0.30
   if opts.panel_layout ~= nil then
     layout = opts.panel_layout
   end
@@ -213,10 +229,10 @@ local function effective_layout(opts)
     layout = file_patch.panel_layout
   end
   if opts.panel_ratio ~= nil then
-    ratio = tonumber(opts.panel_ratio) or 0.25
+    ratio = tonumber(opts.panel_ratio) or 0.30
   end
   if file_patch.panel_ratio ~= nil then
-    ratio = tonumber(file_patch.panel_ratio) or 0.25
+    ratio = tonumber(file_patch.panel_ratio) or 0.30
   end
   if layout ~= "overlay" then
     layout = "sidecar"

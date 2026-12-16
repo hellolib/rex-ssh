@@ -28,6 +28,7 @@ Thumbs.db
 *.log
 *.tmp
 /tmp/
+/docs/
 
 # Test and coverage output
 /coverage/

@@ -68,9 +68,11 @@ Default shortcut is `ctrl+alt+s` (toggle panel). Optional overrides in
 require("rex-ssh").setup{
   key = "ctrl+alt+s",
   panel_layout = "sidecar",   -- or "overlay"
-  panel_ratio = 0.25,         -- sidecar width ratio
+  panel_ratio = 0.30,         -- sidecar width ratio
   open_mode = "tab",          -- or "session"
   tab_session = "current",    -- "current", "ssh", or a session label
+  auto_import_external = false, -- show unmanaged ~/.ssh/config hosts
+  jump_on_open = true,        -- false: create in background, keep focus
   -- bin = "/custom/path/rex-ssh",
 }
 ```
@@ -94,8 +96,8 @@ Open the panel with `ctrl+alt+s` (or run the `rex_ssh_open` action).
 | --- | --- |
 | `j` / `k` / arrows | Move selection |
 | `Enter` | Connect selected host (always opens a new tab/session) |
-| `J` | Jump to last recorded location for selected host |
 | `/` | Search |
+| `i` | Scan unmanaged `~/.ssh/config` hosts once (when auto-import is off) |
 | `n` | New host |
 | `e` | Edit selected managed host |
 | `d` | Delete selected managed host |
@@ -119,8 +121,11 @@ Mouse: click rows/buttons/fields, double-click a host to connect, scroll lists.
 - `open_mode = "session"`: create a new session labeled `rex-ssh:<alias>` and try to switch
   to it
 
-Enter never reuses an existing connection; `J` (jump) focuses the last recorded location
-if it is still alive.
+Enter never reuses an existing connection. With `jump_on_open = true` (default), the
+new tab/session is focused (switching sessions still needs Remote Control). With
+`jump_on_open = false`, the connection is created in the background without focusing
+or switching. Auto-import of unmanaged `~/.ssh/config` hosts is off by default; use the
+`i` key for a one-time scan or enable `auto_import_external` in Settings.
 
 ### Remote Control note
 

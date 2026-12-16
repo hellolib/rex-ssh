@@ -28,6 +28,8 @@ impl ResolvedSettings {
             "panel_ratio" => self.file.panel_ratio.is_some(),
             "open_mode" => self.file.open_mode.is_some(),
             "tab_session" => self.file.tab_session.is_some(),
+            "auto_import_external" => self.file.auto_import_external.is_some(),
+            "jump_on_open" => self.file.jump_on_open.is_some(),
             _ => false,
         };
         if file_set {
@@ -38,6 +40,8 @@ impl ResolvedSettings {
             "panel_ratio" => self.setup.panel_ratio.is_some(),
             "open_mode" => self.setup.open_mode.is_some(),
             "tab_session" => self.setup.tab_session.is_some(),
+            "auto_import_external" => self.setup.auto_import_external.is_some(),
+            "jump_on_open" => self.setup.jump_on_open.is_some(),
             _ => false,
         };
         if setup_set {
@@ -100,6 +104,50 @@ mod tests {
         assert_eq!(resolved.effective.open_mode, "session");
         assert_eq!(resolved.source_label("open_mode"), "settings.json");
         assert_eq!(resolved.effective.panel_layout, "sidecar");
+        assert_eq!(resolved.effective.panel_ratio, 0.30);
+        assert!(!resolved.effective.auto_import_external);
+        assert!(resolved.effective.jump_on_open);
+        assert_eq!(resolved.source_label("auto_import_external"), "default");
+        assert_eq!(resolved.source_label("jump_on_open"), "default");
+    }
+
+    #[test]
+    fn boolean_settings_precedence_and_validation() {
+        let dir = tempfile::tempdir().unwrap();
+        let vars = vec![
+            ("HOME".into(), dir.path().to_string_lossy().into_owned()),
+            (
+                "REX_SSH_DATA_DIR".into(),
+                dir.path().join("data").to_string_lossy().into_owned(),
+            ),
+        ];
+        let paths = Paths::resolve(&vars);
+        let setup = SettingsPatch {
+            auto_import_external: Some(true),
+            jump_on_open: Some(false),
+            ..Default::default()
+        };
+        let resolved = ResolvedSettings::load(&paths, setup).unwrap();
+        assert!(resolved.effective.auto_import_external);
+        assert!(!resolved.effective.jump_on_open);
+        assert_eq!(resolved.source_label("auto_import_external"), "setup");
+        assert_eq!(resolved.source_label("jump_on_open"), "setup");
+
+        crate::storage::save_settings_patch(
+            &paths,
+            &SettingsPatch {
+                auto_import_external: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let resolved = ResolvedSettings::load(&paths, SettingsPatch::default()).unwrap();
+        assert!(!resolved.effective.auto_import_external);
+        assert_eq!(
+            resolved.source_label("auto_import_external"),
+            "settings.json"
+        );
+        assert_eq!(resolved.source_label("jump_on_open"), "default");
     }
 
     #[test]

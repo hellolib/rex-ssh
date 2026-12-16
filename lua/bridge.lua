@@ -236,7 +236,7 @@ local function find_session_by_label(label)
   return nil
 end
 
-local function create_session_with_window(label, window_label, layout)
+local function create_session_with_window(label, window_label, layout, focus)
   local created, err = rex.call("session.create", {
     label = label,
     initial_windows = {
@@ -256,7 +256,7 @@ local function create_session_with_window(label, window_label, layout)
       session_id = created.session_id,
       window_label = window_label,
       layout = layout,
-      focus = true,
+      focus = focus ~= false,
     })
     if type(nw) ~= "table" then
       return created.session_id, nil, nwerr or "session.new_window failed"
@@ -307,17 +307,18 @@ function actions.open_host(params)
     open_mode = "tab"
   end
   local tab_session = params.tab_session or "current"
+  local jump_on_open = params.jump_on_open ~= false
   local layout = terminal_layout(alias, params.env, alias)
   local target_sid, window_id, err
   local needs_select = false
 
   if open_mode == "session" then
     local name = unique_session_label("rex-ssh:" .. alias)
-    target_sid, window_id, err = create_session_with_window(name, alias, layout)
+    target_sid, window_id, err = create_session_with_window(name, alias, layout, jump_on_open)
     if not target_sid or not window_id then
       return nil, err or "failed to create session"
     end
-    needs_select = true
+    needs_select = jump_on_open
   else
     if tab_session == "" or tab_session == "current" then
       target_sid = session_id
@@ -326,11 +327,11 @@ function actions.open_host(params)
       if existing then
         target_sid = existing.session_id
       else
-        target_sid, window_id, err = create_session_with_window("rex-ssh", alias, layout)
+        target_sid, window_id, err = create_session_with_window("rex-ssh", alias, layout, jump_on_open)
         if not target_sid or not window_id then
           return nil, err or "failed to create ssh session"
         end
-        needs_select = target_sid ~= session_id
+        needs_select = jump_on_open and target_sid ~= session_id
       end
     else
       local existing = find_session_by_label(tab_session)
@@ -344,14 +345,14 @@ function actions.open_host(params)
         session_id = target_sid,
         window_label = alias,
         layout = layout,
-        focus = true,
+        focus = jump_on_open,
       })
       if type(nw) ~= "table" then
         return nil, nwerr or "session.new_window failed"
       end
       window_id = nw.window_id
     end
-    needs_select = target_sid ~= session_id
+    needs_select = jump_on_open and target_sid ~= session_id
   end
 
   local warning = nil
@@ -367,67 +368,8 @@ function actions.open_host(params)
     window_id = window_id,
     endpoint = current_endpoint(),
     warning = warning,
+    jumped = jump_on_open,
   }
-end
-
-function actions.jump(params)
-  local ep = params.server_endpoint or ""
-  local target_sid = params.session_id or ""
-  local target_window = params.window_id or ""
-  if target_sid == "" or target_window == "" then
-    return nil, "最近位置信息不完整"
-  end
-  local my_ep = current_endpoint()
-  if ep ~= "" and my_ep ~= "" and ep ~= my_ep then
-    return nil, "该记录属于另一个 Rex server，无法跳转"
-  end
-  local view = get_view(target_sid)
-  if not view then
-    return nil, "上次的会话已结束，请重新连接"
-  end
-  if not find_window(view, target_window) then
-    return nil, "上次的窗口已关闭，请重新连接"
-  end
-  if target_sid == session_id then
-    local ok, err = rex.call("session.focus_window", {
-      session_id = target_sid,
-      window_id = target_window,
-    })
-    if not ok then
-      return nil, err or "focus_window failed"
-    end
-    return { ok = true }
-  end
-  local selected, sel_err = select_session(target_sid, target_window)
-  if not selected then
-    return {
-      ok = true,
-      warning = "会话存在，但无法自动切换：请在 Rex 设置中开启 Remote Control 后重试（" .. tostring(sel_err) .. "）",
-    }
-  end
-  return { ok = true }
-end
-
-function actions.check_location(params)
-  local ep = params.server_endpoint or ""
-  local target_sid = params.session_id or ""
-  local target_window = params.window_id or ""
-  if target_sid == "" or target_window == "" then
-    return { alive = false }
-  end
-  local my_ep = current_endpoint()
-  if ep ~= "" and my_ep ~= "" and ep ~= my_ep then
-    return { alive = false, reason = "other_server" }
-  end
-  local view = get_view(target_sid)
-  if not view then
-    return { alive = false, reason = "session_closed" }
-  end
-  local window = find_window(view, target_window)
-  if not window then
-    return { alive = false, reason = "window_closed" }
-  end
-  return { alive = true }
 end
 
 function actions.switch_layout(params)
@@ -435,7 +377,7 @@ function actions.switch_layout(params)
   if layout ~= "sidecar" and layout ~= "overlay" then
     return nil, "invalid layout: " .. tostring(layout)
   end
-  local ratio = tonumber(params.ratio) or 0.25
+  local ratio = tonumber(params.ratio) or 0.30
   if ratio < 0.05 then
     ratio = 0.05
   end
