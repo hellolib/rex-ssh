@@ -13,4 +13,5 @@ pub mod settings;
 pub mod ssh;
 pub mod ssh_config;
 pub mod storage;
+pub mod theme;
 pub mod validation;

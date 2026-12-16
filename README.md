@@ -7,6 +7,8 @@ and open connections as tabs or sessions.
 ## Features
 
 - Host list with All / Favorites / Recent views, group and source filters, and search
+- Clean host rows that show the alias plus icon (`●` managed, `○` external, `★` favorite)
+  and reveal Edit/Delete or Copy actions on the selected or hovered row
   across alias, hostname, user, tags and notes
 - Managed SSH hosts stored in `hosts.json` with a generated OpenSSH config fragment
   (`~/.local/share/rex-ssh/ssh_config`) included from `~/.ssh/config`
@@ -101,7 +103,7 @@ Open the panel with `ctrl+alt+s` (or run the `rex_ssh_open` action).
 | --- | --- |
 | `j` / `k` / arrows | Move selection |
 | `Enter` | Connect selected host (always opens a new tab/session) |
-| `/` | Search |
+| `/` | Open search (`Enter` keeps the query filter, `Esc` clears it) |
 | `i` | Scan unmanaged `~/.ssh/config` hosts once (when auto-import is off) |
 | `n` | New host |
 | `e` | Edit selected managed host |
@@ -117,7 +119,8 @@ Open the panel with `ctrl+alt+s` (or run the `rex_ssh_open` action).
 | `q` / `Ctrl-C` | Close panel |
 | `Ctrl-S` / `Ctrl-C` in forms | Save / cancel (Ctrl-C asks before discarding unsaved changes) |
 
-Mouse: click rows/buttons/fields, double-click a host to connect, scroll lists.
+Mouse: click a host to select it; click its row-tail actions to edit, delete, or copy;
+double-click a host to connect; scroll lists. The `⌕` button opens search and `×` clears it.
 
 ### Open modes
 

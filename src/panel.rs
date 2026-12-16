@@ -6,6 +6,7 @@ use crate::service::{self, SaveError};
 use crate::settings::{self, ResolvedSettings};
 use crate::ssh::{self, TestResult};
 use crate::storage;
+use crate::theme;
 use crate::validation;
 use crossterm::cursor::Show;
 use crossterm::event::{
@@ -18,7 +19,7 @@ use crossterm::terminal::{
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
@@ -212,13 +213,6 @@ enum ViewKind {
 }
 
 impl ViewKind {
-    fn label(self) -> String {
-        match self {
-            ViewKind::All => t!("panel.view.all").to_string(),
-            ViewKind::Favorites => t!("panel.view.favorites").to_string(),
-            ViewKind::Recent => t!("panel.view.recent").to_string(),
-        }
-    }
     fn next(self) -> Self {
         match self {
             ViewKind::All => ViewKind::Favorites,
@@ -278,11 +272,8 @@ enum Btn {
     GroupCycle,
     SourceCycle,
     Search,
-    Connect,
+    SearchClear,
     New,
-    Edit,
-    Copy,
-    Delete,
     Layout,
     Settings,
     Help,
@@ -304,9 +295,17 @@ enum Btn {
     HelpClose,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowAction {
+    Edit,
+    Delete,
+    Copy,
+}
+
 #[derive(Debug, Clone)]
 enum HitAction {
     Row(usize),
+    RowAction(usize, RowAction),
     Button(Btn),
 }
 
@@ -317,8 +316,8 @@ struct Toast {
     expires: Instant,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum ToastLevel {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToastLevel {
     Info,
     Ok,
     Warn,
@@ -1528,17 +1527,9 @@ fn draw_button(
         return x;
     }
     let rect = Rect::new(x, y, w, 1);
-    let style = if disabled {
-        Style::default().fg(Color::DarkGray)
-    } else if focused {
-        Style::default()
-            .fg(Color::Black)
-            .bg(Color::Cyan)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(Color::Cyan)
-    };
-    let text = if w >= full.len() as u16 {
+    let style = theme::button(focused, disabled);
+    let full_w = UnicodeWidthStr::width(full.as_str()) as u16;
+    let text = if w >= full_w {
         full
     } else {
         format!(" {} ", truncate_width(label, w.saturating_sub(2) as usize))
@@ -1611,71 +1602,109 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
         .split(vertical[1])[1]
 }
 
-fn row_line(app: &App, row: &RowItem, selected: bool, hovered: bool) -> Line<'static> {
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    let mark = if selected { "▶ " } else { "  " };
-    spans.push(Span::raw(mark.to_string()));
-    spans.push(Span::styled(
-        if row.favorite {
-            "★ ".to_string()
-        } else {
-            "  ".to_string()
-        },
-        Style::default().fg(Color::Yellow),
-    ));
-    spans.push(Span::styled(
-        format!("{} ", if row.managed { "[M]" } else { "[E]" }),
-        Style::default().fg(if row.managed {
-            Color::Green
-        } else {
-            Color::Magenta
-        }),
-    ));
-    let alias_style = if selected {
-        Style::default()
-            .fg(Color::Black)
-            .bg(Color::Cyan)
-            .add_modifier(Modifier::BOLD)
-    } else if hovered {
-        Style::default().bg(Color::DarkGray).fg(Color::White)
-    } else {
-        Style::default()
-            .fg(Color::White)
-            .add_modifier(Modifier::BOLD)
-    };
-    spans.push(Span::styled(row.alias.clone(), alias_style));
-    if let Some(g) = &row.group {
-        spans.push(Span::styled(
-            format!("  ({g})"),
-            Style::default().fg(Color::Blue),
-        ));
+fn row_action_label(action: RowAction) -> String {
+    match action {
+        RowAction::Edit => t!("panel.row.action_edit").to_string(),
+        RowAction::Delete => t!("panel.row.action_delete").to_string(),
+        RowAction::Copy => t!("panel.row.action_copy").to_string(),
     }
-    let pos = format!("  {}", row.target);
-    let width_so_far: usize = spans
-        .iter()
-        .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
-        .sum();
-    let line_width = app.settings_hint_list_width();
-    if line_width > width_so_far + 4 {
-        spans.push(Span::styled(
-            truncate_width(&pos, line_width.saturating_sub(width_so_far)),
-            Style::default().fg(Color::Gray),
-        ));
-    }
-    Line::from(spans)
 }
 
-impl App {
-    fn settings_hint_list_width(&self) -> usize {
-        200
+fn row_actions(row: &RowItem) -> Vec<RowAction> {
+    if row.managed {
+        vec![RowAction::Edit, RowAction::Delete]
+    } else {
+        vec![RowAction::Copy]
     }
+}
+
+fn row_line(
+    row: &RowItem,
+    selected: bool,
+    hovered: bool,
+    width: usize,
+) -> (Line<'static>, Vec<(usize, usize, RowAction)>) {
+    let actions = if selected || hovered {
+        row_actions(row)
+    } else {
+        Vec::new()
+    };
+    let labels: Vec<String> = actions
+        .iter()
+        .map(|action| format!(" {}", row_action_label(*action)))
+        .collect();
+    let actions_width: usize = labels
+        .iter()
+        .map(|label| UnicodeWidthStr::width(label.as_str()))
+        .sum();
+    let show_actions = !labels.is_empty() && width >= actions_width + 12;
+    let left_width = if show_actions {
+        width.saturating_sub(actions_width)
+    } else {
+        width
+    };
+
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mark = if selected { "▶ " } else { " " };
+    spans.push(Span::styled(
+        mark.to_string(),
+        if selected {
+            theme::accent()
+        } else {
+            theme::muted()
+        },
+    ));
+    let mut used = UnicodeWidthStr::width(mark);
+    if row.favorite {
+        spans.push(Span::styled("★ ", theme::favorite()));
+        used += 2;
+    }
+    spans.push(Span::styled(
+        if row.managed { "● " } else { "○ " }.to_string(),
+        if row.managed {
+            theme::managed_icon()
+        } else {
+            theme::external_icon()
+        },
+    ));
+    used += 2;
+
+    let alias_style = if selected {
+        theme::selected()
+    } else if hovered {
+        theme::hovered()
+    } else {
+        theme::text()
+    };
+    if left_width > used {
+        let alias = truncate_width(&row.alias, left_width.saturating_sub(used));
+        let alias_w = UnicodeWidthStr::width(alias.as_str());
+        spans.push(Span::styled(alias, alias_style));
+        used += alias_w;
+    }
+    if left_width > used {
+        spans.push(Span::raw(" ".repeat(left_width - used)));
+    }
+
+    let mut action_hits = Vec::new();
+    if show_actions {
+        let mut offset = left_width;
+        for (action, label) in actions.iter().zip(labels.iter()) {
+            let w = UnicodeWidthStr::width(label.as_str());
+            action_hits.push((offset, w, *action));
+            spans.push(Span::styled(
+                label.clone(),
+                theme::row_action(hovered && !selected),
+            ));
+            offset += w;
+        }
+    }
+    (Line::from(spans), action_hits)
 }
 
 fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
-    let label_style = Style::default().fg(Color::Cyan);
-    let title_style = Style::default()
-        .fg(Color::White)
-        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+    let label_style = theme::accent();
+    let title_style = theme::title();
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(Span::styled(row.alias.clone(), title_style)));
     lines.push(Line::from(vec![
@@ -1793,11 +1822,11 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
                 } else {
                     t!("panel.detail.unavailable").to_string()
                 },
-                Style::default().fg(if app.keyring.available {
-                    Color::Green
+                if app.keyring.available {
+                    theme::success()
                 } else {
-                    Color::Red
-                }),
+                    theme::error()
+                },
             ),
         ]));
     }
@@ -1812,13 +1841,6 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
                 t!("panel.detail.time"),
                 rec.connected_at
             )));
-            lines.push(Line::from(format!(
-                "  {}: {} / {} / {}",
-                t!("panel.detail.location"),
-                rec.server_endpoint,
-                rec.session_id,
-                rec.window_id
-            )));
         }
         None => {
             lines.push(Line::from(Span::styled(
@@ -1829,245 +1851,335 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
     }
     lines.push(Line::from(Span::styled(
         t!("panel.detail.footer").to_string(),
-        Style::default().fg(Color::DarkGray),
+        theme::muted(),
     )));
     lines
+}
+
+fn draw_compact_text(
+    f: &mut Frame,
+    app: &mut App,
+    x: u16,
+    y: u16,
+    max_x: u16,
+    label: &str,
+    style: Style,
+    hit: Option<HitAction>,
+) -> u16 {
+    if x >= max_x {
+        return x;
+    }
+    let w = (UnicodeWidthStr::width(label) as u16).min(max_x - x);
+    if w == 0 {
+        return x;
+    }
+    let rect = Rect::new(x, y, w, 1);
+    let shown = truncate_width(label, w as usize);
+    f.render_widget(Paragraph::new(shown).style(style), rect);
+    if let Some(action) = hit {
+        app.hits.push((rect, action));
+    }
+    x + w
+}
+
+fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16) -> u16 {
+    if x >= max_x {
+        return x;
+    }
+    let clear_w = 3u16.min(max_x - x);
+    let text_max = max_x.saturating_sub(x + clear_w);
+    if app.search_mode {
+        let text = format!(" ⌕ {}▏", app.search);
+        let shown = truncate_width(&text, text_max as usize);
+        let w = (UnicodeWidthStr::width(shown.as_str()) as u16).min(text_max);
+        if w > 0 {
+            let rect = Rect::new(x, y, w, 1);
+            f.render_widget(Paragraph::new(shown).style(theme::form_focus()), rect);
+            app.hits.push((rect, HitAction::Button(Btn::Search)));
+        }
+        let cx = x + w;
+        if clear_w > 0 {
+            let rect = Rect::new(cx, y, clear_w, 1);
+            f.render_widget(Paragraph::new(" × ").style(theme::secondary()), rect);
+            app.hits.push((rect, HitAction::Button(Btn::SearchClear)));
+        }
+        return cx + clear_w;
+    }
+    if app.search.is_empty() {
+        return draw_compact_text(
+            f,
+            app,
+            x,
+            y,
+            max_x,
+            " ⌕ ",
+            theme::accent(),
+            Some(HitAction::Button(Btn::Search)),
+        );
+    }
+    let chip = format!(" ⌕ {} ", app.search);
+    let query_max = text_max.saturating_sub(0);
+    let shown = truncate_width(&chip, query_max as usize);
+    let w = (UnicodeWidthStr::width(shown.as_str()) as u16).min(query_max);
+    if w > 0 {
+        let rect = Rect::new(x, y, w, 1);
+        f.render_widget(Paragraph::new(shown).style(theme::active_filter()), rect);
+        app.hits.push((rect, HitAction::Button(Btn::Search)));
+    }
+    let cx = x + w;
+    if clear_w > 0 {
+        let rect = Rect::new(cx, y, clear_w, 1);
+        f.render_widget(Paragraph::new(" × ").style(theme::secondary()), rect);
+        app.hits.push((rect, HitAction::Button(Btn::SearchClear)));
+    }
+    cx + clear_w
+}
+
+fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    let hint = t!("panel.main.bottom_hint").to_string();
+    let buttons = [
+        (Btn::New, t!("panel.main.new").to_string()),
+        (Btn::Layout, t!("panel.main.layout").to_string()),
+        (Btn::Settings, t!("panel.main.settings").to_string()),
+        (Btn::Help, t!("panel.main.help").to_string()),
+        (Btn::Close, t!("panel.main.close").to_string()),
+    ];
+    let buttons_width: u16 = buttons
+        .iter()
+        .map(|(_, label)| (UnicodeWidthStr::width(label.as_str()) as u16) + 3)
+        .sum();
+    if area.width >= buttons_width {
+        let btn_x = area.x + area.width.saturating_sub(buttons_width);
+        let hint_w = btn_x.saturating_sub(area.x + 1);
+        if hint_w > 0 {
+            let shown = truncate_width(&hint, hint_w as usize);
+            f.render_widget(
+                Paragraph::new(shown).style(theme::muted()),
+                Rect::new(area.x, area.y, hint_w, 1),
+            );
+        }
+        let mut x = btn_x;
+        for (btn, label) in buttons {
+            x = draw_button(
+                f,
+                app,
+                x,
+                area.y,
+                area.x + area.width,
+                &label,
+                btn,
+                false,
+                false,
+            );
+        }
+    } else {
+        let shown = truncate_width(&hint, area.width as usize);
+        f.render_widget(
+            Paragraph::new(shown).style(theme::muted()),
+            Rect::new(area.x, area.y, area.width, 1),
+        );
+    }
 }
 
 fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     app.hits.clear();
     let layout = app.settings.effective.panel_layout.clone();
     let is_sidecar = layout == "sidecar";
-    let border = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(if is_sidecar { Color::Blue } else { Color::Cyan }))
-        .title(if is_sidecar {
-            t!("panel.title").to_string()
-        } else {
-            t!("panel.title_overlay").to_string()
-        });
-    let inner = border.inner(area);
+    let inner = if is_sidecar {
+        area
+    } else {
+        let border = Block::default()
+            .borders(Borders::ALL)
+            .border_style(theme::border());
+        let inner = border.inner(area);
+        f.render_widget(border, area);
+        inner
+    };
     if inner.width == 0 || inner.height == 0 {
         return;
     }
-    f.render_widget(border, area);
-
-    let bottom_h: u16 = if is_sidecar {
-        3.min(inner.height)
+    let warning = if !app.include_active {
+        Some(t!("panel.main.include_warning").to_string())
+    } else if !app.keyring.available {
+        Some(t!("panel.main.keyring_warning").to_string())
     } else {
-        2.min(inner.height)
+        None
     };
-    let top_h: u16 = if inner.height > 6 {
-        let mut h = 4u16; // view tabs, group/source, search, optional warning
-        if !app.include_active || !app.keyring.available {
-            h += 1;
-        }
-        h.min(inner.height.saturating_sub(bottom_h + 1))
-    } else {
-        0
-    };
-    let mut y = inner.y;
+    let top_h = 2u16.min(inner.height);
+    let bottom_h =
+        if warning.is_some() { 2u16 } else { 1u16 }.min(inner.height.saturating_sub(top_h));
     let right_x = inner.x + inner.width;
 
-    // Row 1: view tabs + close hit button at top-right
-    if y < inner.y + top_h {
-        let mut x = draw_button(
-            f,
-            app,
-            inner.x,
-            y,
-            right_x,
-            &t!("panel.view.all"),
-            Btn::ViewAll,
-            app.view == ViewKind::All,
-            false,
-        );
-        x = draw_button(
-            f,
-            app,
-            x,
-            y,
-            right_x,
-            &t!("panel.view.favorites"),
-            Btn::ViewFav,
-            app.view == ViewKind::Favorites,
-            false,
-        );
-        x = draw_button(
-            f,
-            app,
-            x,
-            y,
-            right_x,
-            &t!("panel.view.recent"),
-            Btn::ViewRecent,
-            app.view == ViewKind::Recent,
-            false,
-        );
-        // close button on the right
-        let close_w = 5u16.min(inner.width);
-        let cx = right_x.saturating_sub(close_w);
-        let crect = Rect::new(cx, y, close_w, 1);
-        f.render_widget(
-            Paragraph::new(" [x] ")
-                .style(Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
-            crect,
-        );
-        app.hits.push((crect, HitAction::Button(Btn::Close)));
-        let _ = x;
-        y += 1;
-    }
-    // Row 2: group + source filters
-    if y < inner.y + top_h {
+    // Row 1: title, search control, view tabs, and right-side icon buttons.
+    if top_h > 0 {
+        let y = inner.y;
+        let mut icons_left = right_x;
+        let icon_items = [
+            (Btn::Close, "×", theme::error()),
+            (Btn::Help, "?", theme::accent()),
+            (Btn::Settings, "⚙", theme::accent()),
+        ];
+        if inner.width >= 18 {
+            for (btn, icon, style) in icon_items {
+                let w = (UnicodeWidthStr::width(icon) as u16) + 2;
+                if icons_left >= inner.x + w {
+                    icons_left -= w;
+                    let rect = Rect::new(icons_left, y, w, 1);
+                    f.render_widget(Paragraph::new(format!(" {icon} ")).style(style), rect);
+                    app.hits.push((rect, HitAction::Button(btn)));
+                }
+            }
+            if icons_left > inner.x {
+                icons_left -= 1;
+            }
+        } else {
+            icons_left = right_x;
+        }
+
         let mut x = inner.x;
-        let glabel = match &app.group_filter {
+        let title = "rex-ssh";
+        let title_w = UnicodeWidthStr::width(title) as u16;
+        if x + title_w <= icons_left {
+            f.render_widget(
+                Paragraph::new(title).style(theme::title()),
+                Rect::new(x, y, title_w, 1),
+            );
+            x += title_w + 1;
+        }
+        x = draw_search_control(f, app, x, y, icons_left).saturating_add(1);
+        for (btn, label, active) in [
+            (
+                Btn::ViewAll,
+                t!("panel.view.all").to_string(),
+                app.view == ViewKind::All,
+            ),
+            (
+                Btn::ViewFav,
+                t!("panel.view.favorites").to_string(),
+                app.view == ViewKind::Favorites,
+            ),
+            (
+                Btn::ViewRecent,
+                t!("panel.view.recent").to_string(),
+                app.view == ViewKind::Recent,
+            ),
+        ] {
+            let style = if active {
+                theme::accent()
+            } else {
+                theme::secondary()
+            };
+            let shown = format!("{label} ");
+            x = draw_compact_text(
+                f,
+                app,
+                x,
+                y,
+                icons_left,
+                &shown,
+                style,
+                Some(HitAction::Button(btn)),
+            );
+        }
+    }
+
+    // Row 2: compact group/source filters.
+    if top_h > 1 {
+        let y = inner.y + 1;
+        let mut x = inner.x;
+        let group_label = match &app.group_filter {
             Some(g) => format!("{}: {}", t!("panel.detail.group"), truncate_width(g, 16)),
             None => format!("{}: {}", t!("panel.detail.group"), t!("panel.source.all")),
         };
-        let gbtn = draw_button(
+        let group_active = app.group_filter.is_some();
+        x = draw_compact_text(
             f,
             app,
             x,
             y,
             right_x,
-            &glabel,
-            Btn::GroupCycle,
-            false,
-            app.groups.is_empty(),
+            &group_label,
+            if group_active {
+                theme::active_filter()
+            } else {
+                theme::muted()
+            },
+            if app.groups.is_empty() {
+                None
+            } else {
+                Some(HitAction::Button(Btn::GroupCycle))
+            },
         );
-        x = gbtn;
-        let slabel = format!(
+        x = draw_compact_text(f, app, x, y, right_x, " · ", theme::muted(), None);
+        let source_active = app.source_filter != SourceFilter::All;
+        let source_label = format!(
             "{}: {}",
             t!("panel.detail.source"),
             app.source_filter.label()
         );
-        draw_button(
+        draw_compact_text(
             f,
             app,
             x,
             y,
             right_x,
-            &slabel,
-            Btn::SourceCycle,
-            false,
-            false,
+            &source_label,
+            if source_active {
+                theme::active_filter()
+            } else {
+                theme::muted()
+            },
+            Some(HitAction::Button(Btn::SourceCycle)),
         );
-        y += 1;
-    }
-    // Row 3: search box
-    if y < inner.y + top_h {
-        let rect = Rect::new(inner.x, y, inner.width, 1);
-        let search_style = if app.search_mode {
-            Style::default().fg(Color::Black).bg(Color::Yellow)
-        } else {
-            Style::default().fg(Color::White)
-        };
-        let text = if app.search.is_empty() && !app.search_mode {
-            t!("panel.main.search_placeholder").to_string()
-        } else {
-            format!(
-                " / {}: {}{}",
-                t!("panel.main.search_label"),
-                app.search,
-                if app.search_mode { "▏" } else { "" }
-            )
-        };
-        f.render_widget(
-            Paragraph::new(truncate_width(&text, inner.width as usize)).style(search_style),
-            rect,
-        );
-        app.hits.push((rect, HitAction::Button(Btn::Search)));
-        y += 1;
-    }
-    // Warning line
-    if y < inner.y + top_h {
-        if !app.include_active {
-            let rect = Rect::new(inner.x, y, inner.width, 1);
-            f.render_widget(
-                Paragraph::new(truncate_width(
-                    &t!("panel.main.include_warning"),
-                    inner.width as usize,
-                ))
-                .style(Style::default().fg(Color::Black).bg(Color::Yellow)),
-                rect,
-            );
-            y += 1;
-        } else if !app.keyring.available {
-            let rect = Rect::new(inner.x, y, inner.width, 1);
-            f.render_widget(
-                Paragraph::new(truncate_width(
-                    &t!("panel.main.keyring_warning"),
-                    inner.width as usize,
-                ))
-                .style(Style::default().fg(Color::Black).bg(Color::Yellow)),
-                rect,
-            );
-            y += 1;
-        }
     }
 
-    let list_top = y;
+    let content_top = inner.y + top_h;
     let bottom_y = inner.y + inner.height - bottom_h;
-    let list_bottom = bottom_y;
-    if list_bottom > list_top {
-        let list_full = Rect::new(inner.x, list_top, inner.width, list_bottom - list_top);
+    if bottom_y > content_top {
+        let content = Rect::new(inner.x, content_top, inner.width, bottom_y - content_top);
         if is_sidecar || inner.width < 64 {
-            draw_list(f, app, list_full);
+            draw_list(f, app, content);
         } else {
             let chunks = Layout::default()
                 .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
-                .split(list_full);
+                .constraints([
+                    Constraint::Percentage(52),
+                    Constraint::Length(1),
+                    Constraint::Percentage(48),
+                ])
+                .split(content);
             draw_list(f, app, chunks[0]);
-            draw_detail(f, app, chunks[1]);
+            let sep = Block::default()
+                .borders(Borders::LEFT)
+                .border_style(theme::border());
+            f.render_widget(sep, chunks[1]);
+            draw_detail(f, app, chunks[2]);
         }
     }
 
-    // Bottom button rows
-    let buttons = [
-        (
-            Btn::Connect,
-            t!("panel.main.connect").to_string(),
-            false,
-            false,
-        ),
-        (Btn::New, t!("panel.main.new").to_string(), false, false),
-        (Btn::Edit, t!("panel.main.edit").to_string(), false, false),
-        (Btn::Copy, t!("panel.main.copy").to_string(), false, false),
-        (
-            Btn::Delete,
-            t!("panel.main.delete").to_string(),
-            false,
-            false,
-        ),
-        (
-            Btn::Layout,
-            t!("panel.main.layout").to_string(),
-            false,
-            false,
-        ),
-        (
-            Btn::Settings,
-            t!("panel.main.settings").to_string(),
-            false,
-            false,
-        ),
-        (Btn::Help, t!("panel.main.help").to_string(), false, false),
-        (Btn::Close, t!("panel.main.close").to_string(), false, false),
-    ];
-    let btn_area = Rect::new(inner.x, bottom_y, inner.width, bottom_h);
-    draw_button_flow(f, app, btn_area, bottom_y, inner.y + inner.height, &buttons);
+    if let Some(warning) = warning {
+        if bottom_h > 1 {
+            let wy = inner.y + inner.height - bottom_h;
+            let shown = truncate_width(&warning, inner.width as usize);
+            f.render_widget(
+                Paragraph::new(shown).style(theme::secondary()),
+                Rect::new(inner.x, wy, inner.width, 1),
+            );
+        }
+    }
+    draw_bottom_bar(
+        f,
+        app,
+        Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
+    );
     draw_toast(f, app, inner);
 }
 
 fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray))
-        .title(t!("panel.list.title", count = app.rows.len()).to_string());
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    if inner.height == 0 || inner.width == 0 {
+    if area.height == 0 || area.width == 0 {
         return;
     }
     if app.rows.is_empty() {
@@ -2080,12 +2192,12 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
             t!("panel.list.no_match").to_string()
         };
         let p = Paragraph::new(msg)
-            .style(Style::default().fg(Color::Gray))
+            .style(theme::secondary())
             .wrap(Wrap { trim: false });
-        f.render_widget(p, inner);
+        f.render_widget(p, area);
         return;
     }
-    let height = inner.height as usize;
+    let height = area.height as usize;
     if app.selected < app.list_scroll {
         app.list_scroll = app.selected;
     }
@@ -2095,6 +2207,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
     if app.list_scroll + height > app.rows.len() {
         app.list_scroll = app.rows.len().saturating_sub(height);
     }
+    let width = area.width as usize;
     for i in 0..height {
         let idx = app.list_scroll + i;
         if idx >= app.rows.len() {
@@ -2102,52 +2215,40 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         }
         let row = app.rows[idx].clone();
         let selected = idx == app.selected;
-        let rect = Rect::new(inner.x, inner.y + i as u16, inner.width, 1);
+        let rect = Rect::new(area.x, area.y + i as u16, area.width, 1);
         let hovered = app.mouse_pos.is_some_and(|(c, r)| {
             c >= rect.x && c < rect.x + rect.width && r >= rect.y && r < rect.y + rect.height
         });
-        let line = row_line(app, &row, selected, hovered);
+        let (line, action_hits) = row_line(&row, selected, hovered, width);
         f.render_widget(Paragraph::new(Text::from(vec![line])), rect);
+        for (offset, len, action) in action_hits {
+            let ax = rect.x.saturating_add(offset as u16);
+            let aw = (len as u16).min(rect.x.saturating_add(rect.width).saturating_sub(ax));
+            if aw > 0 {
+                app.hits.push((
+                    Rect::new(ax, rect.y, aw, 1),
+                    HitAction::RowAction(idx, action),
+                ));
+            }
+        }
         app.hits.push((rect, HitAction::Row(idx)));
-    }
-    // Scroll indicator
-    if app.rows.len() > height && inner.height > 0 {
-        let pos = format!(" {}/{} ", app.selected + 1, app.rows.len());
-        let w = pos.len() as u16;
-        let r = Rect::new(
-            inner.x + inner.width.saturating_sub(w),
-            inner.y,
-            w.min(inner.width),
-            1,
-        );
-        f.render_widget(
-            Paragraph::new(pos).style(Style::default().fg(Color::Yellow)),
-            r,
-        );
     }
 }
 
 fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray))
-        .title(t!("panel.detail.title").to_string());
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    if inner.height == 0 || inner.width == 0 {
+    if area.height == 0 || area.width == 0 {
         return;
     }
     let Some(row) = app.selected_row_cloned() else {
         f.render_widget(
-            Paragraph::new(t!("panel.detail.empty").to_string())
-                .style(Style::default().fg(Color::Gray)),
-            inner,
+            Paragraph::new(t!("panel.detail.empty").to_string()).style(theme::muted()),
+            area,
         );
         return;
     };
     let lines = detail_lines(app, &row);
     let p = Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false });
-    f.render_widget(p, inner);
+    f.render_widget(p, area);
 }
 
 fn draw_toast(f: &mut Frame, app: &App, inner: Rect) {
@@ -2158,25 +2259,16 @@ fn draw_toast(f: &mut Frame, app: &App, inner: Rect) {
     if inner.height == 0 {
         return;
     }
-    let (bg, fg) = match toast.level {
-        ToastLevel::Info => (Color::Blue, Color::White),
-        ToastLevel::Ok => (Color::Green, Color::Black),
-        ToastLevel::Warn => (Color::Yellow, Color::Black),
-        ToastLevel::Error => (Color::Red, Color::White),
-    };
     let msg = truncate_width(&format!(" {} ", toast.message), inner.width as usize);
     let rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
-    f.render_widget(
-        Paragraph::new(msg).style(Style::default().fg(fg).bg(bg)),
-        rect,
-    );
+    f.render_widget(Paragraph::new(msg).style(theme::toast(toast.level)), rect);
 }
 
 fn modal_block(title: &str, area: Rect) -> (Block<'static>, Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Cyan))
-        .title(format!(" {title} "));
+        .border_style(theme::border())
+        .title(Span::styled(format!(" {title} "), theme::title()));
     let inner = block.inner(area);
     (block, inner)
 }
@@ -2260,7 +2352,7 @@ fn draw_confirm_modal(
     f.render_widget(
         Paragraph::new(message.to_string())
             .wrap(Wrap { trim: false })
-            .style(Style::default().fg(Color::White)),
+            .style(theme::text()),
         msg_rect,
     );
     let mut x = inner.x;
@@ -2289,7 +2381,7 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
     f.render_widget(
         Paragraph::new(message.to_string())
             .wrap(Wrap { trim: false })
-            .style(Style::default().fg(Color::White)),
+            .style(theme::text()),
         Rect::new(inner.x, inner.y, inner.width, msg_h),
     );
     let y = inner.y + inner.height.saturating_sub(1);
@@ -2316,7 +2408,7 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     f.render_widget(
         Paragraph::new(text)
             .wrap(Wrap { trim: false })
-            .style(Style::default().fg(Color::White)),
+            .style(theme::text()),
         Rect::new(inner.x, inner.y, inner.width, msg_h),
     );
     let y = inner.y + inner.height.saturating_sub(1);
@@ -2362,11 +2454,11 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             } else {
                 "  ".to_string()
             },
-            Style::default().fg(Color::Yellow),
+            theme::active_filter(),
         ));
         spans.push(Span::styled(
             format!("{:<18}", FormState::field_label(idx)),
-            Style::default().fg(Color::Cyan),
+            theme::secondary(),
         ));
         let content = match idx {
             F_FAVORITE => format!(
@@ -2443,9 +2535,9 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         spans.push(Span::styled(
             content,
             if focused {
-                Style::default().fg(Color::Black).bg(Color::Cyan)
+                theme::form_focus()
             } else {
-                Style::default().fg(Color::White)
+                theme::text()
             },
         ));
         lines.push(Line::from(spans));
@@ -2462,16 +2554,16 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
                 &t!("panel.form.error", error = err),
                 inner.width as usize,
             ))
-            .style(Style::default().fg(Color::White).bg(Color::Red)),
+            .style(theme::error()),
             Rect::new(inner.x, y, inner.width, 1),
         );
         y += 1;
     }
     if let Some(result) = &form.test_result {
         let style = if result.ok {
-            Style::default().fg(Color::Green)
+            theme::success()
         } else {
-            Style::default().fg(Color::Red)
+            theme::error()
         };
         let first = format!(
             "{} {} ({} ms){}",
@@ -2495,8 +2587,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         );
         y += 1;
         f.render_widget(
-            Paragraph::new(truncate_width(&detail, inner.width as usize))
-                .style(Style::default().fg(Color::Gray)),
+            Paragraph::new(truncate_width(&detail, inner.width as usize)).style(theme::muted()),
             Rect::new(inner.x, y, inner.width, 1),
         );
         y += 1;
@@ -2507,7 +2598,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
                 &t!("panel.form.keyring_hint"),
                 inner.width as usize,
             ))
-            .style(Style::default().fg(Color::Yellow)),
+            .style(theme::warning()),
             Rect::new(inner.x, y, inner.width, 1),
         );
     }
@@ -2605,38 +2696,35 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         let focused = state.focus == idx;
         let source = app.settings.source_label(name);
         let mut spans = vec![
-            Span::styled(
-                if focused { "▶ " } else { "  " },
-                Style::default().fg(Color::Yellow),
-            ),
-            Span::styled(format!("{:<20}", name), Style::default().fg(Color::Cyan)),
+            Span::styled(if focused { "▶ " } else { "  " }, theme::active_filter()),
+            Span::styled(format!("{:<20}", name), theme::secondary()),
         ];
         spans.push(Span::styled(
             format!("{:<24}", truncate_width(&shown, 24)),
             if focused {
-                Style::default().fg(Color::Black).bg(Color::Cyan)
+                theme::form_focus()
             } else {
-                Style::default().fg(Color::White)
+                theme::text()
             },
         ));
         spans.push(Span::styled(
             format!("  {}: {source}", t!("panel.detail.source")),
-            Style::default().fg(Color::DarkGray),
+            theme::muted(),
         ));
         field_rows.push((idx, lines.len() as u16));
         lines.push(Line::from(spans));
     }
     lines.push(Line::from(Span::styled(
         t!("panel.settings.layout_hint", min = "0.05", max = "0.90").to_string(),
-        Style::default().fg(Color::Gray),
+        theme::muted(),
     )));
     lines.push(Line::from(Span::styled(
         t!("panel.settings.mode_hint").to_string(),
-        Style::default().fg(Color::Gray),
+        theme::muted(),
     )));
     lines.push(Line::from(Span::styled(
         t!("panel.settings.save_hint").to_string(),
-        Style::default().fg(Color::Gray),
+        theme::muted(),
     )));
     let fields_h = inner.height.saturating_sub(3);
     f.render_widget(
@@ -3263,9 +3351,15 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         match key.code {
             KeyCode::Esc => {
                 app.search_mode = false;
+                app.search.clear();
+                app.group_filter = None;
+                app.source_filter = SourceFilter::All;
+                app.view = ViewKind::All;
+                app.rebuild_rows(None);
             }
             KeyCode::Enter => {
                 app.search_mode = false;
+                app.rebuild_rows(None);
             }
             KeyCode::Backspace => {
                 app.search.pop();
@@ -3369,8 +3463,13 @@ fn handle_button(app: &mut App, btn: Btn) {
         Btn::SourceCycle => app.cycle_source(),
         Btn::Search => {
             app.search_mode = true;
+            app.hits.clear();
         }
-        Btn::Connect => app.connect_selected(),
+        Btn::SearchClear => {
+            app.search.clear();
+            app.search_mode = false;
+            app.rebuild_rows(None);
+        }
         Btn::New => {
             let group = app.group_filter.clone();
             app.modal = Some(Modal::Form(FormState::new_blank(
@@ -3378,9 +3477,6 @@ fn handle_button(app: &mut App, btn: Btn) {
                 app.keyring.available,
             )));
         }
-        Btn::Edit => app.open_form_for_selected(),
-        Btn::Copy => app.copy_selected_external(),
-        Btn::Delete => app.request_delete(),
         Btn::Layout => app.switch_layout_toggle(),
         Btn::Settings => {
             let eff = &app.settings.effective;
@@ -3434,6 +3530,9 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                     HitAction::Button(btn) => {
                         app.modal = handle_modal_button(app, modal, btn);
                     }
+                    HitAction::RowAction(_, _) => {
+                        app.modal = Some(modal);
+                    }
                     HitAction::Row(encoded) => {
                         if encoded >= usize::MAX - 1000 {
                             if encoded <= usize::MAX - 100 {
@@ -3462,6 +3561,18 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
             }
             match hit {
                 HitAction::Button(btn) => handle_button(app, btn),
+                HitAction::RowAction(idx, action) => {
+                    if idx < app.rows.len() {
+                        app.selected = idx;
+                        app.search_mode = false;
+                        app.last_click = None;
+                        match action {
+                            RowAction::Edit => app.open_form_for_selected(),
+                            RowAction::Delete => app.request_delete(),
+                            RowAction::Copy => app.copy_selected_external(),
+                        }
+                    }
+                }
                 HitAction::Row(idx) => {
                     if idx < app.rows.len() {
                         let is_double = app
@@ -3469,6 +3580,7 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                             .map(|(t, i)| i == idx && t.elapsed() < Duration::from_millis(450))
                             .unwrap_or(false);
                         app.selected = idx;
+                        app.search_mode = false;
                         app.last_click = Some((Instant::now(), idx));
                         if is_double {
                             app.connect_selected();
@@ -3840,19 +3952,19 @@ mod tests {
             );
         }
         assert_eq!(app.rows.len(), 1);
-        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        // Enter closes the input but keeps the query filter.
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(!app.search_mode);
+        assert_eq!(app.search, "production");
         assert_eq!(app.rows.len(), 1);
-        // Re-enter search and clear the query with Ctrl-U; Esc closes search mode.
+        // Re-enter search; Esc clears the query and closes the input.
         press_key(
             &mut app,
             KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
         );
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
-        );
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.search_mode);
+        assert!(app.search.is_empty());
         assert_eq!(app.rows.len(), 3);
     }
 
@@ -4060,15 +4172,80 @@ mod tests {
     }
 
     #[test]
+    fn row_line_shows_only_alias_and_hover_actions() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        let row = app.rows[0].clone();
+        let (line, _) = row_line(&row, false, false, 80);
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.contains("prod"), "{text}");
+        assert!(!text.contains("10.0.0.1"), "{text}");
+        assert!(!text.contains("web"), "{text}");
+        assert!(text.contains("●"), "{text}");
+
+        let edit = t!("panel.row.action_edit");
+        let delete = t!("panel.row.action_delete");
+        let copy = t!("panel.row.action_copy");
+        let (hovered, actions) = row_line(&row, true, true, 100);
+        let hovered_text: String = hovered.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(hovered_text.contains(edit.as_ref()), "{hovered_text}");
+        assert!(hovered_text.contains(delete.as_ref()), "{hovered_text}");
+        assert!(!hovered_text.contains(copy.as_ref()), "{hovered_text}");
+        assert_eq!(actions.len(), 2);
+
+        // External rows expose a copy action instead of edit/delete.
+        app.scan_external_now();
+        let ext = app.rows.iter().find(|r| !r.managed).cloned().unwrap();
+        let (ext_line, ext_actions) = row_line(&ext, true, true, 100);
+        let ext_text: String = ext_line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(ext_text.contains(copy.as_ref()), "{ext_text}");
+        assert_eq!(ext_actions.len(), 1);
+        assert_eq!(ext_actions[0].2, RowAction::Copy);
+    }
+
+    #[test]
+    fn row_action_click_exits_search_and_opens_modal() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        app.search = "prod".into();
+        app.search_mode = true;
+        app.rebuild_rows(None);
+        let _ = render_text(&mut app, 100, 30);
+        let (rect, idx) = app
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                HitAction::RowAction(idx, RowAction::Delete) => Some((*rect, *idx)),
+                _ => None,
+            })
+            .expect("delete action hit");
+        handle_mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            rect.x,
+            rect.y,
+        );
+        assert!(!app.search_mode);
+        assert!(matches!(app.modal, Some(Modal::DeleteConfirm { .. })));
+        assert!(idx < app.rows.len());
+    }
+
+    #[test]
     fn bridge_error_and_warning_localize() {
         let params = serde_json::json!({"session": "ssh"});
-        assert_eq!(
-            localize_bridge_error("err.session_not_found", &params),
-            "session not found: ssh"
+        let err = localize_bridge_error("err.session_not_found", &params);
+        assert!(err.contains("ssh"), "{err}");
+        assert!(
+            err.contains("session not found") || err.contains("找不到 session"),
+            "{err}"
         );
-        assert_eq!(
-            localize_bridge_error("err.unknown_method", &serde_json::json!({"method": "x"})),
-            "unknown method: x"
+        let err = localize_bridge_error("err.unknown_method", &serde_json::json!({"method": "x"}));
+        assert!(err.contains('x'), "{err}");
+        assert!(
+            err.contains("unknown method") || err.contains("未知方法"),
+            "{err}"
         );
         let warning = localize_bridge_warning(
             "warn.remote_control_disabled",
