@@ -17,6 +17,7 @@ end
 
 local sock = arg("sock", "")
 local session_id = arg("session_id", "")
+local window_id = arg("window_id", "")
 local client_id = arg("client_id", "")
 local panel_bin = arg("panel_bin", "")
 local setup_json = arg("setup_json", "{}")
@@ -29,6 +30,7 @@ local seen_panel = false
 local panel_misses = 0
 local startup_ticks = 0
 local panel_block_id = arg("panel_block_id", "")
+local pending_close = nil
 
 local function log(msg)
   pcall(rex.log, "rex-ssh bridge: " .. tostring(msg))
@@ -132,17 +134,19 @@ local function find_panel(view)
     end
   end
   for _, w in ipairs(view.windows or {}) do
-    for _, layer in ipairs(w.layers or {}) do
-      for _, b in ipairs(layer.blocks or {}) do
-        if b.label == "rex-ssh" and b.creator_name == "com.superlogical.terminal" then
-          panel_block_id = b.block_id
-          return {
-            block_id = b.block_id,
-            layer_id = layer.layer_id,
-            window_id = w.window_id,
-            kind = layer.kind,
-            window = w,
-          }
+    if window_id == "" or w.window_id == window_id then
+      for _, layer in ipairs(w.layers or {}) do
+        for _, b in ipairs(layer.blocks or {}) do
+          if b.label == "rex-ssh" and b.creator_name == "com.superlogical.terminal" then
+            panel_block_id = b.block_id
+            return {
+              block_id = b.block_id,
+              layer_id = layer.layer_id,
+              window_id = w.window_id,
+              kind = layer.kind,
+              window = w,
+            }
+          end
         end
       end
     end
@@ -287,6 +291,7 @@ function actions.health()
   return {
     ok = true,
     session_id = session_id,
+    window_id = window_id,
     panel_block_id = panel_block_id,
     client_id = client_id,
   }
@@ -353,7 +358,7 @@ function actions.open_host(params)
   if needs_select then
     local selected, sel_err = select_session(target_sid, window_id)
     if not selected then
-      warning = "已在目标 session 打开，但无法自动切换（Remote control 可能已关闭）：" .. tostring(sel_err)
+      warning = "已在目标 session 打开，但无法自动切换：请在 Rex 设置中开启 Remote Control 后重试（" .. tostring(sel_err) .. "）"
     end
   end
 
@@ -395,7 +400,10 @@ function actions.jump(params)
   end
   local selected, sel_err = select_session(target_sid, target_window)
   if not selected then
-    return nil, "会话存在，但无法自动切换（Remote Control 可能已关闭）：" .. tostring(sel_err)
+    return {
+      ok = true,
+      warning = "会话存在，但无法自动切换：请在 Rex 设置中开启 Remote Control 后重试（" .. tostring(sel_err) .. "）",
+    }
   end
   return { ok = true }
 end
@@ -489,10 +497,11 @@ function actions.switch_layout(params)
     return nil, err or "failed to create panel"
   end
   local new_id = created.block_ids[1]
-  if old then
-    close_panel_info(old)
-  end
   panel_block_id = new_id
+  if old then
+    -- Let the old panel receive this response before closing its block.
+    pending_close = { info = old, ticks = 1 }
+  end
   return { ok = true, layout = layout, panel_block_id = new_id }
 end
 
@@ -621,6 +630,14 @@ local function tick()
       cleanup()
       rex.stop(2)
       return
+    end
+  end
+  if pending_close then
+    pending_close.ticks = pending_close.ticks - 1
+    if pending_close.ticks <= 0 then
+      local info = pending_close.info
+      pending_close = nil
+      close_panel_info(info)
     end
   end
   local view = get_view(session_id)

@@ -88,12 +88,26 @@ local function data_dir()
   return home_dir() .. "/.local/share/rex-ssh"
 end
 
+local function current_uid()
+  local uid = getenv("UID") or ""
+  if uid == "" then
+    local r = run_capture({ "id", "-u" })
+    if r and r.ok and type(r.stdout) == "string" then
+      uid = trim(r.stdout)
+    end
+  end
+  if uid == "" then
+    uid = "0"
+  end
+  return uid
+end
+
 local function runtime_dir()
   local xdg = getenv("XDG_RUNTIME_DIR")
   if xdg then
     return expand_home(xdg) .. "/rex-ssh"
   end
-  return "/tmp/rex-ssh-runtime"
+  return "/tmp/rex-ssh-" .. current_uid()
 end
 
 local function code_dir()
@@ -227,35 +241,32 @@ local function sanitize_name(s)
   return (tostring(s):gsub("[^%w]", "-"))
 end
 
-local function socket_path(session_id)
-  local uid = getenv("UID") or ""
-  if uid == "" then
-    local r = run_capture({ "id", "-u" })
-    if r and r.ok and type(r.stdout) == "string" then
-      uid = trim(r.stdout)
-    end
+local function socket_path(session_id, window_id)
+  local uid = current_uid()
+  local scope = sanitize_name(session_id)
+  if window_id and window_id ~= "" then
+    scope = scope .. "-" .. sanitize_name(window_id)
   end
-  if uid == "" then
-    uid = "0"
-  end
-  return runtime_dir() .. "/" .. sanitize_name(uid) .. "-" .. sanitize_name(session_id) .. ".sock"
+  return runtime_dir() .. "/" .. sanitize_name(uid) .. "-" .. scope .. ".sock"
 end
 
-local function find_panel(session_id)
+local function find_panel(session_id, window_id)
   local view = rex.call("session.view", { session_id = session_id })
   if type(view) ~= "table" then
     return nil
   end
   for _, window in ipairs(view.windows or {}) do
-    for _, layer in ipairs(window.layers or {}) do
-      for _, block in ipairs(layer.blocks or {}) do
-        if block.label == "rex-ssh" and block.creator_name == "com.superlogical.terminal" then
-          return {
-            block_id = block.block_id,
-            layer_id = layer.layer_id,
-            window_id = window.window_id,
-            kind = layer.kind,
-          }
+    if not window_id or window_id == "" or window.window_id == window_id then
+      for _, layer in ipairs(window.layers or {}) do
+        for _, block in ipairs(layer.blocks or {}) do
+          if block.label == "rex-ssh" and block.creator_name == "com.superlogical.terminal" then
+            return {
+              block_id = block.block_id,
+              layer_id = layer.layer_id,
+              window_id = window.window_id,
+              kind = layer.kind,
+            }
+          end
         end
       end
     end
@@ -302,14 +313,8 @@ local function probe_bridge(bin, sock)
   return r ~= nil and r.ok == true
 end
 
-local function ensure_bridge(opts, ctx, session_id, sock, setup_json)
+local function ensure_bridge(opts, ctx, session_id, window_id, sock, setup_json)
   local bin = plugin_bin(opts)
-  -- The binary must be installed and executable. Running init is idempotent.
-  local init_res = run_capture({ bin, "init" })
-  if not init_res or not init_res.ok then
-    rex.log("rex-ssh: init failed: " .. tostring(init_res and init_res.stderr or "binary not found"))
-  end
-
   if probe_bridge(bin, sock) then
     return true
   end
@@ -323,6 +328,7 @@ local function ensure_bridge(opts, ctx, session_id, sock, setup_json)
   local args = {
     sock = sock,
     session_id = session_id,
+    window_id = window_id or "",
     client_id = tostring(ctx and ctx.client_id or ""),
     panel_bin = bin,
     setup_json = setup_json,
@@ -346,16 +352,9 @@ local function ensure_bridge(opts, ctx, session_id, sock, setup_json)
     rex.log("rex-ssh: failed to start bridge: " .. tostring(started))
     return false
   end
-
-  -- Give the helper a short window to bind its socket before the panel starts.
-  for _ = 1, 20 do
-    run_capture({ "sleep", "0.05" })
-    if probe_bridge(bin, sock) then
-      return true
-    end
-  end
-  rex.log("rex-ssh: bridge did not become ready in time")
-  return false
+  -- Do not block the UI thread waiting for the bridge; the panel retries
+  -- connecting for a short period and reports a clear error if it cannot.
+  return true
 end
 
 function M.open_panel(ctx, opts)
@@ -366,15 +365,16 @@ function M.open_panel(ctx, opts)
     return false
   end
 
-  local existing = find_panel(session_id)
+  local window_id = ctx and ctx.window_id or ""
+  local existing = find_panel(session_id, window_id)
   if existing then
     close_panel(session_id, existing)
     return true
   end
 
-  local sock = socket_path(session_id)
+  local sock = socket_path(session_id, window_id)
   local setup_json = rex.json.encode(setup_patch(opts))
-  if not ensure_bridge(opts, ctx, session_id, sock, setup_json) then
+  if not ensure_bridge(opts, ctx, session_id, window_id, sock, setup_json) then
     return false
   end
 

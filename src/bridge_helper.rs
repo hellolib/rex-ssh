@@ -1,11 +1,12 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 
 static NEXT_BRIDGE_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -15,6 +16,19 @@ struct PendingRequest {
     writer: ClientWriter,
     original_id: Value,
     client_id: u64,
+    created_at: Instant,
+}
+
+struct SocketCleanup {
+    socket: PathBuf,
+    pid_path: PathBuf,
+}
+
+impl Drop for SocketCleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.socket);
+        let _ = std::fs::remove_file(&self.pid_path);
+    }
 }
 
 pub fn run_bridge_helper(socket_path: &str) -> i32 {
@@ -27,25 +41,87 @@ pub fn run_bridge_helper(socket_path: &str) -> i32 {
     }
 }
 
-fn cleanup(socket: &str, pid_path: &PathBuf) {
-    let _ = std::fs::remove_file(socket);
-    let _ = std::fs::remove_file(pid_path);
+fn ensure_runtime_parent(parent: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(parent)
+        .map_err(|e| format!("create {} failed: {e}", parent.display()))?;
+    let meta = std::fs::symlink_metadata(parent)
+        .map_err(|e| format!("inspect {} failed: {e}", parent.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(format!(
+            "runtime path is not a real directory: {}",
+            parent.display()
+        ));
+    }
+    use std::os::unix::fs::MetadataExt;
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(format!(
+            "runtime directory is not owned by current user: {}",
+            parent.display()
+        ));
+    }
+    if meta.mode() & 0o077 != 0 {
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("chmod {} failed: {e}", parent.display()))?;
+    }
+    Ok(())
+}
+
+fn prune_pending(pending: &Arc<Mutex<HashMap<String, PendingRequest>>>) {
+    let now = Instant::now();
+    let mut map = pending.lock().unwrap();
+    let expired: Vec<String> = map
+        .iter()
+        .filter(|(_, req)| now.duration_since(req.created_at) >= Duration::from_secs(30))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in expired {
+        if let Some(req) = map.remove(&id) {
+            let response = json!({
+                "id": req.original_id,
+                "ok": false,
+                "error": "bridge request timed out"
+            })
+            .to_string();
+            let _ = req.writer.send(response);
+        }
+    }
 }
 
 fn helper_loop(socket_path: &str) -> Result<(), String> {
     let path = PathBuf::from(socket_path);
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("create {} failed: {e}", parent.display()))?;
-        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        ensure_runtime_parent(parent)?;
     }
-    if path.exists() {
-        let _ = std::fs::remove_file(&path);
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) => {
+            if !meta.file_type().is_socket() {
+                return Err(format!(
+                    "socket path exists and is not a socket: {}",
+                    path.display()
+                ));
+            }
+            if UnixStream::connect(&path).is_ok() {
+                return Err(format!("bridge is already running at {}", path.display()));
+            }
+            std::fs::remove_file(&path)
+                .map_err(|e| format!("remove stale socket {} failed: {e}", path.display()))?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("inspect {} failed: {e}", path.display())),
     }
-    let listener = UnixListener::bind(&path).map_err(|e| format!("bind {} failed: {e}", path.display()))?;
+    let listener =
+        UnixListener::bind(&path).map_err(|e| format!("bind {} failed: {e}", path.display()))?;
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     let pid_path = PathBuf::from(format!("{socket_path}.pid"));
+    if std::fs::symlink_metadata(&pid_path).is_ok() {
+        let _ = std::fs::remove_file(&pid_path);
+    }
     let _ = std::fs::write(&pid_path, format!("{}\n", std::process::id()));
     let _ = std::fs::set_permissions(&pid_path, std::fs::Permissions::from_mode(0o600));
+    let _cleanup = SocketCleanup {
+        socket: path,
+        pid_path,
+    };
 
     let pending: Arc<Mutex<HashMap<String, PendingRequest>>> = Arc::new(Mutex::new(HashMap::new()));
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
@@ -97,6 +173,7 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
         if reader_handle.is_finished() {
             break;
         }
+        prune_pending(&pending);
         match listener.accept() {
             Ok((stream, _addr)) => {
                 let client_id = next_client;
@@ -109,12 +186,10 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
                 std::thread::sleep(std::time::Duration::from_millis(15));
             }
             Err(e) => {
-                cleanup(socket_path, &pid_path);
                 return Err(format!("accept failed: {e}"));
             }
         }
     }
-    cleanup(socket_path, &pid_path);
     Ok(())
 }
 
@@ -158,7 +233,8 @@ fn handle_client(
                     Ok(v) => v,
                     Err(_) => {
                         let _ = tx.send(
-                            json!({"id": null, "ok": false, "error": "invalid JSON request"}).to_string(),
+                            json!({"id": null, "ok": false, "error": "invalid JSON request"})
+                                .to_string(),
                         );
                         continue;
                     }
@@ -178,6 +254,7 @@ fn handle_client(
                         writer: tx.clone(),
                         original_id,
                         client_id,
+                        created_at: Instant::now(),
                     },
                 );
                 let out = req.to_string();

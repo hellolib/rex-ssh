@@ -197,9 +197,11 @@ impl<'a> ParserCtx<'a> {
 
     fn parse_content(&mut self, content: &str, source: &Path, depth: usize) {
         if depth > self.depth_limit {
-            self.result
-                .warnings
-                .push(format!("Include 嵌套超过 {} 层，已跳过 {}", self.depth_limit, source.display()));
+            self.result.warnings.push(format!(
+                "Include 嵌套超过 {} 层，已跳过 {}",
+                self.depth_limit,
+                source.display()
+            ));
             return;
         }
         let mut current: Option<ExternalHost> = None;
@@ -251,7 +253,10 @@ impl<'a> ParserCtx<'a> {
                 let patterns = tokenize(rest);
                 if patterns.len() == 1 {
                     let alias = patterns[0].clone();
-                    let has_wildcard = alias.contains('*') || alias.contains('?') || alias.contains('!') || alias.contains('[');
+                    let has_wildcard = alias.contains('*')
+                        || alias.contains('?')
+                        || alias.contains('!')
+                        || alias.contains('[');
                     if !has_wildcard && !alias.starts_with('-') {
                         let mut h = ExternalHost {
                             alias: alias.clone(),
@@ -323,7 +328,11 @@ impl<'a> ParserCtx<'a> {
         flush(self, &mut current, &mut current_is_candidate);
         let _ = &mut pending_duplicate;
         for (pattern, d) in include_after {
-            for target in expand_include_patterns(&pattern, self.home, source.parent().unwrap_or_else(|| Path::new("/"))) {
+            for target in expand_include_patterns(
+                &pattern,
+                self.home,
+                source.parent().unwrap_or_else(|| Path::new("/")),
+            ) {
                 let canon = canonical_id(&target);
                 if self.excluded.contains(&canon) || self.visited.contains(&canon) {
                     continue;
@@ -386,11 +395,7 @@ mod tests {
         std::fs::create_dir_all(ssh.join("conf.d")).unwrap();
         let managed = root.join("data/ssh_config");
         std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
-        std::fs::write(
-            &managed,
-            "Host managed\n  HostName 10.0.0.9\n",
-        )
-        .unwrap();
+        std::fs::write(&managed, "Host managed\n  HostName 10.0.0.9\n").unwrap();
         std::fs::write(
             ssh.join("conf.d/extra.conf"),
             "Host ext2\n  HostName ext2.example.com\n  User bob\n",
@@ -405,7 +410,10 @@ mod tests {
         .unwrap();
         let vars = vec![
             ("HOME".into(), root.to_string_lossy().into_owned()),
-            ("REX_SSH_DATA_DIR".into(), root.join("data").to_string_lossy().into_owned()),
+            (
+                "REX_SSH_DATA_DIR".into(),
+                root.join("data").to_string_lossy().into_owned(),
+            ),
         ];
         let paths = Paths::resolve(&vars);
         let ext = scan_external_hosts(&paths);

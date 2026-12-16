@@ -1,8 +1,6 @@
 use crate::external::ExternalHost;
 use crate::keyring_store::{self, CredentialKind, KeyringStatus};
-use crate::model::{
-    CredentialsState, HostRecord, RecentEntry, RecentFile, SettingsPatch,
-};
+use crate::model::{CredentialsState, HostRecord, RecentEntry, RecentFile, SettingsPatch};
 use crate::paths::Paths;
 use crate::service::{self, SaveError};
 use crate::settings::{self, ResolvedSettings};
@@ -79,7 +77,11 @@ impl BridgeClient {
         Err(format!("bridge 未就绪: {last_err}"))
     }
 
-    fn call(&mut self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    fn call(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
         if self.reader.is_none() {
             self.connect()?;
         }
@@ -88,7 +90,10 @@ impl BridgeClient {
         let req = serde_json::json!({"id": id, "method": method, "params": params});
         let line = format!("{}\n", req);
         let result = (|| -> Result<serde_json::Value, String> {
-            let reader = self.reader.as_mut().ok_or_else(|| "bridge not connected".to_string())?;
+            let reader = self
+                .reader
+                .as_mut()
+                .ok_or_else(|| "bridge not connected".to_string())?;
             reader
                 .get_mut()
                 .write_all(line.as_bytes())
@@ -113,7 +118,10 @@ impl BridgeClient {
                     continue;
                 }
                 if parsed.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                    return Ok(parsed.get("result").cloned().unwrap_or(serde_json::Value::Null));
+                    return Ok(parsed
+                        .get("result")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null));
                 }
                 let err = parsed
                     .get("error")
@@ -280,6 +288,7 @@ struct FormState {
     focus: usize,
     error: Option<String>,
     testing: bool,
+    test_result: Option<crate::ssh::TestResult>,
     initial_snapshot: String,
 }
 
@@ -350,6 +359,7 @@ impl FormState {
             focus: 0,
             error: None,
             testing: false,
+            test_result: None,
             initial_snapshot: String::new(),
         };
         f.initial_snapshot = form_snapshot(&f);
@@ -379,6 +389,7 @@ impl FormState {
             focus: 0,
             error: None,
             testing: false,
+            test_result: None,
             initial_snapshot: String::new(),
         };
         f.initial_snapshot = form_snapshot(&f);
@@ -469,10 +480,25 @@ const S_ITEMS: usize = 7;
 #[derive(Debug, Clone)]
 enum Modal {
     Form(FormState),
-    DeleteConfirm { host_id: String, alias: String, focus: usize },
-    Conflict { form: FormState, alias: String, focus: usize },
-    DirtyConfirm { form: FormState, focus: usize },
-    Message { title: String, message: String, focus: usize },
+    DeleteConfirm {
+        host_id: String,
+        alias: String,
+        focus: usize,
+    },
+    Conflict {
+        form: FormState,
+        alias: String,
+        focus: usize,
+    },
+    DirtyConfirm {
+        form: FormState,
+        focus: usize,
+    },
+    Message {
+        title: String,
+        message: String,
+        focus: usize,
+    },
     Settings(SettingsState),
     Help,
 }
@@ -608,14 +634,14 @@ impl App {
 
     fn build_all_rows(&self) -> Vec<RowItem> {
         let mut rows = Vec::new();
-        let latest_recent: BTreeMap<String, RecentEntry> = self
-            .recent
-            .recent
-            .iter()
-            .fold(BTreeMap::new(), |mut acc, e| {
-                acc.entry(e.host_id.clone()).or_insert_with(|| e.clone());
-                acc
-            });
+        let latest_recent: BTreeMap<String, RecentEntry> =
+            self.recent
+                .recent
+                .iter()
+                .fold(BTreeMap::new(), |mut acc, e| {
+                    acc.entry(e.host_id.clone()).or_insert_with(|| e.clone());
+                    acc
+                });
         for h in self.hosts_map.values() {
             let row = RowItem {
                 id: h.id.clone(),
@@ -868,7 +894,10 @@ impl App {
         }
         match service::get_host(&self.paths, &row.id) {
             Ok(Some(host)) => {
-                self.modal = Some(Modal::Form(FormState::from_host(&host, self.keyring.available)));
+                self.modal = Some(Modal::Form(FormState::from_host(
+                    &host,
+                    self.keyring.available,
+                )));
             }
             Ok(None) => self.toast(ToastLevel::Error, "主机不存在"),
             Err(e) => self.toast(ToastLevel::Error, e),
@@ -926,10 +955,26 @@ impl App {
         });
         match self.bridge.call("open_host", params) {
             Ok(v) => {
-                let session_id = v.get("session_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                let window_id = v.get("window_id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                let endpoint = v.get("endpoint").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                let warning = v.get("warning").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let session_id = v
+                    .get("session_id")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let window_id = v
+                    .get("window_id")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let endpoint = v
+                    .get("endpoint")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let warning = v
+                    .get("warning")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 if !session_id.is_empty() && !window_id.is_empty() {
                     let _ = service::record_connection(
                         &self.paths,
@@ -966,6 +1011,10 @@ impl App {
             self.toast(ToastLevel::Info, "该主机没有最近连接记录");
             return;
         };
+        if self.recent_alive.get(&row.id) == Some(&false) {
+            self.toast(ToastLevel::Error, "最近位置已失效，请重新连接");
+            return;
+        }
         let params = serde_json::json!({
             "server_endpoint": rec.server_endpoint,
             "session_id": rec.session_id,
@@ -973,7 +1022,11 @@ impl App {
         });
         match self.bridge.call("jump", params) {
             Ok(v) => {
-                if let Some(w) = v.get("warning").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                if let Some(w) = v
+                    .get("warning")
+                    .and_then(|x| x.as_str())
+                    .filter(|s| !s.is_empty())
+                {
                     self.modal = Some(Modal::Message {
                         title: "无法切换会话".into(),
                         message: w.to_string(),
@@ -992,13 +1045,18 @@ impl App {
 
     fn switch_layout_toggle(&mut self) {
         let old_layout = self.settings.effective.panel_layout.clone();
-        let new_layout = if old_layout == "sidecar" { "overlay" } else { "sidecar" }.to_string();
+        let new_layout = if old_layout == "sidecar" {
+            "overlay"
+        } else {
+            "sidecar"
+        }
+        .to_string();
         let ratio = self.settings.effective.panel_ratio;
         let patch = SettingsPatch {
             panel_layout: Some(new_layout.clone()),
-            panel_ratio: Some(ratio),
-            open_mode: Some(self.settings.effective.open_mode.clone()),
-            tab_session: Some(self.settings.effective.tab_session.clone()),
+            panel_ratio: None,
+            open_mode: None,
+            tab_session: None,
         };
         if let Err(e) = service::save_settings(&self.paths, &patch) {
             self.toast(ToastLevel::Error, format!("保存布局设置失败：{e}"));
@@ -1013,9 +1071,9 @@ impl App {
                 // Restore previous layout setting if the bridge could not recreate the panel.
                 let restore = SettingsPatch {
                     panel_layout: Some(old_layout),
-                    panel_ratio: Some(ratio),
-                    open_mode: Some(self.settings.effective.open_mode.clone()),
-                    tab_session: Some(self.settings.effective.tab_session.clone()),
+                    panel_ratio: None,
+                    open_mode: None,
+                    tab_session: None,
                 };
                 let _ = service::save_settings(&self.paths, &restore);
                 let _ = self.refresh_settings();
@@ -1052,7 +1110,11 @@ fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
     let port = if form.port.trim().is_empty() {
         None
     } else {
-        let p: u16 = form.port.trim().parse().map_err(|_| "端口必须是 1-65535 的数字".to_string())?;
+        let p: u16 = form
+            .port
+            .trim()
+            .parse()
+            .map_err(|_| "端口必须是 1-65535 的数字".to_string())?;
         validation::validate_port(p)?;
         Some(p)
     };
@@ -1133,20 +1195,33 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
     let alias = saved.alias.clone();
     let mut secret_error: Option<String> = None;
     if !form.password.is_empty() {
-        if let Err(e) = service::set_host_secret(&app.paths, &host_id, &CredentialKind::Password, &form.password) {
+        if let Err(e) = service::set_host_secret(
+            &app.paths,
+            &host_id,
+            &CredentialKind::Password,
+            &form.password,
+        ) {
             secret_error = Some(format!("密码保存失败：{e}"));
         }
     } else if form.clear_password {
-        if let Err(e) = service::clear_host_secret(&app.paths, &host_id, &CredentialKind::Password) {
+        if let Err(e) = service::clear_host_secret(&app.paths, &host_id, &CredentialKind::Password)
+        {
             secret_error = Some(format!("清除密码失败：{e}"));
         }
     }
     if !form.passphrase.is_empty() {
-        if let Err(e) = service::set_host_secret(&app.paths, &host_id, &CredentialKind::Passphrase, &form.passphrase) {
+        if let Err(e) = service::set_host_secret(
+            &app.paths,
+            &host_id,
+            &CredentialKind::Passphrase,
+            &form.passphrase,
+        ) {
             secret_error = Some(format!("私钥口令保存失败：{e}"));
         }
     } else if form.clear_passphrase {
-        if let Err(e) = service::clear_host_secret(&app.paths, &host_id, &CredentialKind::Passphrase) {
+        if let Err(e) =
+            service::clear_host_secret(&app.paths, &host_id, &CredentialKind::Passphrase)
+        {
             secret_error = Some(format!("清除私钥口令失败：{e}"));
         }
     }
@@ -1174,10 +1249,26 @@ fn start_test_connection(app: &mut App, form: &mut FormState) {
             return;
         }
     };
+    form.test_result = None;
+    let secrets = ssh::TestSecrets {
+        password: if form.password.is_empty() {
+            None
+        } else {
+            Some(form.password.clone())
+        },
+        passphrase: if form.passphrase.is_empty() {
+            None
+        } else {
+            Some(form.passphrase.clone())
+        },
+        clear_password: form.clear_password,
+        clear_passphrase: form.clear_passphrase,
+    };
     let paths = app.paths.clone();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = ssh::test_connection(&paths, &record, Duration::from_secs(10));
+        let result =
+            ssh::test_connection_with_secrets(&paths, &record, Duration::from_secs(10), &secrets);
         let _ = tx.send(result);
     });
     app.test_rx = Some(rx);
@@ -1193,11 +1284,13 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
             return Some(Modal::Settings(s));
         }
     };
+    let eff = &app.settings.effective;
+    let tab_session = state.tab_session.trim().to_string();
     let patch = SettingsPatch {
-        panel_layout: Some(state.panel_layout.clone()),
-        panel_ratio: Some(ratio),
-        open_mode: Some(state.open_mode.clone()),
-        tab_session: Some(state.tab_session.trim().to_string()),
+        panel_layout: (state.panel_layout != eff.panel_layout).then(|| state.panel_layout.clone()),
+        panel_ratio: ((ratio - eff.panel_ratio).abs() > f64::EPSILON).then_some(ratio),
+        open_mode: (state.open_mode != eff.open_mode).then(|| state.open_mode.clone()),
+        tab_session: (tab_session != eff.tab_session).then_some(tab_session),
     };
     if let Err(e) = service::save_settings(&app.paths, &patch) {
         let mut s = state.clone();
@@ -1215,10 +1308,10 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
     let layout_changed = old_layout != new_layout
         || (new_layout == "sidecar" && (old_ratio - ratio).abs() > f64::EPSILON);
     if layout_changed {
-        match app
-            .bridge
-            .call("switch_layout", serde_json::json!({"layout": new_layout, "ratio": ratio}))
-        {
+        match app.bridge.call(
+            "switch_layout",
+            serde_json::json!({"layout": new_layout, "ratio": ratio}),
+        ) {
             Ok(_) => {
                 app.quit = true;
                 None
@@ -1253,10 +1346,10 @@ fn reset_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
     let layout_changed = old_layout != new_layout
         || (new_layout == "sidecar" && (old_ratio - new_ratio).abs() > f64::EPSILON);
     if layout_changed {
-        match app
-            .bridge
-            .call("switch_layout", serde_json::json!({"layout": new_layout, "ratio": new_ratio}))
-        {
+        match app.bridge.call(
+            "switch_layout",
+            serde_json::json!({"layout": new_layout, "ratio": new_ratio}),
+        ) {
             Ok(_) => {
                 app.quit = true;
                 None
@@ -1284,10 +1377,13 @@ struct TermGuard {
 impl TermGuard {
     fn enter() -> Result<Self, String> {
         enable_raw_mode().map_err(|e| format!("enable raw mode failed: {e}"))?;
+        let mut guard = Self { active: true };
         let mut out = io::stdout();
-        execute!(out, EnterAlternateScreen, EnableMouseCapture)
-            .map_err(|e| format!("enter alternate screen failed: {e}"))?;
-        Ok(Self { active: true })
+        if let Err(e) = execute!(out, EnterAlternateScreen, EnableMouseCapture) {
+            guard.restore();
+            return Err(format!("enter alternate screen failed: {e}"));
+        }
+        Ok(guard)
     }
     fn restore(&mut self) {
         if self.active {
@@ -1356,7 +1452,10 @@ fn draw_button(
     let style = if disabled {
         Style::default().fg(Color::DarkGray)
     } else if focused {
-        Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(Color::Cyan)
     };
@@ -1394,7 +1493,17 @@ fn draw_button_flow(
                 break;
             }
         }
-        let next_x = draw_button(f, app, x, y, inner.x + inner.width, label, *btn, *focused, *disabled);
+        let next_x = draw_button(
+            f,
+            app,
+            x,
+            y,
+            inner.x + inner.width,
+            label,
+            *btn,
+            *focused,
+            *disabled,
+        );
         if next_x > inner.x + inner.width && next_x == x {
             x = inner.x;
             y += 1;
@@ -1428,23 +1537,39 @@ fn row_line(app: &App, row: &RowItem, selected: bool, hovered: bool) -> Line<'st
     let mark = if selected { "▶ " } else { "  " };
     spans.push(Span::raw(mark.to_string()));
     spans.push(Span::styled(
-        if row.favorite { "★ ".to_string() } else { "  ".to_string() },
+        if row.favorite {
+            "★ ".to_string()
+        } else {
+            "  ".to_string()
+        },
         Style::default().fg(Color::Yellow),
     ));
     spans.push(Span::styled(
         format!("{} ", if row.managed { "[M]" } else { "[E]" }),
-        Style::default().fg(if row.managed { Color::Green } else { Color::Magenta }),
+        Style::default().fg(if row.managed {
+            Color::Green
+        } else {
+            Color::Magenta
+        }),
     ));
     let alias_style = if selected {
-        Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
     } else if hovered {
         Style::default().bg(Color::DarkGray).fg(Color::White)
     } else {
-        Style::default().fg(Color::White).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(Color::White)
+            .add_modifier(Modifier::BOLD)
     };
     spans.push(Span::styled(row.alias.clone(), alias_style));
     if let Some(g) = &row.group {
-        spans.push(Span::styled(format!("  ({g})"), Style::default().fg(Color::Blue)));
+        spans.push(Span::styled(
+            format!("  ({g})"),
+            Style::default().fg(Color::Blue),
+        ));
     }
     let pos = format!("  {}", row.target);
     let width_so_far: usize = spans
@@ -1469,12 +1594,21 @@ impl App {
 
 fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
     let label_style = Style::default().fg(Color::Cyan);
-    let title_style = Style::default().fg(Color::White).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+    let title_style = Style::default()
+        .fg(Color::White)
+        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(Span::styled(row.alias.clone(), title_style)));
     lines.push(Line::from(vec![
         Span::styled("来源: ", label_style),
-        Span::raw(if row.managed { "受管主机" } else { "外部只读" }.to_string()),
+        Span::raw(
+            if row.managed {
+                "受管主机"
+            } else {
+                "外部只读"
+            }
+            .to_string(),
+        ),
     ]));
     if !row.managed {
         lines.push(Line::from(vec![
@@ -1496,7 +1630,11 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
     ]));
     lines.push(Line::from(vec![
         Span::styled("端口: ", label_style),
-        Span::raw(row.port.map(|p| p.to_string()).unwrap_or_else(|| "22".into())),
+        Span::raw(
+            row.port
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "22".into()),
+        ),
     ]));
     lines.push(Line::from(vec![
         Span::styled("分组: ", label_style),
@@ -1504,7 +1642,11 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
     ]));
     lines.push(Line::from(vec![
         Span::styled("标签: ", label_style),
-        Span::raw(if row.tags.is_empty() { "—".into() } else { row.tags.join(", ") }),
+        Span::raw(if row.tags.is_empty() {
+            "—".into()
+        } else {
+            row.tags.join(", ")
+        }),
     ]));
     lines.push(Line::from(vec![
         Span::styled("收藏: ", label_style),
@@ -1536,20 +1678,39 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
         lines.push(Line::from(vec![
             Span::styled("登录密码: ", label_style),
             Span::raw(
-                if row.credentials.password_saved { "已保存在 keyring" } else { "未保存" }.to_string(),
+                if row.credentials.password_saved {
+                    "已保存在 keyring"
+                } else {
+                    "未保存"
+                }
+                .to_string(),
             ),
         ]));
         lines.push(Line::from(vec![
             Span::styled("私钥口令: ", label_style),
             Span::raw(
-                if row.credentials.passphrase_saved { "已保存在 keyring" } else { "未保存" }.to_string(),
+                if row.credentials.passphrase_saved {
+                    "已保存在 keyring"
+                } else {
+                    "未保存"
+                }
+                .to_string(),
             ),
         ]));
         lines.push(Line::from(vec![
             Span::styled("Keyring: ", label_style),
             Span::styled(
-                if app.keyring.available { "可用" } else { "不可用（不能保存密码）" }.to_string(),
-                Style::default().fg(if app.keyring.available { Color::Green } else { Color::Red }),
+                if app.keyring.available {
+                    "可用"
+                } else {
+                    "不可用（不能保存密码）"
+                }
+                .to_string(),
+                Style::default().fg(if app.keyring.available {
+                    Color::Green
+                } else {
+                    Color::Red
+                }),
             ),
         ]));
     }
@@ -1576,7 +1737,10 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
             ]));
         }
         None => {
-            lines.push(Line::from(Span::styled("最近连接: —".to_string(), label_style)));
+            lines.push(Line::from(Span::styled(
+                "最近连接: —".to_string(),
+                label_style,
+            )));
         }
     }
     lines.push(Line::from(Span::styled(
@@ -1593,14 +1757,22 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     let border = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(if is_sidecar { Color::Blue } else { Color::Cyan }))
-        .title(if is_sidecar { " rex-ssh " } else { " rex-ssh (overlay) " });
+        .title(if is_sidecar {
+            " rex-ssh "
+        } else {
+            " rex-ssh (overlay) "
+        });
     let inner = border.inner(area);
     if inner.width == 0 || inner.height == 0 {
         return;
     }
     f.render_widget(border, area);
 
-    let bottom_h: u16 = if is_sidecar { 3.min(inner.height) } else { 2.min(inner.height) };
+    let bottom_h: u16 = if is_sidecar {
+        3.min(inner.height)
+    } else {
+        2.min(inner.height)
+    };
     let top_h: u16 = if inner.height > 6 {
         let mut h = 4u16; // view tabs, group/source, search, optional warning
         if !app.include_active || !app.keyring.available {
@@ -1615,15 +1787,46 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
 
     // Row 1: view tabs + close hit button at top-right
     if y < inner.y + top_h {
-        let mut x = draw_button(f, app, inner.x, y, right_x, "All", Btn::ViewAll, app.view == ViewKind::All, false);
-        x = draw_button(f, app, x, y, right_x, "Favorites", Btn::ViewFav, app.view == ViewKind::Favorites, false);
-        x = draw_button(f, app, x, y, right_x, "Recent", Btn::ViewRecent, app.view == ViewKind::Recent, false);
+        let mut x = draw_button(
+            f,
+            app,
+            inner.x,
+            y,
+            right_x,
+            "All",
+            Btn::ViewAll,
+            app.view == ViewKind::All,
+            false,
+        );
+        x = draw_button(
+            f,
+            app,
+            x,
+            y,
+            right_x,
+            "Favorites",
+            Btn::ViewFav,
+            app.view == ViewKind::Favorites,
+            false,
+        );
+        x = draw_button(
+            f,
+            app,
+            x,
+            y,
+            right_x,
+            "Recent",
+            Btn::ViewRecent,
+            app.view == ViewKind::Recent,
+            false,
+        );
         // close button on the right
         let close_w = 5u16.min(inner.width);
         let cx = right_x.saturating_sub(close_w);
         let crect = Rect::new(cx, y, close_w, 1);
         f.render_widget(
-            Paragraph::new(" [x] ").style(Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
+            Paragraph::new(" [x] ")
+                .style(Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
             crect,
         );
         app.hits.push((crect, HitAction::Button(Btn::Close)));
@@ -1637,10 +1840,30 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             Some(g) => format!("分组: {}", truncate_width(g, 16)),
             None => "分组: 全部".to_string(),
         };
-        let gbtn = draw_button(f, app, x, y, right_x, &glabel, Btn::GroupCycle, false, app.groups.is_empty());
+        let gbtn = draw_button(
+            f,
+            app,
+            x,
+            y,
+            right_x,
+            &glabel,
+            Btn::GroupCycle,
+            false,
+            app.groups.is_empty(),
+        );
         x = gbtn;
         let slabel = format!("来源: {}", app.source_filter.label());
-        draw_button(f, app, x, y, right_x, &slabel, Btn::SourceCycle, false, false);
+        draw_button(
+            f,
+            app,
+            x,
+            y,
+            right_x,
+            &slabel,
+            Btn::SourceCycle,
+            false,
+            false,
+        );
         y += 1;
     }
     // Row 3: search box
@@ -1654,9 +1877,16 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         let text = if app.search.is_empty() && !app.search_mode {
             " / 搜索: alias / hostname / 标签 / 备注".to_string()
         } else {
-            format!(" / 搜索: {}{}", app.search, if app.search_mode { "▏" } else { "" })
+            format!(
+                " / 搜索: {}{}",
+                app.search,
+                if app.search_mode { "▏" } else { "" }
+            )
         };
-        f.render_widget(Paragraph::new(truncate_width(&text, inner.width as usize)).style(search_style), rect);
+        f.render_widget(
+            Paragraph::new(truncate_width(&text, inner.width as usize)).style(search_style),
+            rect,
+        );
         app.hits.push((rect, HitAction::Button(Btn::Search)));
         y += 1;
     }
@@ -1733,7 +1963,10 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
     if app.rows.is_empty() {
-        let msg = if app.search.is_empty() && app.group_filter.is_none() && app.source_filter == SourceFilter::All {
+        let msg = if app.search.is_empty()
+            && app.group_filter.is_none()
+            && app.source_filter == SourceFilter::All
+        {
             "还没有主机。\n按 n 新建 SSH 连接，符合配置的主机也会显示在这里。"
         } else {
             "没有匹配的主机。\n按 Esc 退出搜索或按 g / x 调整筛选。"
@@ -1762,9 +1995,9 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         let row = app.rows[idx].clone();
         let selected = idx == app.selected;
         let rect = Rect::new(inner.x, inner.y + i as u16, inner.width, 1);
-        let hovered = app
-            .mouse_pos
-            .is_some_and(|(c, r)| c >= rect.x && c < rect.x + rect.width && r >= rect.y && r < rect.y + rect.height);
+        let hovered = app.mouse_pos.is_some_and(|(c, r)| {
+            c >= rect.x && c < rect.x + rect.width && r >= rect.y && r < rect.y + rect.height
+        });
         let line = row_line(app, &row, selected, hovered);
         f.render_widget(Paragraph::new(Text::from(vec![line])), rect);
         app.hits.push((rect, HitAction::Row(idx)));
@@ -1779,7 +2012,10 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
             w.min(inner.width),
             1,
         );
-        f.render_widget(Paragraph::new(pos).style(Style::default().fg(Color::Yellow)), r);
+        f.render_widget(
+            Paragraph::new(pos).style(Style::default().fg(Color::Yellow)),
+            r,
+        );
     }
 }
 
@@ -1794,7 +2030,10 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
     let Some(row) = app.selected_row_cloned() else {
-        f.render_widget(Paragraph::new("未选择主机").style(Style::default().fg(Color::Gray)), inner);
+        f.render_widget(
+            Paragraph::new("未选择主机").style(Style::default().fg(Color::Gray)),
+            inner,
+        );
         return;
     };
     let lines = detail_lines(app, &row);
@@ -1818,7 +2057,10 @@ fn draw_toast(f: &mut Frame, app: &App, inner: Rect) {
     };
     let msg = truncate_width(&format!(" {} ", toast.message), inner.width as usize);
     let rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
-    f.render_widget(Paragraph::new(msg).style(Style::default().fg(fg).bg(bg)), rect);
+    f.render_widget(
+        Paragraph::new(msg).style(Style::default().fg(fg).bg(bg)),
+        rect,
+    );
 }
 
 fn modal_block(title: &str, area: Rect) -> (Block<'static>, Rect) {
@@ -1832,7 +2074,9 @@ fn modal_block(title: &str, area: Rect) -> (Block<'static>, Rect) {
 
 fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     app.hits.clear();
-    let Some(modal) = app.modal.clone() else { return };
+    let Some(modal) = app.modal.clone() else {
+        return;
+    };
     match modal {
         Modal::Help => draw_help_modal(f, app, full_area),
         Modal::Message { title, message, .. } => draw_message_modal(f, app, full_area, &title, &message),
@@ -1874,7 +2118,17 @@ fn draw_confirm_modal(
     let mut x = inner.x;
     let y = inner.y + inner.height.saturating_sub(1);
     for (i, (label, btn)) in buttons.iter().enumerate() {
-        x = draw_button(f, app, x, y, inner.x + inner.width, label, *btn, focus == i, false);
+        x = draw_button(
+            f,
+            app,
+            x,
+            y,
+            inner.x + inner.width,
+            label,
+            *btn,
+            focus == i,
+            false,
+        );
     }
 }
 
@@ -1891,7 +2145,17 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
         Rect::new(inner.x, inner.y, inner.width, msg_h),
     );
     let y = inner.y + inner.height.saturating_sub(1);
-    draw_button(f, app, inner.x, y, inner.x + inner.width, "OK", Btn::MessageOk, true, false);
+    draw_button(
+        f,
+        app,
+        inner.x,
+        y,
+        inner.x + inner.width,
+        "OK",
+        Btn::MessageOk,
+        true,
+        false,
+    );
 }
 
 fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
@@ -1908,13 +2172,27 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
         Rect::new(inner.x, inner.y, inner.width, msg_h),
     );
     let y = inner.y + inner.height.saturating_sub(1);
-    draw_button(f, app, inner.x, y, inner.x + inner.width, "Close", Btn::HelpClose, true, false);
+    draw_button(
+        f,
+        app,
+        inner.x,
+        y,
+        inner.x + inner.width,
+        "Close",
+        Btn::HelpClose,
+        true,
+        false,
+    );
 }
 
 fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormState) {
     let area = centered_rect(86, 88, full_area);
     f.render_widget(Clear, area);
-    let title = if form.existing_id.is_some() { "编辑 SSH 主机" } else { "新建 SSH 主机" };
+    let title = if form.existing_id.is_some() {
+        "编辑 SSH 主机"
+    } else {
+        "新建 SSH 主机"
+    };
     let (block, inner) = modal_block(title, area);
     f.render_widget(block, area);
     if inner.height < 6 || inner.width < 20 {
@@ -1922,13 +2200,20 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     }
     let button_rows: u16 = 2;
     let error_h: u16 = if form.error.is_some() { 2 } else { 0 };
-    let fields_h = inner.height.saturating_sub(button_rows + error_h + 1);
+    let result_h: u16 = if form.test_result.is_some() { 3 } else { 0 };
+    let fields_h = inner
+        .height
+        .saturating_sub(button_rows + error_h + result_h + 1);
     let mut lines: Vec<Line<'static>> = Vec::new();
     for idx in 0..FIELD_COUNT {
         let focused = form.focus == idx;
         let mut spans: Vec<Span<'static>> = Vec::new();
         spans.push(Span::styled(
-            if focused { "▶ ".to_string() } else { "  ".to_string() },
+            if focused {
+                "▶ ".to_string()
+            } else {
+                "  ".to_string()
+            },
             Style::default().fg(Color::Yellow),
         ));
         spans.push(Span::styled(
@@ -1936,33 +2221,69 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             Style::default().fg(Color::Cyan),
         ));
         let content = match idx {
-            F_FAVORITE => format!("[{}] {}", if form.favorite { "x" } else { " " }, if form.favorite { "收藏" } else { "未收藏" }),
+            F_FAVORITE => format!(
+                "[{}] {}",
+                if form.favorite { "x" } else { " " },
+                if form.favorite { "收藏" } else { "未收藏" }
+            ),
             F_CLEAR_PWD => format!(
                 "[{}] 清除已保存密码（当前：{}）",
                 if form.clear_password { "x" } else { " " },
-                if form.credentials_initial.password_saved { "已保存" } else { "未保存" }
+                if form.credentials_initial.password_saved {
+                    "已保存"
+                } else {
+                    "未保存"
+                }
             ),
             F_CLEAR_PASS => format!(
                 "[{}] 清除已保存口令（当前：{}）",
                 if form.clear_passphrase { "x" } else { " " },
-                if form.credentials_initial.passphrase_saved { "已保存" } else { "未保存" }
+                if form.credentials_initial.passphrase_saved {
+                    "已保存"
+                } else {
+                    "未保存"
+                }
             ),
             F_PASSWORD => {
-                let saved = if form.credentials_initial.password_saved { "已保存" } else { "未保存" };
-                let typed = if form.password.is_empty() { String::new() } else { format!(" {}", "*".repeat(form.password.chars().count())) };
+                let saved = if form.credentials_initial.password_saved {
+                    "已保存"
+                } else {
+                    "未保存"
+                };
+                let typed = if form.password.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", "*".repeat(form.password.chars().count()))
+                };
                 format!("{}{}（输入新值则替换）", saved, typed)
             }
             F_PASSPHRASE => {
-                let saved = if form.credentials_initial.passphrase_saved { "已保存" } else { "未保存" };
-                let typed = if form.passphrase.is_empty() { String::new() } else { format!(" {}", "*".repeat(form.passphrase.chars().count())) };
+                let saved = if form.credentials_initial.passphrase_saved {
+                    "已保存"
+                } else {
+                    "未保存"
+                };
+                let typed = if form.passphrase.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", "*".repeat(form.passphrase.chars().count()))
+                };
                 format!("{}{}（输入新值则替换）", saved, typed)
             }
             F_EXTRA => {
-                if form.extra_options.is_empty() { "—".to_string() } else { form.extra_options.clone() }
+                if form.extra_options.is_empty() {
+                    "—".to_string()
+                } else {
+                    form.extra_options.clone()
+                }
             }
             _ => {
                 let t = form.text(idx);
-                if t.is_empty() { "—".to_string() } else { t.to_string() }
+                if t.is_empty() {
+                    "—".to_string()
+                } else {
+                    t.to_string()
+                }
             }
         };
         spans.push(Span::styled(
@@ -1983,8 +2304,41 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let mut y = inner.y + fields_h;
     if let Some(err) = &form.error {
         f.render_widget(
-            Paragraph::new(truncate_width(&format!("错误：{err}"), inner.width as usize))
-                .style(Style::default().fg(Color::White).bg(Color::Red)),
+            Paragraph::new(truncate_width(
+                &format!("错误：{err}"),
+                inner.width as usize,
+            ))
+            .style(Style::default().fg(Color::White).bg(Color::Red)),
+            Rect::new(inner.x, y, inner.width, 1),
+        );
+        y += 1;
+    }
+    if let Some(result) = &form.test_result {
+        let style = if result.ok {
+            Style::default().fg(Color::Green)
+        } else {
+            Style::default().fg(Color::Red)
+        };
+        let first = format!(
+            "{} {}（{} ms）{}",
+            if result.ok { "✓" } else { "✗" },
+            result.summary,
+            result.elapsed_ms,
+            if result.timed_out { " 超时" } else { "" }
+        );
+        let detail = if result.detail.trim().is_empty() {
+            "".to_string()
+        } else {
+            result.detail.replace('\n', " ")
+        };
+        f.render_widget(
+            Paragraph::new(truncate_width(&first, inner.width as usize)).style(style),
+            Rect::new(inner.x, y, inner.width, 1),
+        );
+        y += 1;
+        f.render_widget(
+            Paragraph::new(truncate_width(&detail, inner.width as usize))
+                .style(Style::default().fg(Color::Gray)),
             Rect::new(inner.x, y, inner.width, 1),
         );
         y += 1;
@@ -2002,7 +2356,16 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let btn_y = inner.y + inner.height.saturating_sub(button_rows);
     let buttons = [
         (Btn::FormSave, "Save", form.focus == BTN_SAVE, false),
-        (Btn::FormTest, if form.testing { "Testing..." } else { "Test Connection" }, form.focus == BTN_TEST, form.testing || app.test_rx.is_some()),
+        (
+            Btn::FormTest,
+            if form.testing {
+                "Testing..."
+            } else {
+                "Test Connection"
+            },
+            form.focus == BTN_TEST,
+            form.testing || app.test_rx.is_some(),
+        ),
         (Btn::FormCancel, "Cancel", form.focus == BTN_CANCEL, false),
     ];
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
@@ -2058,7 +2421,10 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     for (idx, name, _val, shown, source) in fields {
         let focused = state.focus == idx;
         let mut spans = vec![
-            Span::styled(if focused { "▶ " } else { "  " }, Style::default().fg(Color::Yellow)),
+            Span::styled(
+                if focused { "▶ " } else { "  " },
+                Style::default().fg(Color::Yellow),
+            ),
             Span::styled(format!("{:<15}", name), Style::default().fg(Color::Cyan)),
         ];
         spans.push(Span::styled(
@@ -2069,7 +2435,10 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
                 Style::default().fg(Color::White)
             },
         ));
-        spans.push(Span::styled(format!("  来源: {source}"), Style::default().fg(Color::DarkGray)));
+        spans.push(Span::styled(
+            format!("  来源: {source}"),
+            Style::default().fg(Color::DarkGray),
+        ));
         lines.push(Line::from(spans));
     }
     lines.push(Line::from(Span::styled(
@@ -2088,21 +2457,35 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     let mut y = inner.y + inner.height.saturating_sub(3);
     if let Some(err) = &state.error {
         f.render_widget(
-            Paragraph::new(truncate_width(&format!("错误：{err}"), inner.width as usize))
-                .style(Style::default().fg(Color::White).bg(Color::Red)),
+            Paragraph::new(truncate_width(
+                &format!("错误：{err}"),
+                inner.width as usize,
+            ))
+            .style(Style::default().fg(Color::White).bg(Color::Red)),
             Rect::new(inner.x, y, inner.width, 1),
         );
         y += 1;
     }
     let buttons = [
         (Btn::SettingsSave, "Save", state.focus == S_BTN_SAVE, false),
-        (Btn::SettingsReset, "Reset", state.focus == S_BTN_RESET, false),
-        (Btn::SettingsCancel, "Cancel", state.focus == S_BTN_CANCEL, false),
+        (
+            Btn::SettingsReset,
+            "Reset",
+            state.focus == S_BTN_RESET,
+            false,
+        ),
+        (
+            Btn::SettingsCancel,
+            "Cancel",
+            state.focus == S_BTN_CANCEL,
+            false,
+        ),
     ];
     draw_button_flow(f, app, inner, y, inner.y + inner.height, &buttons);
     for idx in 0..4u16 {
         let rect = Rect::new(inner.x, inner.y + idx, inner.width, 1);
-        app.hits.push((rect, HitAction::Row(usize::MAX - 100 - idx as usize)));
+        app.hits
+            .push((rect, HitAction::Row(usize::MAX - 100 - idx as usize)));
     }
 }
 
@@ -2149,37 +2532,35 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
             cycle_form_focus(&mut form, 1);
             return Some(Modal::Form(form));
         }
-        (KeyCode::Enter, _) => {
-            match form.focus {
-                F_FAVORITE => {
-                    form.favorite = !form.favorite;
-                    return Some(Modal::Form(form));
-                }
-                F_CLEAR_PWD => {
-                    form.clear_password = !form.clear_password;
-                    return Some(Modal::Form(form));
-                }
-                F_CLEAR_PASS => {
-                    form.clear_passphrase = !form.clear_passphrase;
-                    return Some(Modal::Form(form));
-                }
-                BTN_SAVE => return submit_form(app, form),
-                BTN_TEST => {
-                    start_test_connection(app, &mut form);
-                    return Some(Modal::Form(form));
-                }
-                BTN_CANCEL => {
-                    if form.is_dirty() {
-                        return Some(Modal::DirtyConfirm { form, focus: 0 });
-                    }
-                    return None;
-                }
-                _ => {
-                    cycle_form_focus(&mut form, 1);
-                    return Some(Modal::Form(form));
-                }
+        (KeyCode::Enter, _) => match form.focus {
+            F_FAVORITE => {
+                form.favorite = !form.favorite;
+                return Some(Modal::Form(form));
             }
-        }
+            F_CLEAR_PWD => {
+                form.clear_password = !form.clear_password;
+                return Some(Modal::Form(form));
+            }
+            F_CLEAR_PASS => {
+                form.clear_passphrase = !form.clear_passphrase;
+                return Some(Modal::Form(form));
+            }
+            BTN_SAVE => return submit_form(app, form),
+            BTN_TEST => {
+                start_test_connection(app, &mut form);
+                return Some(Modal::Form(form));
+            }
+            BTN_CANCEL => {
+                if form.is_dirty() {
+                    return Some(Modal::DirtyConfirm { form, focus: 0 });
+                }
+                return None;
+            }
+            _ => {
+                cycle_form_focus(&mut form, 1);
+                return Some(Modal::Form(form));
+            }
+        },
         (KeyCode::Left, _) | (KeyCode::Right, _) => {
             match form.focus {
                 F_FAVORITE => form.favorite = !form.favorite,
@@ -2196,11 +2577,23 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
             }
             return Some(Modal::Form(form));
         }
-        (KeyCode::Char(c), KeyModifiers::CONTROL) if c == 'u' => {
+        (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
             if let Some(t) = form.text_mut(form.focus) {
                 t.clear();
             }
             return Some(Modal::Form(form));
+        }
+        (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
+            if form.is_dirty() {
+                return Some(Modal::DirtyConfirm { form, focus: 0 });
+            }
+            return None;
+        }
+        (KeyCode::Char('s'), KeyModifiers::CONTROL) => {
+            if form.testing || app.test_rx.is_some() {
+                return Some(Modal::Form(form));
+            }
+            return submit_form(app, form);
         }
         (KeyCode::Char(c), _) => {
             let focus = form.focus;
@@ -2211,6 +2604,8 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
                 if let Some(t) = form.text_mut(focus) {
                     t.push(c);
                 }
+                form.test_result = None;
+                form.error = None;
             }
             return Some(Modal::Form(form));
         }
@@ -2218,6 +2613,8 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
             if let Some(t) = form.text_mut(form.focus) {
                 t.pop();
             }
+            form.test_result = None;
+            form.error = None;
             return Some(Modal::Form(form));
         }
         _ => {}
@@ -2236,38 +2633,56 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
             state.focus = (state.focus + S_ITEMS - 1) % S_ITEMS;
             return Some(Modal::Settings(state));
         }
-        KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') => {
-            match state.focus {
-                S_LAYOUT => {
-                    state.panel_layout = if state.panel_layout == "sidecar" { "overlay" } else { "sidecar" }.into();
-                    return Some(Modal::Settings(state));
+        KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') => match state.focus {
+            S_LAYOUT => {
+                state.panel_layout = if state.panel_layout == "sidecar" {
+                    "overlay"
+                } else {
+                    "sidecar"
                 }
-                S_OPEN_MODE => {
-                    state.open_mode = if state.open_mode == "tab" { "session" } else { "tab" }.into();
-                    return Some(Modal::Settings(state));
-                }
-                S_RATIO | S_TAB_SESSION => {
-                    if let KeyCode::Char(' ') = key.code {
-                        if let Some(t) = settings_text_mut(&mut state) {
-                            t.push(' ');
-                        }
-                    }
-                    return Some(Modal::Settings(state));
-                }
-                _ => {}
+                .into();
+                return Some(Modal::Settings(state));
             }
-        }
+            S_OPEN_MODE => {
+                state.open_mode = if state.open_mode == "tab" {
+                    "session"
+                } else {
+                    "tab"
+                }
+                .into();
+                return Some(Modal::Settings(state));
+            }
+            S_RATIO | S_TAB_SESSION => {
+                if let KeyCode::Char(' ') = key.code {
+                    if let Some(t) = settings_text_mut(&mut state) {
+                        t.push(' ');
+                    }
+                }
+                return Some(Modal::Settings(state));
+            }
+            _ => {}
+        },
         KeyCode::Enter => {
             return match state.focus {
                 S_BTN_SAVE => save_settings_modal(app, &state),
                 S_BTN_RESET => reset_settings_modal(app, &state),
                 S_BTN_CANCEL => None,
                 S_LAYOUT => {
-                    state.panel_layout = if state.panel_layout == "sidecar" { "overlay" } else { "sidecar" }.into();
+                    state.panel_layout = if state.panel_layout == "sidecar" {
+                        "overlay"
+                    } else {
+                        "sidecar"
+                    }
+                    .into();
                     Some(Modal::Settings(state))
                 }
                 S_OPEN_MODE => {
-                    state.open_mode = if state.open_mode == "tab" { "session" } else { "tab" }.into();
+                    state.open_mode = if state.open_mode == "tab" {
+                        "session"
+                    } else {
+                        "tab"
+                    }
+                    .into();
                     Some(Modal::Settings(state))
                 }
                 _ => {
@@ -2311,7 +2726,10 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
         Modal::Form(form) => handle_form_key(app, form, key),
         Modal::Settings(state) => handle_settings_key(app, state, key),
         Modal::Help => {
-            if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('?')) {
+            if matches!(
+                key.code,
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('?')
+            ) {
                 None
             } else {
                 Some(Modal::Help)
@@ -2321,19 +2739,31 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
             if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' ')) {
                 None
             } else {
-                Some(Modal::Message { title, message, focus: 0 })
+                Some(Modal::Message {
+                    title,
+                    message,
+                    focus: 0,
+                })
             }
         }
-        Modal::DeleteConfirm { host_id, alias, focus } => {
+        Modal::DeleteConfirm {
+            host_id,
+            alias,
+            focus,
+        } => {
             let n = 2usize;
             match key.code {
                 KeyCode::Esc => None,
-                KeyCode::Left | KeyCode::Up | KeyCode::BackTab => {
-                    Some(Modal::DeleteConfirm { host_id, alias, focus: (focus + n - 1) % n })
-                }
-                KeyCode::Right | KeyCode::Down | KeyCode::Tab => {
-                    Some(Modal::DeleteConfirm { host_id, alias, focus: (focus + 1) % n })
-                }
+                KeyCode::Left | KeyCode::Up | KeyCode::BackTab => Some(Modal::DeleteConfirm {
+                    host_id,
+                    alias,
+                    focus: (focus + n - 1) % n,
+                }),
+                KeyCode::Right | KeyCode::Down | KeyCode::Tab => Some(Modal::DeleteConfirm {
+                    host_id,
+                    alias,
+                    focus: (focus + 1) % n,
+                }),
                 KeyCode::Enter => {
                     if focus == 1 {
                         delete_confirmed(app, &host_id, &alias);
@@ -2342,22 +2772,34 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
                         None
                     }
                 }
-                _ => Some(Modal::DeleteConfirm { host_id, alias, focus }),
+                _ => Some(Modal::DeleteConfirm {
+                    host_id,
+                    alias,
+                    focus,
+                }),
             }
         }
-        Modal::Conflict { mut form, alias, focus } => {
+        Modal::Conflict {
+            mut form,
+            alias,
+            focus,
+        } => {
             let n = 3usize;
             match key.code {
                 KeyCode::Esc => {
                     form.focus = F_ALIAS;
                     Some(Modal::Form(form))
                 }
-                KeyCode::Left | KeyCode::Up | KeyCode::BackTab => {
-                    Some(Modal::Conflict { form, alias, focus: (focus + n - 1) % n })
-                }
-                KeyCode::Right | KeyCode::Down | KeyCode::Tab => {
-                    Some(Modal::Conflict { form, alias, focus: (focus + 1) % n })
-                }
+                KeyCode::Left | KeyCode::Up | KeyCode::BackTab => Some(Modal::Conflict {
+                    form,
+                    alias,
+                    focus: (focus + n - 1) % n,
+                }),
+                KeyCode::Right | KeyCode::Down | KeyCode::Tab => Some(Modal::Conflict {
+                    form,
+                    alias,
+                    focus: (focus + 1) % n,
+                }),
                 KeyCode::Enter => match focus {
                     0 | 1 => {
                         form.focus = F_ALIAS;
@@ -2392,12 +2834,14 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
             let n = 2usize;
             match key.code {
                 KeyCode::Esc => Some(Modal::Form(form)),
-                KeyCode::Left | KeyCode::Up | KeyCode::BackTab => {
-                    Some(Modal::DirtyConfirm { form, focus: (focus + n - 1) % n })
-                }
-                KeyCode::Right | KeyCode::Down | KeyCode::Tab => {
-                    Some(Modal::DirtyConfirm { form, focus: (focus + 1) % n })
-                }
+                KeyCode::Left | KeyCode::Up | KeyCode::BackTab => Some(Modal::DirtyConfirm {
+                    form,
+                    focus: (focus + n - 1) % n,
+                }),
+                KeyCode::Right | KeyCode::Down | KeyCode::Tab => Some(Modal::DirtyConfirm {
+                    form,
+                    focus: (focus + 1) % n,
+                }),
                 KeyCode::Enter => {
                     if focus == 1 {
                         None
@@ -2439,9 +2883,15 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
                 None
             }
             Btn::DeleteCancel => None,
-            _ => Some(Modal::DeleteConfirm { host_id, alias, focus: 0 }),
+            _ => Some(Modal::DeleteConfirm {
+                host_id,
+                alias,
+                focus: 0,
+            }),
         },
-        Modal::Conflict { mut form, alias, .. } => match btn {
+        Modal::Conflict {
+            mut form, alias, ..
+        } => match btn {
             Btn::ConflictBack => {
                 form.focus = F_ALIAS;
                 Some(Modal::Form(form))
@@ -2470,7 +2920,11 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
                 form.favorite = false;
                 submit_form(app, form)
             }
-            _ => Some(Modal::Conflict { form, alias, focus: 0 }),
+            _ => Some(Modal::Conflict {
+                form,
+                alias,
+                focus: 0,
+            }),
         },
         Modal::DirtyConfirm { form, .. } => match btn {
             Btn::DirtyDiscard => None,
@@ -2479,7 +2933,11 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
         },
         Modal::Message { title, message, .. } => match btn {
             Btn::MessageOk => None,
-            _ => Some(Modal::Message { title, message, focus: 0 }),
+            _ => Some(Modal::Message {
+                title,
+                message,
+                focus: 0,
+            }),
         },
         Modal::Help => match btn {
             Btn::HelpClose => None,
@@ -2524,14 +2982,32 @@ fn handle_form_field_click(app: &mut App, mut form: FormState, idx: usize) -> Op
     Some(Modal::Form(form))
 }
 
-fn handle_settings_field_click(app: &mut App, mut state: SettingsState, idx: usize) -> Option<Modal> {
+fn handle_settings_field_click(
+    app: &mut App,
+    mut state: SettingsState,
+    idx: usize,
+) -> Option<Modal> {
     if idx >= 4 {
         return Some(Modal::Settings(state));
     }
     if state.focus == idx {
         match idx {
-            S_LAYOUT => state.panel_layout = if state.panel_layout == "sidecar" { "overlay" } else { "sidecar" }.into(),
-            S_OPEN_MODE => state.open_mode = if state.open_mode == "tab" { "session" } else { "tab" }.into(),
+            S_LAYOUT => {
+                state.panel_layout = if state.panel_layout == "sidecar" {
+                    "overlay"
+                } else {
+                    "sidecar"
+                }
+                .into()
+            }
+            S_OPEN_MODE => {
+                state.open_mode = if state.open_mode == "tab" {
+                    "session"
+                } else {
+                    "tab"
+                }
+                .into()
+            }
             _ => {}
         }
     }
@@ -2590,7 +3066,10 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('n') => {
             let group = app.group_filter.clone();
-            app.modal = Some(Modal::Form(FormState::new_blank(group, app.keyring.available)));
+            app.modal = Some(Modal::Form(FormState::new_blank(
+                group,
+                app.keyring.available,
+            )));
         }
         KeyCode::Char('e') => app.open_form_for_selected(),
         KeyCode::Char('d') => app.request_delete(),
@@ -2611,7 +3090,22 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('l') => app.switch_layout_toggle(),
         KeyCode::Char('?') => app.modal = Some(Modal::Help),
-        KeyCode::Esc => app.request_close(),
+        KeyCode::Esc => {
+            if !app.search.is_empty() {
+                app.search.clear();
+                app.rebuild_rows(None);
+            } else if app.group_filter.is_some()
+                || app.source_filter != SourceFilter::All
+                || app.view != ViewKind::All
+            {
+                app.group_filter = None;
+                app.source_filter = SourceFilter::All;
+                app.view = ViewKind::All;
+                app.rebuild_rows(None);
+            } else {
+                app.request_close();
+            }
+        }
         KeyCode::Char('q') => app.request_close(),
         _ => {}
     }
@@ -2640,7 +3134,10 @@ fn handle_button(app: &mut App, btn: Btn) {
         Btn::Jump => app.jump_selected(),
         Btn::New => {
             let group = app.group_filter.clone();
-            app.modal = Some(Modal::Form(FormState::new_blank(group, app.keyring.available)));
+            app.modal = Some(Modal::Form(FormState::new_blank(
+                group,
+                app.keyring.available,
+            )));
         }
         Btn::Edit => app.open_form_for_selected(),
         Btn::Copy => app.copy_selected_external(),
@@ -2665,7 +3162,8 @@ fn handle_button(app: &mut App, btn: Btn) {
 
 fn hit_at(app: &App, col: u16, row: u16) -> Option<HitAction> {
     for (rect, action) in &app.hits {
-        if col >= rect.x && col < rect.x + rect.width && row >= rect.y && row < rect.y + rect.height {
+        if col >= rect.x && col < rect.x + rect.width && row >= rect.y && row < rect.y + rect.height
+        {
             return Some(action.clone());
         }
     }
@@ -2687,7 +3185,9 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
             }
         }
         MouseEventKind::Down(MouseButton::Left) => {
-            let Some(hit) = hit_at(app, col, row) else { return };
+            let Some(hit) = hit_at(app, col, row) else {
+                return;
+            };
             if let Some(modal) = app.modal.take() {
                 match hit {
                     HitAction::Button(btn) => {
@@ -2751,22 +3251,27 @@ fn drain_test_result(app: &mut App) {
     match rx.try_recv() {
         Ok(result) => {
             app.test_rx = None;
-            let title = if result.ok { "Test Connection 成功" } else { "Test Connection 失败" };
-            let message = format!(
-                "{}\n耗时 {} ms{}\n\n{}",
-                result.summary,
-                result.elapsed_ms,
-                if result.timed_out { "（超时）" } else { "" },
-                result.detail
-            );
+            let title = if result.ok {
+                "Test Connection 成功"
+            } else {
+                "Test Connection 失败"
+            };
+            let mut handled = false;
             if let Some(Modal::Form(form)) = &mut app.modal {
                 form.testing = false;
+                form.test_result = Some(result.clone());
+                handled = true;
             }
-            app.modal = Some(Modal::Message {
-                title: title.to_string(),
-                message,
-                focus: 0,
-            });
+            if !handled {
+                app.toast(
+                    if result.ok {
+                        ToastLevel::Ok
+                    } else {
+                        ToastLevel::Error
+                    },
+                    format!("{title}：{}（{} ms）", result.summary, result.elapsed_ms),
+                );
+            }
         }
         Err(TryRecvError::Empty) => {}
         Err(TryRecvError::Disconnected) => {
@@ -2781,7 +3286,12 @@ fn drain_test_result(app: &mut App) {
 
 fn restore_terminal_best_effort() {
     let _ = disable_raw_mode();
-    let _ = execute!(io::stdout(), DisableMouseCapture, LeaveAlternateScreen, Show);
+    let _ = execute!(
+        io::stdout(),
+        DisableMouseCapture,
+        LeaveAlternateScreen,
+        Show
+    );
 }
 
 pub fn run_panel(socket: &str, label: &str) -> i32 {
@@ -2791,9 +3301,18 @@ pub fn run_panel(socket: &str, label: &str) -> i32 {
     }
     STOP_FLAG.store(false, Ordering::SeqCst);
     unsafe {
-        libc::signal(libc::SIGINT, handle_signal as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGHUP, handle_signal as *const () as libc::sighandler_t);
+        libc::signal(
+            libc::SIGINT,
+            handle_signal as *const () as libc::sighandler_t,
+        );
+        libc::signal(
+            libc::SIGTERM,
+            handle_signal as *const () as libc::sighandler_t,
+        );
+        libc::signal(
+            libc::SIGHUP,
+            handle_signal as *const () as libc::sighandler_t,
+        );
     }
     let paths = Paths::from_env();
     let _ = paths.ensure_data_dir();
@@ -2892,20 +3411,34 @@ mod tests {
         let root = dir.path();
         let vars = vec![
             ("HOME".to_string(), root.to_string_lossy().into_owned()),
-            ("REX_SSH_DATA_DIR".to_string(), root.join("data").to_string_lossy().into_owned()),
-            ("REX_SSH_SSH_DIR".to_string(), root.join("ssh").to_string_lossy().into_owned()),
-            ("REX_SSH_SSH_CONFIG".to_string(), root.join("ssh/config").to_string_lossy().into_owned()),
-            ("REX_SSH_INIT_LUA".to_string(), root.join("init.lua").to_string_lossy().into_owned()),
+            (
+                "REX_SSH_DATA_DIR".to_string(),
+                root.join("data").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_SSH_DIR".to_string(),
+                root.join("ssh").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_SSH_CONFIG".to_string(),
+                root.join("ssh/config").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_INIT_LUA".to_string(),
+                root.join("init.lua").to_string_lossy().into_owned(),
+            ),
         ];
         (dir, Paths::resolve(&vars))
     }
 
     fn test_app(paths: Paths) -> App {
-        let settings = ResolvedSettings::load(&paths, SettingsPatch::default())
-            .unwrap_or_else(|_| ResolvedSettings {
-                setup: Default::default(),
-                file: Default::default(),
-                effective: Default::default(),
+        let settings =
+            ResolvedSettings::load(&paths, SettingsPatch::default()).unwrap_or_else(|_| {
+                ResolvedSettings {
+                    setup: Default::default(),
+                    file: Default::default(),
+                    effective: Default::default(),
+                }
             });
         let mut app = App {
             paths,
@@ -3021,30 +3554,51 @@ mod tests {
         assert!(text.contains("rex-ssh"));
 
         // Favorites view
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE),
+        );
         assert_eq!(app.view, ViewKind::Favorites);
         assert_eq!(app.rows.len(), 1);
         assert_eq!(app.rows[0].alias, "prod");
 
         // Recent view
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE),
+        );
         assert_eq!(app.view, ViewKind::Recent);
         assert_eq!(app.rows.len(), 1);
 
         // Back to All, search by notes
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE));
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE),
+        );
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
+        );
         assert!(app.search_mode);
         for ch in "production".chars() {
-            press_key(&mut app, KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            press_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+            );
         }
         assert_eq!(app.rows.len(), 1);
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(!app.search_mode);
         assert_eq!(app.rows.len(), 1);
         // Re-enter search and clear the query with Ctrl-U; Esc closes search mode.
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
+        );
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        );
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.rows.len(), 3);
     }
@@ -3056,7 +3610,10 @@ mod tests {
         let mut app = test_app(paths);
 
         // Help
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE),
+        );
         assert!(matches!(app.modal, Some(Modal::Help)));
         let text = render_text(&mut app, 100, 30);
         assert!(text.contains("Help") || text.contains("帮助") || text.contains("Enter"));
@@ -3064,20 +3621,32 @@ mod tests {
         assert!(app.modal.is_none());
 
         // New form
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+        );
         assert!(matches!(app.modal, Some(Modal::Form(_))));
         let text = render_text(&mut app, 110, 34);
-        assert!(text.contains("Alias") || text.contains("别名"), "form text: {text}");
+        assert!(
+            text.contains("Alias") || text.contains("别名"),
+            "form text: {text}"
+        );
         assert!(text.contains("HostName") || text.contains("主机名"));
         // Esc on clean form closes directly
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.modal.is_none());
 
         // Edit form for managed host
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
+        );
         assert!(matches!(app.modal, Some(Modal::Form(_))));
         // Type into alias field to make dirty, then Esc triggers dirty confirm
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+        );
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(matches!(app.modal, Some(Modal::DirtyConfirm { .. })));
         let _ = render_text(&mut app, 100, 30);
@@ -3091,7 +3660,10 @@ mod tests {
         assert!(app.modal.is_none());
 
         // Settings
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        );
         assert!(matches!(app.modal, Some(Modal::Settings(_))));
         let text = render_text(&mut app, 100, 30);
         assert!(text.contains("panel_layout") || text.contains("布局"));
@@ -3099,7 +3671,10 @@ mod tests {
         assert!(app.modal.is_none());
 
         // Delete confirm for managed host -> default focus Cancel, Esc closes
-        press_key(&mut app, KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+        );
         assert!(matches!(app.modal, Some(Modal::DeleteConfirm { .. })));
         let _ = render_text(&mut app, 100, 30);
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));

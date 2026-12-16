@@ -4,7 +4,8 @@ use crate::storage::{atomic_write, read_to_string_if_exists, resolve_symlink_tar
 use crate::validation::{quote_ssh_value, validate_extra_option_line, validate_host};
 use std::path::{Path, PathBuf};
 
-pub const FRAGMENT_HEADER: &str = "# Managed by rex-ssh. Generated from hosts.json; do not edit manually.\n";
+pub const FRAGMENT_HEADER: &str =
+    "# Managed by rex-ssh. Generated from hosts.json; do not edit manually.\n";
 pub const INCLUDE_START: &str = "# >>> rex-ssh managed include >>>";
 pub const INCLUDE_END: &str = "# <<< rex-ssh managed include <<<";
 
@@ -35,7 +36,12 @@ pub fn render_host_block(host: &HostRecord) -> Result<String, String> {
 pub fn render_fragment(hosts: &HostsFile) -> Result<String, String> {
     let mut out = String::from(FRAGMENT_HEADER);
     let mut list: Vec<&HostRecord> = hosts.hosts.values().collect();
-    list.sort_by(|a, b| a.alias.to_lowercase().cmp(&b.alias.to_lowercase()).then(a.alias.cmp(&b.alias)));
+    list.sort_by(|a, b| {
+        a.alias
+            .to_lowercase()
+            .cmp(&b.alias.to_lowercase())
+            .then(a.alias.cmp(&b.alias))
+    });
     for host in list {
         out.push('\n');
         out.push_str(&render_host_block(host)?);
@@ -92,7 +98,9 @@ pub fn validate_fragment_with_ssh(fragment: &str, hosts: &HostsFile) -> Result<(
 
 /// Write managed ssh_config fragment from hosts.json. Returns whether changed.
 pub fn write_managed_config(paths: &Paths, hosts: &HostsFile) -> Result<bool, String> {
-    paths.ensure_data_dir().map_err(|e| format!("create data dir failed: {e}"))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     let fragment = render_fragment(hosts)?;
     validate_fragment_with_ssh(&fragment, hosts)?;
     let existing = read_to_string_if_exists(&paths.managed_ssh_config)
@@ -126,13 +134,16 @@ pub fn marker_block(paths: &Paths) -> String {
 }
 
 /// Remove all managed marker blocks from content, returning (cleaned_content, removed_any).
-pub fn strip_marker_blocks(content: &str) -> (String, bool) {
+pub fn strip_marker_blocks(content: &str) -> Result<(String, bool), String> {
     let mut out = Vec::new();
     let mut in_block = false;
     let mut removed = false;
     for line in content.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.trim() == INCLUDE_START {
+            if in_block {
+                return Err("ssh config 包含未闭合的 rex-ssh 标记块，拒绝修改".to_string());
+            }
             in_block = true;
             removed = true;
             continue;
@@ -145,18 +156,25 @@ pub fn strip_marker_blocks(content: &str) -> (String, bool) {
         }
         out.push(line);
     }
-    (out.concat(), removed)
+    if in_block {
+        return Err("ssh config 包含未闭合的 rex-ssh 标记块，拒绝修改".to_string());
+    }
+    Ok((out.concat(), removed))
 }
 
 fn backup_ssh_config(paths: &Paths, original: &str, mode: u32) -> Result<Option<PathBuf>, String> {
-    paths.ensure_data_dir().map_err(|e| format!("create data dir failed: {e}"))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     let ts = time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_else(|_| "now".into());
     let safe_ts = ts.replace([':', '+'], "-");
-    let path = paths
-        .backups_dir
-        .join(format!("ssh-config-{}-{}.bak", safe_ts, &uuid::Uuid::new_v4().to_string()[..8]));
+    let path = paths.backups_dir.join(format!(
+        "ssh-config-{}-{}.bak",
+        safe_ts,
+        &uuid::Uuid::new_v4().to_string()[..8]
+    ));
     atomic_write(&path, original.as_bytes(), mode).map_err(|e| format!("backup failed: {e}"))?;
     let _ = set_mode(&path, mode);
     prune_backups(&paths.backups_dir, 5);
@@ -164,7 +182,9 @@ fn backup_ssh_config(paths: &Paths, original: &str, mode: u32) -> Result<Option<
 }
 
 fn prune_backups(dir: &Path, keep: usize) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut files: Vec<PathBuf> = rd
         .filter_map(|e| e.ok())
         .map(|e| e.path())
@@ -182,12 +202,14 @@ fn prune_backups(dir: &Path, keep: usize) {
 }
 
 pub fn ensure_include(paths: &Paths) -> Result<bool, String> {
-    paths.ensure_data_dir().map_err(|e| format!("create data dir failed: {e}"))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     let target = resolve_symlink_target(&paths.ssh_config);
     let existing = read_to_string_if_exists(&target)
         .map_err(|e| format!("read {} failed: {e}", target.display()))?;
     let original = existing.clone().unwrap_or_default();
-    let (cleaned, _) = strip_marker_blocks(&original);
+    let (cleaned, _) = strip_marker_blocks(&original)?;
     let block = marker_block(paths);
     let mut desired = String::new();
     desired.push_str(&block);
@@ -208,7 +230,8 @@ pub fn ensure_include(paths: &Paths) -> Result<bool, String> {
             .unwrap_or(0o600);
         backup_ssh_config(paths, &original, mode)?;
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("create {} failed: {e}", parent.display()))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("create {} failed: {e}", parent.display()))?;
             if parent.ends_with(".ssh") {
                 let _ = set_mode(parent, 0o700);
             }
@@ -217,7 +240,8 @@ pub fn ensure_include(paths: &Paths) -> Result<bool, String> {
             .map_err(|e| format!("write {} failed: {e}", target.display()))?;
     } else {
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("create {} failed: {e}", parent.display()))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("create {} failed: {e}", parent.display()))?;
             if parent.ends_with(".ssh") {
                 let _ = set_mode(parent, 0o700);
             }
@@ -235,7 +259,7 @@ pub fn remove_include(paths: &Paths) -> Result<bool, String> {
     else {
         return Ok(false);
     };
-    let (cleaned, removed) = strip_marker_blocks(&original);
+    let (cleaned, removed) = strip_marker_blocks(&original)?;
     if !removed {
         return Ok(false);
     }
@@ -252,6 +276,24 @@ pub fn remove_include(paths: &Paths) -> Result<bool, String> {
     Ok(true)
 }
 
+fn include_target_matches(paths: &Paths, raw: &str) -> bool {
+    let value = raw.trim().trim_matches('"');
+    if value.is_empty() {
+        return false;
+    }
+    let expanded = if let Some(rest) = value.strip_prefix("~/") {
+        Some(paths.home.join(rest))
+    } else {
+        Some(PathBuf::from(value))
+    };
+    let Some(expanded) = expanded else {
+        return false;
+    };
+    let expected = resolve_symlink_target(&paths.managed_ssh_config);
+    let actual = resolve_symlink_target(&expanded);
+    actual == expected
+}
+
 pub fn include_is_active(paths: &Paths) -> bool {
     let target = resolve_symlink_target(&paths.ssh_config);
     let Ok(Some(content)) = read_to_string_if_exists(&target) else {
@@ -259,6 +301,7 @@ pub fn include_is_active(paths: &Paths) -> bool {
     };
     let mut saw_start = false;
     let mut saw_end = false;
+    let mut include_ok = false;
     for line in content.lines() {
         let t = line.trim();
         if !saw_start {
@@ -272,24 +315,39 @@ pub fn include_is_active(paths: &Paths) -> bool {
         } else if t == INCLUDE_END {
             saw_end = true;
             break;
+        } else {
+            let lower = t.to_ascii_lowercase();
+            if let Some(rest) = lower.strip_prefix("include ") {
+                let original = &t[8..];
+                let _ = rest;
+                if include_target_matches(paths, original) {
+                    include_ok = true;
+                }
+            }
         }
     }
-    saw_start && saw_end && paths.managed_ssh_config.is_file()
+    saw_start && saw_end && include_ok && paths.managed_ssh_config.is_file()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::HostsFile;
     use crate::model::HostRecord;
+    use crate::model::HostsFile;
 
     fn temp_paths() -> (tempfile::TempDir, Paths) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let vars = vec![
             ("HOME".to_string(), root.to_string_lossy().into_owned()),
-            ("REX_SSH_DATA_DIR".to_string(), root.join("data").to_string_lossy().into_owned()),
-            ("REX_SSH_SSH_CONFIG".to_string(), root.join("ssh/config").to_string_lossy().into_owned()),
+            (
+                "REX_SSH_DATA_DIR".to_string(),
+                root.join("data").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_SSH_CONFIG".to_string(),
+                root.join("ssh/config").to_string_lossy().into_owned(),
+            ),
         ];
         (dir, Paths::resolve(&vars))
     }
@@ -343,9 +401,55 @@ mod tests {
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
         ensure_include(&paths).unwrap();
-        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         let content = std::fs::read_to_string(&real).unwrap();
         assert!(content.starts_with(INCLUDE_START));
+    }
+
+    #[test]
+    fn unclosed_marker_is_rejected() {
+        let (dir, paths) = temp_paths();
+        let ssh_cfg = dir.path().join("ssh/config");
+        std::fs::create_dir_all(ssh_cfg.parent().unwrap()).unwrap();
+        std::fs::write(
+            &ssh_cfg,
+            format!("{INCLUDE_START}\nInclude somewhere\nHost keep\n"),
+        )
+        .unwrap();
+        assert!(ensure_include(&paths).is_err());
+        assert!(remove_include(&paths).is_err());
+        let after = std::fs::read_to_string(&ssh_cfg).unwrap();
+        assert!(after.contains("Host keep"));
+    }
+
+    #[test]
+    fn include_is_active_requires_exact_managed_target() {
+        let (dir, paths) = temp_paths();
+        let ssh_cfg = dir.path().join("ssh/config");
+        std::fs::create_dir_all(ssh_cfg.parent().unwrap()).unwrap();
+        let wrong = format!(
+            "{INCLUDE_START}\nInclude {}\n{INCLUDE_END}\n",
+            dir.path().join("other").display()
+        );
+        std::fs::write(&ssh_cfg, wrong).unwrap();
+        paths.ensure_data_dir().unwrap();
+        std::fs::write(
+            &paths.managed_ssh_config,
+            "Host prod\n  HostName 10.0.0.1\n",
+        )
+        .unwrap();
+        assert!(!include_is_active(&paths));
+        std::fs::write(
+            &ssh_cfg,
+            format!("Host block-first\n{INCLUDE_START}\n{INCLUDE_END}\n"),
+        )
+        .unwrap();
+        assert!(!include_is_active(&paths));
+        assert!(ensure_include(&paths).unwrap());
+        assert!(include_is_active(&paths));
     }
 
     #[test]
@@ -353,7 +457,9 @@ mod tests {
         let (_dir, paths) = temp_paths();
         paths.ensure_data_dir().unwrap();
         for _ in 0..8 {
-            let p = paths.backups_dir.join(format!("ssh-config-x{}-a.bak", uuid::Uuid::new_v4()));
+            let p = paths
+                .backups_dir
+                .join(format!("ssh-config-x{}-a.bak", uuid::Uuid::new_v4()));
             atomic_write(&p, b"x", 0o600).unwrap();
         }
         prune_backups(&paths.backups_dir, 5);

@@ -37,10 +37,7 @@ pub struct HostRecord {
 }
 
 impl HostRecord {
-    pub fn new(
-        alias: impl Into<String>,
-        hostname: impl Into<String>,
-    ) -> Self {
+    pub fn new(alias: impl Into<String>, hostname: impl Into<String>) -> Self {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             alias: alias.into(),
@@ -126,7 +123,8 @@ impl Default for RecentFile {
 
 impl RecentFile {
     pub fn push(&mut self, entry: RecentEntry) {
-        self.recent.retain(|e| e.host_id != entry.host_id || e.window_id != entry.window_id);
+        self.recent
+            .retain(|e| e.host_id != entry.host_id || e.window_id != entry.window_id);
         self.recent.insert(0, entry);
         self.recent.truncate(20);
     }
@@ -183,7 +181,10 @@ impl EffectiveSettings {
         if let Some(v) = &patch.panel_layout {
             let v = normalize_lower(v);
             if v != "sidecar" && v != "overlay" {
-                return Err(format!("invalid panel_layout: {}", patch.panel_layout.as_deref().unwrap_or("")));
+                return Err(format!(
+                    "invalid panel_layout: {}",
+                    patch.panel_layout.as_deref().unwrap_or("")
+                ));
             }
             self.panel_layout = v;
         }

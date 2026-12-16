@@ -6,8 +6,7 @@ use crate::settings::ResolvedSettings;
 use crate::ssh_config::{ensure_include, remove_include, write_managed_config};
 use crate::storage::{
     load_hosts, load_recent, record_recent, remove_recent_for_host, resolve_symlink_target,
-    save_hosts,
-    save_settings_patch, DataLock,
+    save_hosts, save_settings_patch, DataLock,
 };
 use crate::validation::{normalize_identity_path, validate_host};
 use std::collections::BTreeMap;
@@ -58,7 +57,9 @@ pub const INIT_LUA_END: &str = "-- <<< rex-ssh managed load <<<";
 const INIT_LUA_BODY: &str = "require(\"rex-ssh\").setup{}";
 
 pub fn ensure_init_lua(paths: &Paths) -> Result<(), String> {
-    paths.ensure_data_dir().map_err(|e| format!("create data dir failed: {e}"))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
     let actual = resolve_symlink_target(&paths.init_lua);
     let existing = crate::storage::read_to_string_if_exists(&actual)
@@ -109,7 +110,9 @@ fn backup_init_lua(paths: &Paths, _actual: &std::path::Path, content: &str) {
 }
 
 fn prune_init_backups(paths: &Paths) {
-    let Ok(entries) = std::fs::read_dir(&paths.backups_dir) else { return };
+    let Ok(entries) = std::fs::read_dir(&paths.backups_dir) else {
+        return;
+    };
     let mut files: Vec<_> = entries
         .filter_map(|e| e.ok())
         .map(|e| e.path())
@@ -168,7 +171,9 @@ pub fn remove_init_lua_markers(paths: &Paths) -> Result<(), String> {
 }
 
 pub fn ensure_ready(paths: &Paths) -> Result<(), String> {
-    paths.ensure_data_dir().map_err(|e| format!("create data dir failed: {e}"))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     let hosts = {
         let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
         let hosts = load_hosts(paths)?;
@@ -235,7 +240,12 @@ fn sort_for_all(hosts: &mut Vec<ListedHost>) {
     hosts.sort_by(|a, b| {
         b.favorite
             .cmp(&a.favorite)
-            .then_with(|| a.group.as_deref().unwrap_or("").cmp(b.group.as_deref().unwrap_or("")))
+            .then_with(|| {
+                a.group
+                    .as_deref()
+                    .unwrap_or("")
+                    .cmp(b.group.as_deref().unwrap_or(""))
+            })
             .then_with(|| a.alias.to_lowercase().cmp(&b.alias.to_lowercase()))
             .then_with(|| a.alias.cmp(&b.alias))
     });
@@ -270,15 +280,30 @@ pub fn normalize_host_for_save(paths: &Paths, input: &HostRecord) -> HostRecord 
     let mut h = input.clone();
     h.alias = h.alias.trim().to_string();
     h.hostname = h.hostname.trim().to_string();
-    h.user = h.user.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    h.user = h
+        .user
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     h.identity_file = h
         .identity_file
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|p| normalize_identity_path(p, &paths.home));
-    h.proxy_jump = h.proxy_jump.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    h.group = h.group.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    h.proxy_jump = h
+        .proxy_jump
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    h.group = h
+        .group
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let mut tags: Vec<String> = h
         .tags
         .iter()
@@ -315,13 +340,29 @@ pub fn update_host(paths: &Paths, input: &HostRecord) -> Result<HostRecord, Save
     upsert_host(paths, record, false)
 }
 
-fn upsert_host(paths: &Paths, record: HostRecord, is_create: bool) -> Result<HostRecord, SaveError> {
+fn upsert_host(
+    paths: &Paths,
+    record: HostRecord,
+    is_create: bool,
+) -> Result<HostRecord, SaveError> {
     validate_host(&record).map_err(SaveError::Validation)?;
-    paths.ensure_data_dir().map_err(|e| SaveError::Io(e.to_string()))?;
-    let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| SaveError::Io(format!("lock failed: {e}")))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| SaveError::Io(e.to_string()))?;
+    let _lock = DataLock::acquire(&paths.lock_file)
+        .map_err(|e| SaveError::Io(format!("lock failed: {e}")))?;
     let old = load_hosts(paths).map_err(SaveError::Io)?;
     if !is_create && !old.hosts.contains_key(&record.id) {
-        return Err(SaveError::NotFound(format!("host not found: {}", record.id)));
+        return Err(SaveError::NotFound(format!(
+            "host not found: {}",
+            record.id
+        )));
+    }
+    if is_create && old.hosts.contains_key(&record.id) {
+        return Err(SaveError::Validation(format!(
+            "主机 ID 已存在: {}",
+            record.id
+        )));
     }
     if record.id.is_empty() {
         return Err(SaveError::NotFound("missing host id".into()));
@@ -339,25 +380,23 @@ fn upsert_host(paths: &Paths, record: HostRecord, is_create: bool) -> Result<Hos
     candidate.hosts.insert(record.id.clone(), record.clone());
     // Validate generated fragment with `ssh -G` before committing either file.
     let fragment = crate::ssh_config::render_fragment(&candidate).map_err(SaveError::Validation)?;
-    crate::ssh_config::validate_fragment_with_ssh(&fragment, &candidate).map_err(SaveError::Validation)?;
+    crate::ssh_config::validate_fragment_with_ssh(&fragment, &candidate)
+        .map_err(SaveError::Validation)?;
     save_hosts(paths, &candidate).map_err(SaveError::Io)?;
     if let Err(e) = write_managed_config(paths, &candidate) {
         let _ = save_hosts(paths, &old);
-        return Err(SaveError::Io(e));
-    }
-    // Ensure Include still present (e.g. user removed it manually).
-    if let Err(e) = ensure_include(paths) {
-        let _ = save_hosts(paths, &old);
-        let _ = write_managed_config(paths, &old);
         return Err(SaveError::Io(e));
     }
     Ok(record)
 }
 
 pub fn delete_host(paths: &Paths, host_id: &str) -> Result<Option<HostRecord>, SaveError> {
-    paths.ensure_data_dir().map_err(|e| SaveError::Io(e.to_string()))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| SaveError::Io(e.to_string()))?;
     let removed = {
-        let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| SaveError::Io(format!("lock failed: {e}")))?;
+        let _lock = DataLock::acquire(&paths.lock_file)
+            .map_err(|e| SaveError::Io(format!("lock failed: {e}")))?;
         let old = load_hosts(paths).map_err(SaveError::Io)?;
         let Some(removed) = old.hosts.get(host_id).cloned() else {
             return Ok(None);
@@ -373,7 +412,8 @@ pub fn delete_host(paths: &Paths, host_id: &str) -> Result<Option<HostRecord>, S
     };
     if let Err(_e) = keyring_store::delete_host_credentials(host_id) {
         // Keyring unavailable: queue cleanup for next start.
-        let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| SaveError::Io(format!("lock failed: {e}")))?;
+        let _lock = DataLock::acquire(&paths.lock_file)
+            .map_err(|e| SaveError::Io(format!("lock failed: {e}")))?;
         let mut hosts = load_hosts(paths).map_err(SaveError::Io)?;
         if !hosts.pending_cleanup.contains(&host_id.to_string()) {
             hosts.pending_cleanup.push(host_id.to_string());
@@ -385,6 +425,10 @@ pub fn delete_host(paths: &Paths, host_id: &str) -> Result<Option<HostRecord>, S
 }
 
 pub fn retry_pending_cleanup(paths: &Paths) -> Result<(), String> {
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
+    let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
     let mut hosts = load_hosts(paths)?;
     if hosts.pending_cleanup.is_empty() {
         return Ok(());
@@ -409,23 +453,44 @@ pub fn set_host_secret(
     kind: &CredentialKind,
     secret: &str,
 ) -> Result<(), String> {
-    keyring_store::set_secret(host_id, kind, secret).map_err(|e| e.to_string())?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
     let mut hosts = load_hosts(paths)?;
+    if !hosts.hosts.contains_key(host_id) {
+        return Err(format!("host not found: {host_id}"));
+    }
+    keyring_store::set_secret(host_id, kind, secret).map_err(|e| e.to_string())?;
     let Some(host) = hosts.hosts.get_mut(host_id) else {
+        let _ = keyring_store::delete_secret(host_id, kind);
         return Err(format!("host not found: {host_id}"));
     };
     match kind {
         CredentialKind::Password => host.credentials.password_saved = true,
         CredentialKind::Passphrase => host.credentials.passphrase_saved = true,
     }
-    save_hosts(paths, &hosts)
+    if let Err(e) = save_hosts(paths, &hosts) {
+        let _ = keyring_store::delete_secret(host_id, kind);
+        return Err(e);
+    }
+    Ok(())
 }
 
-pub fn clear_host_secret(paths: &Paths, host_id: &str, kind: &CredentialKind) -> Result<(), String> {
-    keyring_store::delete_secret(host_id, kind).map_err(|e| e.to_string())?;
+pub fn clear_host_secret(
+    paths: &Paths,
+    host_id: &str,
+    kind: &CredentialKind,
+) -> Result<(), String> {
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
     let mut hosts = load_hosts(paths)?;
+    if !hosts.hosts.contains_key(host_id) {
+        return Err(format!("host not found: {host_id}"));
+    }
+    keyring_store::delete_secret(host_id, kind).map_err(|e| e.to_string())?;
     let Some(host) = hosts.hosts.get_mut(host_id) else {
         return Err(format!("host not found: {host_id}"));
     };
@@ -500,14 +565,30 @@ pub fn uninstall_markers(paths: &Paths, purge: bool) -> Result<(), String> {
     remove_include(paths)?;
     remove_init_lua_markers(paths)?;
     if purge {
-        let hosts = load_hosts(paths).unwrap_or_default();
-        for id in hosts.hosts.keys() {
-            let _ = keyring_store::delete_host_credentials(id);
+        let hosts = load_hosts(paths)?;
+        let mut failed = Vec::new();
+        for id in hosts.hosts.keys().chain(hosts.pending_cleanup.iter()) {
+            if let Err(e) = keyring_store::delete_host_credentials(id) {
+                failed.push(format!("{id}: {e}"));
+            }
         }
-        for id in &hosts.pending_cleanup {
-            let _ = keyring_store::delete_host_credentials(id);
+        if !failed.is_empty() {
+            return Err(format!(
+                "keyring 清理失败，已保留数据目录 {}: {}",
+                paths.data_dir.display(),
+                failed.join("; ")
+            ));
         }
-        let _ = std::fs::remove_dir_all(&paths.data_dir);
+        match std::fs::remove_dir_all(&paths.data_dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "删除数据目录 {} 失败: {e}",
+                    paths.data_dir.display()
+                ))
+            }
+        }
     }
     Ok(())
 }
@@ -521,10 +602,22 @@ mod tests {
         let root = dir.path();
         let vars = vec![
             ("HOME".to_string(), root.to_string_lossy().into_owned()),
-            ("REX_SSH_DATA_DIR".to_string(), root.join("data").to_string_lossy().into_owned()),
-            ("REX_SSH_SSH_DIR".to_string(), root.join("ssh").to_string_lossy().into_owned()),
-            ("REX_SSH_SSH_CONFIG".to_string(), root.join("ssh/config").to_string_lossy().into_owned()),
-            ("REX_SSH_INIT_LUA".to_string(), root.join("init.lua").to_string_lossy().into_owned()),
+            (
+                "REX_SSH_DATA_DIR".to_string(),
+                root.join("data").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_SSH_DIR".to_string(),
+                root.join("ssh").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_SSH_CONFIG".to_string(),
+                root.join("ssh/config").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_INIT_LUA".to_string(),
+                root.join("init.lua").to_string_lossy().into_owned(),
+            ),
         ];
         (dir, Paths::resolve(&vars))
     }

@@ -31,11 +31,24 @@ impl DataLock {
             .mode(0o600)
             .open(lock_path)?;
         let _ = set_mode(lock_path, 0o600);
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
-        if rc != 0 {
-            return Err(std::io::Error::last_os_error());
+        let start = std::time::Instant::now();
+        loop {
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc == 0 {
+                return Ok(Self { file });
+            }
+            let err = std::io::Error::last_os_error();
+            if err.kind() != std::io::ErrorKind::WouldBlock {
+                return Err(err);
+            }
+            if start.elapsed() >= std::time::Duration::from_secs(3) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "timed out waiting for data lock",
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        Ok(Self { file })
     }
 }
 
@@ -59,9 +72,11 @@ pub fn read_to_string_if_exists(path: &Path) -> std::io::Result<Option<String>> 
 }
 
 pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent"))?;
+    let resolved = resolve_symlink_target(path);
+    let path = resolved.as_path();
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
+    })?;
     std::fs::create_dir_all(parent)?;
     let tmp_name = format!(
         ".{}.tmp-{}-{}",
@@ -93,7 +108,8 @@ pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> 
 }
 
 pub fn json_atomic_write<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
-    let mut bytes = serde_json::to_vec_pretty(value).map_err(|e| format!("serialize failed: {e}"))?;
+    let mut bytes =
+        serde_json::to_vec_pretty(value).map_err(|e| format!("serialize failed: {e}"))?;
     bytes.push(b'\n');
     atomic_write(path, &bytes, 0o600).map_err(|e| format!("write {} failed: {e}", path.display()))
 }
@@ -103,8 +119,8 @@ pub fn load_hosts(paths: &Paths) -> Result<HostsFile, String> {
         .map_err(|e| format!("read {} failed: {e}", paths.hosts_file.display()))?;
     match text {
         Some(t) if !t.trim().is_empty() => {
-            let mut hosts: HostsFile =
-                serde_json::from_str(&t).map_err(|e| format!("parse {} failed: {e}", paths.hosts_file.display()))?;
+            let mut hosts: HostsFile = serde_json::from_str(&t)
+                .map_err(|e| format!("parse {} failed: {e}", paths.hosts_file.display()))?;
             if hosts.version == 0 {
                 hosts.version = 1;
             }
@@ -115,7 +131,9 @@ pub fn load_hosts(paths: &Paths) -> Result<HostsFile, String> {
 }
 
 pub fn save_hosts(paths: &Paths, hosts: &HostsFile) -> Result<(), String> {
-    paths.ensure_data_dir().map_err(|e| format!("create data dir failed: {e}"))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     json_atomic_write(&paths.hosts_file, hosts)
 }
 
@@ -124,8 +142,8 @@ pub fn load_recent(paths: &Paths) -> Result<RecentFile, String> {
         .map_err(|e| format!("read {} failed: {e}", paths.recent_file.display()))?;
     match text {
         Some(t) if !t.trim().is_empty() => {
-            let recent: RecentFile =
-                serde_json::from_str(&t).map_err(|e| format!("parse {} failed: {e}", paths.recent_file.display()))?;
+            let recent: RecentFile = serde_json::from_str(&t)
+                .map_err(|e| format!("parse {} failed: {e}", paths.recent_file.display()))?;
             Ok(recent)
         }
         _ => Ok(RecentFile::default()),
@@ -133,15 +151,32 @@ pub fn load_recent(paths: &Paths) -> Result<RecentFile, String> {
 }
 
 pub fn record_recent(paths: &Paths, entry: RecentEntry) -> Result<(), String> {
-    paths.ensure_data_dir().map_err(|e| format!("create data dir failed: {e}"))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
     let mut recent = load_recent(paths)?;
+    if let Some(last) = recent.recent.last() {
+        let same_location = last.host_id == entry.host_id
+            && last.session_id == entry.session_id
+            && last.window_id == entry.window_id;
+        let fresh = std::fs::metadata(&paths.recent_file)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|d| d < std::time::Duration::from_secs(2));
+        if same_location && fresh {
+            return Ok(());
+        }
+    }
     recent.push(entry);
     json_atomic_write(&paths.recent_file, &recent)
 }
 
 pub fn remove_recent_for_host(paths: &Paths, host_id: &str) -> Result<(), String> {
-    paths.ensure_data_dir().map_err(|e| format!("create data dir failed: {e}"))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
     let mut recent = load_recent(paths)?;
     let before = recent.recent.len();
@@ -156,15 +191,16 @@ pub fn load_settings_patch(paths: &Paths) -> Result<SettingsPatch, String> {
     let text = read_to_string_if_exists(&paths.settings_file)
         .map_err(|e| format!("read {} failed: {e}", paths.settings_file.display()))?;
     match text {
-        Some(t) if !t.trim().is_empty() => {
-            serde_json::from_str(&t).map_err(|e| format!("parse {} failed: {e}", paths.settings_file.display()))
-        }
+        Some(t) if !t.trim().is_empty() => serde_json::from_str(&t)
+            .map_err(|e| format!("parse {} failed: {e}", paths.settings_file.display())),
         _ => Ok(SettingsPatch::default()),
     }
 }
 
 pub fn save_settings_patch(paths: &Paths, patch: &SettingsPatch) -> Result<(), String> {
-    paths.ensure_data_dir().map_err(|e| format!("create data dir failed: {e}"))?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
     let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
     json_atomic_write(&paths.settings_file, patch)
 }
@@ -179,10 +215,7 @@ pub fn resolve_symlink_target(path: &Path) -> PathBuf {
                     current = if target.is_absolute() {
                         target
                     } else {
-                        current
-                            .parent()
-                            .map(|p| p.join(&target))
-                            .unwrap_or(target)
+                        current.parent().map(|p| p.join(&target)).unwrap_or(target)
                     };
                 }
                 Err(_) => break,
@@ -202,10 +235,22 @@ mod tests {
         let root = dir.path();
         let vars = vec![
             ("HOME".to_string(), root.to_string_lossy().into_owned()),
-            ("REX_SSH_DATA_DIR".to_string(), root.join("data").to_string_lossy().into_owned()),
-            ("REX_SSH_CODE_DIR".to_string(), root.join("code").to_string_lossy().into_owned()),
-            ("REX_SSH_SSH_CONFIG".to_string(), root.join("ssh_config").to_string_lossy().into_owned()),
-            ("REX_SSH_INIT_LUA".to_string(), root.join("init.lua").to_string_lossy().into_owned()),
+            (
+                "REX_SSH_DATA_DIR".to_string(),
+                root.join("data").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_CODE_DIR".to_string(),
+                root.join("code").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_SSH_CONFIG".to_string(),
+                root.join("ssh_config").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_INIT_LUA".to_string(),
+                root.join("init.lua").to_string_lossy().into_owned(),
+            ),
         ];
         (dir, Paths::resolve(&vars))
     }

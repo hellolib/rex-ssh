@@ -154,16 +154,21 @@ else
   if ! curl -fsSL "$BASE_URL/$ASSET" -o "$TMP_DIR/$ASSET"; then
     die "failed to download $BASE_URL/$ASSET (use --from-source to build locally)"
   fi
-  if curl -fsSL "$BASE_URL/SHA256SUMS" -o "$TMP_DIR/SHA256SUMS" 2>/dev/null; then
-    info "verify SHA256SUMS"
-    if command -v sha256sum >/dev/null 2>&1; then
-      (cd "$TMP_DIR" && sha256sum -c --ignore-missing SHA256SUMS) || die "checksum verification failed"
-    else
-      (cd "$TMP_DIR" && shasum -a 256 -c --ignore-missing SHA256SUMS) || die "checksum verification failed"
-    fi
-  else
-    warn "SHA256SUMS not available for this release; skipping checksum verification"
+  if ! curl -fsSL "$BASE_URL/SHA256SUMS" -o "$TMP_DIR/SHA256SUMS"; then
+    die "failed to download $BASE_URL/SHA256SUMS; refusing to install an unverified binary"
   fi
+  info "verify SHA256SUMS"
+  EXPECTED_HASH="$(awk -v asset="$ASSET" '$2 == asset { print tolower($1); exit }' "$TMP_DIR/SHA256SUMS")"
+  [ -n "$EXPECTED_HASH" ] || die "SHA256SUMS has no entry for $ASSET"
+  if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL_HASH="$(sha256sum "$TMP_DIR/$ASSET" | awk '{ print tolower($1) }')"
+  elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL_HASH="$(shasum -a 256 "$TMP_DIR/$ASSET" | awk '{ print tolower($1) }')"
+  else
+    die "sha256sum or shasum is required to verify the release binary"
+  fi
+  [ "$ACTUAL_HASH" = "$EXPECTED_HASH" ] || die "checksum verification failed for $ASSET"
+  chmod 0755 "$TMP_DIR/$ASSET"
   install_binary_atomic "$TMP_DIR/$ASSET"
 fi
 

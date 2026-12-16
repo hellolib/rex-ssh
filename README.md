@@ -106,8 +106,9 @@ Open the panel with `cmd+shift+s` (or run the `rex_ssh_open` action).
 | `s` | Settings |
 | `l` | Switch panel layout (sidecar / overlay) |
 | `?` | Help |
-| `Esc` | Close dialog / overlay / sidecar |
+| `Esc` | Clear search/filters, or close dialog/panel when nothing is active |
 | `q` / `Ctrl-C` | Close panel |
+| `Ctrl-S` / `Ctrl-C` in forms | Save / cancel (Ctrl-C asks before discarding unsaved changes) |
 
 Mouse: click rows/buttons/fields, double-click a host to connect, scroll lists.
 
@@ -153,8 +154,8 @@ shows a warning and managed connections are disabled.
 - Passwords/passphrases are stored only in the system keyring, never in JSON or logs
 - Askpass only answers prompts matching the target host/credential; unknown prompts
   fall back to an interactive `/dev/tty` prompt when available
-- Test Connection uses `StrictHostKeyChecking=yes` and a temporary `UserKnownHostsFile`
-  so it never accepts unknown host keys or modifies `known_hosts`
+- Test Connection uses `StrictHostKeyChecking=yes` and an explicit `UserKnownHostsFile`
+  (`~/.ssh/known_hosts`) so unknown host keys are rejected and `known_hosts` is never modified
 
 ## Development
 
@@ -164,8 +165,8 @@ cargo test
 cargo build --release
 ```
 
-The panel can be exercised without Rex using a mock bridge socket; see `src/panel.rs`
-and the unit tests. Lua integration can be tested against an isolated Rex server:
+The panel unit tests use an in-process mock bridge socket defined in `src/panel.rs`.
+Lua integration can be tested against an isolated Rex server:
 
 ```sh
 export HOME=/tmp/rex-ssh-test-home

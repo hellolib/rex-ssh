@@ -12,7 +12,10 @@ pub fn validate_alias(alias: &str) -> Result<(), String> {
     if alias.starts_with('-') {
         return Err("alias 不能以 - 开头".to_string());
     }
-    if let Some(ch) = alias.chars().find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '@' | '-'))) {
+    if let Some(ch) = alias
+        .chars()
+        .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '@' | '-')))
+    {
         return Err(format!("alias 包含非法字符: {ch:?}"));
     }
     Ok(())
@@ -40,7 +43,10 @@ pub fn validate_user(user: &str) -> Result<(), String> {
     if user.is_empty() {
         return Err("user 不能为空".to_string());
     }
-    if let Some(ch) = user.chars().find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))) {
+    if let Some(ch) = user
+        .chars()
+        .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+    {
         return Err(format!("user 包含非法字符: {ch:?}"));
     }
     Ok(())
@@ -57,7 +63,10 @@ pub fn validate_identity_file(path: &str) -> Result<(), String> {
     if path.is_empty() {
         return Err("identity_file 不能为空".to_string());
     }
-    if path.chars().any(|c| c.is_control() || c == '\n' || c == '\r' || c == '\0') {
+    if path
+        .chars()
+        .any(|c| c.is_control() || c == '\n' || c == '\r' || c == '\0')
+    {
         return Err("identity_file 不能包含控制字符或换行".to_string());
     }
     Ok(())
@@ -114,6 +123,7 @@ fn forbidden_extra_keyword(kw: &str) -> bool {
             | "userknownhostsfile"
             | "stricthostkeychecking"
             | "batchmode"
+            | "knownhostscommand"
     )
 }
 
@@ -122,7 +132,10 @@ pub fn validate_extra_option_line(line: &str) -> Result<(String, String), String
     if trimmed.is_empty() {
         return Err("extra_options 不能包含空行".to_string());
     }
-    if trimmed.chars().any(|c| c.is_control() || c == '\n' || c == '\r' || c == '\0') {
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c == '\n' || c == '\r' || c == '\0')
+    {
         return Err("extra_options 不能包含控制字符或换行".to_string());
     }
     if trimmed.starts_with('#') {
@@ -133,8 +146,13 @@ pub fn validate_extra_option_line(line: &str) -> Result<(String, String), String
         .unwrap_or(trimmed.len());
     let keyword = &trimmed[..keyword_end];
     if keyword.is_empty()
-        || !keyword.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-        || !keyword.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        || !keyword
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
+        || !keyword
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
         return Err(format!("extra_options 行格式无效: {trimmed:?}"));
     }
@@ -180,7 +198,10 @@ pub fn validate_host(host: &HostRecord) -> Result<(), String> {
         }
     }
     for tag in &host.tags {
-        if tag.is_empty() || tag.len() > 64 || tag.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        if tag.is_empty()
+            || tag.len() > 64
+            || tag.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
             return Err(format!("标签无效: {tag:?}"));
         }
     }
@@ -191,7 +212,11 @@ pub fn validate_host(host: &HostRecord) -> Result<(), String> {
 pub fn quote_ssh_value(value: &str) -> String {
     let safe = !value.is_empty()
         && value.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '@' | ':' | '%' | '+' | ',' | '=' | '[' | ']')
+            c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    '.' | '_' | '-' | '/' | '@' | ':' | '%' | '+' | ',' | '=' | '[' | ']'
+                )
         });
     if safe {
         return value.to_string();
@@ -213,8 +238,10 @@ pub fn normalize_identity_path(path: &str, home: &std::path::Path) -> String {
         home.join(rest).to_string_lossy().into_owned()
     } else if path == "~" {
         home.to_string_lossy().into_owned()
-    } else {
+    } else if std::path::Path::new(path).is_absolute() {
         path.to_string()
+    } else {
+        home.join(path).to_string_lossy().into_owned()
     };
     if let Ok(canon) = std::fs::canonicalize(&expanded) {
         canon.to_string_lossy().into_owned()

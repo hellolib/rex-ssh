@@ -46,7 +46,7 @@ SSH_CONFIG="${REX_SSH_SSH_CONFIG:-$SSH_DIR/config}"
 INIT_LUA="${REX_SSH_INIT_LUA:-$REX_CONFIG_DIR/init.lua}"
 
 remove_markers_fallback() {
-  command -v python3 >/dev/null 2>&1 || { warn "python3 not found; clean up $SSH_CONFIG and $INIT_LUA manually"; return; }
+  command -v python3 >/dev/null 2>&1 || { warn "python3 not found; clean up $SSH_CONFIG and $INIT_LUA manually"; return 1; }
   SSH_CONFIG="$SSH_CONFIG" INIT_LUA="$INIT_LUA" python3 - <<'PY'
 import os
 from pathlib import Path
@@ -59,8 +59,8 @@ def strip_markers(path_str, start, end, resave=True):
     try:
         text = target.read_text()
     except OSError as e:
-        print(f"warning: cannot read {target}: {e}", file=os.sys.stderr)
-        return
+        print(f"cannot read {target}: {e}", file=os.sys.stderr)
+        raise SystemExit(1)
     lines = text.splitlines(keepends=True)
     out = []
     skipping = False
@@ -68,14 +68,23 @@ def strip_markers(path_str, start, end, resave=True):
     for line in lines:
         s = line.strip()
         if s == start:
+            if skipping:
+                print(f"nested rex-ssh marker in {target}", file=os.sys.stderr)
+                raise SystemExit(1)
             skipping = True
             found = True
             continue
         if s == end:
+            if not skipping:
+                print(f"unmatched rex-ssh end marker in {target}", file=os.sys.stderr)
+                raise SystemExit(1)
             skipping = False
             continue
         if not skipping:
             out.append(line)
+    if skipping:
+        print(f"unclosed rex-ssh marker in {target}", file=os.sys.stderr)
+        raise SystemExit(1)
     if not found:
         return
     new = "".join(out)
@@ -96,10 +105,10 @@ PY
 purge_keyring_fallback() {
   local hosts_file="$DATA_DIR/hosts.json"
   [ -f "$hosts_file" ] || return 0
-  command -v python3 >/dev/null 2>&1 || { warn "python3 not found; remove keyring entries manually (service rex-ssh)"; return; }
+  command -v python3 >/dev/null 2>&1 || { warn "python3 not found; remove keyring entries manually (service rex-ssh)"; return 1; }
   if ! command -v secret-tool >/dev/null 2>&1; then
     warn "secret-tool not found; remove keyring entries manually (service rex-ssh)"
-    return
+    return 1
   fi
   local ids
   ids="$(python3 - "$hosts_file" <<'PY'
@@ -117,29 +126,50 @@ for i in sorted(set(ids)):
     print(i)
 PY
 )"
-  local id kind
+  local id kind failed=0
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     for kind in password passphrase; do
-      secret-tool clear service rex-ssh username "host:${id}:${kind}" 2>/dev/null || true
+      if ! secret-tool clear service rex-ssh username "host:${id}:${kind}" 2>/dev/null; then
+        warn "failed to remove keyring entry for host:${id}:${kind}"
+        failed=1
+      fi
     done
   done <<< "$ids"
+  return "$failed"
 }
 
 if [ -x "$BIN_PATH" ] || [ -f "$BIN_PATH" ]; then
   info "remove config markers with $BIN_PATH uninit"
   if [ "$PURGE" = "1" ]; then
-    "$BIN_PATH" uninit --purge || warn "uninit --purge reported errors"
+    if ! "$BIN_PATH" uninit --purge; then
+      warn "uninit --purge failed; keeping plugin code and data for safety"
+      exit 1
+    fi
   else
-    "$BIN_PATH" uninit || warn "uninit reported errors"
+    if ! "$BIN_PATH" uninit; then
+      warn "uninit failed; keeping plugin code and binaries for safety"
+      exit 1
+    fi
   fi
 else
   info "remove config markers (binary not found; fallback)"
-  remove_markers_fallback
+  if ! remove_markers_fallback; then
+    warn "failed to remove config markers; keeping plugin code for safety"
+    exit 1
+  fi
   if [ "$PURGE" = "1" ]; then
-    purge_keyring_fallback
+    if ! purge_keyring_fallback; then
+      warn "failed to purge keyring entries; keeping data directory $DATA_DIR"
+      exit 1
+    fi
     rm -rf "$DATA_DIR"
   fi
+fi
+
+if [ "$PURGE" = "1" ] && [ -e "$DATA_DIR" ]; then
+  warn "data directory still exists after purge: $DATA_DIR"
+  exit 1
 fi
 
 info "remove plugin code and binaries"

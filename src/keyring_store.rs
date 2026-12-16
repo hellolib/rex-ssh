@@ -1,6 +1,7 @@
 use keyring::Entry;
 use std::sync::mpsc;
 use std::time::Duration;
+use zeroize::Zeroize;
 
 pub const SERVICE: &str = "rex-ssh";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -21,7 +22,9 @@ impl CredentialKind {
 
     pub fn prompt_kind(prompt: &str) -> Option<Self> {
         let lower = prompt.to_ascii_lowercase();
-        let passphrase = lower.contains("passphrase") || lower.contains("enter pin") || lower.contains("pin for");
+        let passphrase = lower.contains("passphrase")
+            || lower.contains("enter pin")
+            || lower.contains("pin for");
         let password = lower.contains("password") || lower.contains("please enter your password");
         if passphrase && !password {
             Some(CredentialKind::Passphrase)
@@ -48,6 +51,7 @@ pub fn user_key(host_id: &str, kind: &CredentialKind) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyringError {
     Unavailable(String),
+    NoEntry,
     Other(String),
 }
 
@@ -55,6 +59,7 @@ impl std::fmt::Display for KeyringError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             KeyringError::Unavailable(m) => write!(f, "{}", m),
+            KeyringError::NoEntry => write!(f, "no entry"),
             KeyringError::Other(m) => write!(f, "{}", m),
         }
     }
@@ -77,7 +82,7 @@ where
         .map_err(|e| KeyringError::Unavailable(format!("cannot start keyring thread: {e}")))?;
     match rx.recv_timeout(timeout) {
         Ok(Ok(v)) => Ok(v),
-        Ok(Err(keyring::Error::NoEntry)) => Err(KeyringError::Other("__NO_ENTRY__".into())),
+        Ok(Err(keyring::Error::NoEntry)) => Err(KeyringError::NoEntry),
         Ok(Err(e)) => Err(KeyringError::Unavailable(format!("{what}: {e}"))),
         Err(_) => Err(KeyringError::Unavailable(format!(
             "{what}: timed out after {}s (keyring service may be unavailable)",
@@ -88,11 +93,14 @@ where
 
 pub fn set_secret(host_id: &str, kind: &CredentialKind, value: &str) -> Result<(), KeyringError> {
     let user = user_key(host_id, kind);
-    let value = value.to_string();
-    run_blocking(DEFAULT_TIMEOUT, "store credential", move || {
+    let mut value = value.to_string();
+    let result = run_blocking(DEFAULT_TIMEOUT, "store credential", move || {
         let entry = Entry::new(SERVICE, &user)?;
-        entry.set_password(&value)
-    })
+        let r = entry.set_password(&value);
+        value.zeroize();
+        r
+    });
+    result
 }
 
 /// Returns Ok(None) when no credential is stored.
@@ -103,7 +111,7 @@ pub fn get_secret(host_id: &str, kind: &CredentialKind) -> Result<Option<String>
         entry.get_password()
     }) {
         Ok(v) => Ok(Some(v)),
-        Err(KeyringError::Other(m)) if m == "__NO_ENTRY__" => Ok(None),
+        Err(KeyringError::NoEntry) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -115,7 +123,7 @@ pub fn delete_secret(host_id: &str, kind: &CredentialKind) -> Result<(), Keyring
         entry.delete_credential()
     }) {
         Ok(()) => Ok(()),
-        Err(KeyringError::Other(m)) if m == "__NO_ENTRY__" => Ok(()),
+        Err(KeyringError::NoEntry) => Ok(()),
         Err(e) => Err(e),
     }
 }
@@ -180,12 +188,21 @@ mod tests {
             CredentialKind::prompt_kind("Enter PIN for authenticator: "),
             Some(CredentialKind::Passphrase)
         );
-        assert_eq!(CredentialKind::prompt_kind("Permission denied, please try again."), None);
+        assert_eq!(
+            CredentialKind::prompt_kind("Permission denied, please try again."),
+            None
+        );
     }
 
     #[test]
     fn user_key_format() {
-        assert_eq!(user_key("abc", &CredentialKind::Password), "host:abc:password");
-        assert_eq!(user_key("abc", &CredentialKind::Passphrase), "host:abc:passphrase");
+        assert_eq!(
+            user_key("abc", &CredentialKind::Password),
+            "host:abc:password"
+        );
+        assert_eq!(
+            user_key("abc", &CredentialKind::Passphrase),
+            "host:abc:passphrase"
+        );
     }
 }

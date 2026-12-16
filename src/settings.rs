@@ -72,7 +72,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vars = vec![
             ("HOME".into(), dir.path().to_string_lossy().into_owned()),
-            ("REX_SSH_DATA_DIR".into(), dir.path().join("data").to_string_lossy().into_owned()),
+            (
+                "REX_SSH_DATA_DIR".into(),
+                dir.path().join("data").to_string_lossy().into_owned(),
+            ),
         ];
         let paths = Paths::resolve(&vars);
         let setup = SettingsPatch {

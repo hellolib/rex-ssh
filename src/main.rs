@@ -8,7 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 fn usage() -> &'static str {
-    "rex-ssh 0.1.0 - SSH connection manager plugin for Rex\n\nUSAGE:\n  rex-ssh panel --socket <path> [--label rex-ssh]\n  rex-ssh init\n  rex-ssh uninit [--purge]\n  rex-ssh askpass <prompt>\n  rex-ssh bridge-helper <socket>\n  rex-ssh probe-bridge <socket>\n  rex-ssh test-connection <alias>\n"
+    "rex-ssh 0.1.0 - SSH connection manager plugin for Rex\n\nUSAGE:\n  rex-ssh panel --socket <path> [--label rex-ssh]\n  rex-ssh init\n  rex-ssh uninit [--purge]\n  rex-ssh cleanup-keyring [--purge]\n  rex-ssh askpass <prompt>\n  rex-ssh bridge-helper <socket>\n  rex-ssh probe-bridge <socket>\n  rex-ssh test-connection <alias>\n  rex-ssh version\n"
 }
 
 fn probe_bridge(socket: &str) -> i32 {
@@ -48,7 +48,7 @@ fn probe_bridge(socket: &str) -> i32 {
 
 fn cleanup_keyring(purge: bool) -> Result<(), String> {
     let paths = Paths::from_env();
-    let hosts = rex_ssh::storage::load_hosts(&paths).unwrap_or_default();
+    let hosts = rex_ssh::storage::load_hosts(&paths)?;
     let mut failed = Vec::new();
     for id in hosts.hosts.keys().chain(hosts.pending_cleanup.iter()) {
         if let Err(e) = keyring_store::delete_host_credentials(id) {
@@ -56,13 +56,26 @@ fn cleanup_keyring(purge: bool) -> Result<(), String> {
         }
     }
     if !failed.is_empty() {
-        eprintln!("some keyring entries could not be removed:");
-        for f in failed {
-            eprintln!("  {f}");
+        let msg = format!("部分 keyring 条目无法删除: {}", failed.join("; "));
+        if purge {
+            return Err(format!(
+                "{msg}；已保留数据目录 {}",
+                paths.data_dir.display()
+            ));
         }
+        return Err(msg);
     }
     if purge {
-        let _ = std::fs::remove_dir_all(&paths.data_dir);
+        match std::fs::remove_dir_all(&paths.data_dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "删除数据目录 {} 失败: {e}",
+                    paths.data_dir.display()
+                ))
+            }
+        }
     }
     Ok(())
 }
@@ -86,7 +99,10 @@ fn test_connection_cli(alias: &str) -> i32 {
         return 1;
     };
     let result = rex_ssh::ssh::test_connection(&paths, &host, Duration::from_secs(10));
-    println!("{}", serde_json::to_string_pretty(&result).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&result).unwrap_or_default()
+    );
     if result.ok {
         0
     } else {
@@ -162,14 +178,8 @@ fn main() {
         "uninit" => {
             let purge = args.iter().any(|a| a == "--purge");
             let paths = Paths::from_env();
-            match service::uninstall_markers(&paths, false) {
+            match service::uninstall_markers(&paths, purge) {
                 Ok(()) => {
-                    if purge {
-                        if let Err(e) = cleanup_keyring(true) {
-                            eprintln!("{e}");
-                            return;
-                        }
-                    }
                     println!("rex-ssh include removed");
                     0
                 }

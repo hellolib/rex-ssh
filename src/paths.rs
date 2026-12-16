@@ -59,7 +59,9 @@ impl Paths {
         let rex_config_dir = if let Some(rc) = get("REX_CONFIG") {
             let p = expand_tilde(&rc, &home);
             if p.extension().and_then(|e| e.to_str()) == Some("lua") {
-                p.parent().map(Path::to_path_buf).unwrap_or_else(|| xdg_config.join("rex"))
+                p.parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| xdg_config.join("rex"))
             } else {
                 p
             }
@@ -94,8 +96,10 @@ impl Paths {
                     .unwrap_or_else(|| PathBuf::from("rex-ssh-askpass"))
             });
         let runtime_dir = get("XDG_RUNTIME_DIR")
-            .map(|v| expand_tilde(&v, &home))
-            .unwrap_or_else(|| env::temp_dir().join(format!("rex-ssh-{}", unsafe { libc::getuid() })));
+            .map(|v| expand_tilde(&v, &home).join("rex-ssh"))
+            .unwrap_or_else(|| {
+                env::temp_dir().join(format!("rex-ssh-{}", unsafe { libc::getuid() }))
+            });
 
         Self {
             home,
