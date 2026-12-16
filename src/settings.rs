@@ -1,6 +1,7 @@
 use crate::model::{EffectiveSettings, SettingsPatch};
 use crate::paths::Paths;
 use crate::storage::load_settings_patch;
+use rust_i18n::t;
 
 #[derive(Debug, Clone)]
 pub struct ResolvedSettings {
@@ -63,7 +64,8 @@ pub fn parse_setup_json(raw: Option<&str>) -> Result<SettingsPatch, String> {
     match raw {
         None => Ok(SettingsPatch::default()),
         Some(s) if s.trim().is_empty() => Ok(SettingsPatch::default()),
-        Some(s) => serde_json::from_str(s).map_err(|e| format!("invalid setup JSON: {e}")),
+        Some(s) => serde_json::from_str(s)
+            .map_err(|e| t!("settings.invalid_setup_json", error = e).to_string()),
     }
 }
 

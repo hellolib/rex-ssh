@@ -5,11 +5,11 @@ use crate::paths::Paths;
 use crate::settings::ResolvedSettings;
 use crate::ssh_config::{ensure_include, remove_include, write_managed_config};
 use crate::storage::{
-    load_hosts, load_recent, record_recent, remove_recent_for_host, resolve_symlink_target,
-    save_hosts, save_settings_patch, DataLock,
+    load_hosts, record_recent, remove_recent_for_host, resolve_symlink_target, save_hosts,
+    save_settings_patch, DataLock,
 };
 use crate::validation::{normalize_identity_path, validate_host};
-use std::collections::BTreeMap;
+use rust_i18n::t;
 
 #[derive(Debug, Clone)]
 pub enum HostSource {
@@ -59,11 +59,19 @@ const INIT_LUA_BODY: &str = "require(\"rex-ssh\").setup{}";
 pub fn ensure_init_lua(paths: &Paths) -> Result<(), String> {
     paths
         .ensure_data_dir()
-        .map_err(|e| format!("create data dir failed: {e}"))?;
-    let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
+        .map_err(|e| t!("service.create_data_dir_failed", error = e).to_string())?;
+    let _lock = DataLock::acquire(&paths.lock_file)
+        .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
     let actual = resolve_symlink_target(&paths.init_lua);
     let existing = crate::storage::read_to_string_if_exists(&actual)
-        .map_err(|e| format!("read {} failed: {e}", actual.display()))?
+        .map_err(|e| {
+            t!(
+                "service.read_failed",
+                path = actual.display().to_string(),
+                error = e
+            )
+            .to_string()
+        })?
         .unwrap_or_default();
     if existing.contains(INIT_LUA_START) && existing.contains(INIT_LUA_END) {
         return Ok(());
@@ -76,8 +84,14 @@ pub fn ensure_init_lua(paths: &Paths) -> Result<(), String> {
         .unwrap_or(0o644);
     if existing.trim().is_empty() {
         let content = format!("{INIT_LUA_START}\n{INIT_LUA_BODY}\n{INIT_LUA_END}\n");
-        crate::storage::atomic_write(&actual, content.as_bytes(), mode)
-            .map_err(|e| format!("write {} failed: {e}", actual.display()))?;
+        crate::storage::atomic_write(&actual, content.as_bytes(), mode).map_err(|e| {
+            t!(
+                "service.write_failed",
+                path = actual.display().to_string(),
+                error = e
+            )
+            .to_string()
+        })?;
         return Ok(());
     }
     backup_init_lua(paths, &actual, &existing);
@@ -94,8 +108,14 @@ pub fn ensure_init_lua(paths: &Paths) -> Result<(), String> {
     content.push('\n');
     content.push_str(INIT_LUA_END);
     content.push('\n');
-    crate::storage::atomic_write(&actual, content.as_bytes(), mode)
-        .map_err(|e| format!("write {} failed: {e}", actual.display()))
+    crate::storage::atomic_write(&actual, content.as_bytes(), mode).map_err(|e| {
+        t!(
+            "service.write_failed",
+            path = actual.display().to_string(),
+            error = e
+        )
+        .to_string()
+    })
 }
 
 fn backup_init_lua(paths: &Paths, _actual: &std::path::Path, content: &str) {
@@ -131,8 +151,14 @@ fn prune_init_backups(paths: &Paths) {
 
 pub fn remove_init_lua_markers(paths: &Paths) -> Result<(), String> {
     let actual = resolve_symlink_target(&paths.init_lua);
-    let Some(existing) = crate::storage::read_to_string_if_exists(&actual)
-        .map_err(|e| format!("read {} failed: {e}", actual.display()))?
+    let Some(existing) = crate::storage::read_to_string_if_exists(&actual).map_err(|e| {
+        t!(
+            "service.read_failed",
+            path = actual.display().to_string(),
+            error = e
+        )
+        .to_string()
+    })?
     else {
         return Ok(());
     };
@@ -166,16 +192,23 @@ pub fn remove_init_lua_markers(paths: &Paths) -> Result<(), String> {
     while out.ends_with("\n\n\n") {
         out.pop();
     }
-    crate::storage::atomic_write(&actual, out.as_bytes(), mode)
-        .map_err(|e| format!("write {} failed: {e}", actual.display()))
+    crate::storage::atomic_write(&actual, out.as_bytes(), mode).map_err(|e| {
+        t!(
+            "service.write_failed",
+            path = actual.display().to_string(),
+            error = e
+        )
+        .to_string()
+    })
 }
 
 pub fn ensure_ready(paths: &Paths) -> Result<(), String> {
     paths
         .ensure_data_dir()
-        .map_err(|e| format!("create data dir failed: {e}"))?;
+        .map_err(|e| t!("service.create_data_dir_failed", error = e).to_string())?;
     let hosts = {
-        let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
+        let _lock = DataLock::acquire(&paths.lock_file)
+            .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
         let hosts = load_hosts(paths)?;
         if !paths.hosts_file.exists() {
             save_hosts(paths, &hosts)?;
@@ -268,8 +301,12 @@ impl std::fmt::Display for SaveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SaveError::Validation(m) => write!(f, "{m}"),
-            SaveError::AliasConflictManaged(a) => write!(f, "别名 {a} 已被受管主机使用"),
-            SaveError::AliasConflictExternal(a) => write!(f, "别名 {a} 已被外部 ssh config 使用"),
+            SaveError::AliasConflictManaged(a) => {
+                write!(f, "{}", t!("service.alias_conflict_managed", alias = a))
+            }
+            SaveError::AliasConflictExternal(a) => {
+                write!(f, "{}", t!("service.alias_conflict_external", alias = a))
+            }
             SaveError::NotFound(m) => write!(f, "{m}"),
             SaveError::Io(m) => write!(f, "{m}"),
         }
@@ -335,7 +372,9 @@ pub fn create_host(paths: &Paths, input: &HostRecord) -> Result<HostRecord, Save
 pub fn update_host(paths: &Paths, input: &HostRecord) -> Result<HostRecord, SaveError> {
     let record = normalize_host_for_save(paths, input);
     if record.id.is_empty() {
-        return Err(SaveError::NotFound("missing host id".into()));
+        return Err(SaveError::NotFound(
+            t!("service.missing_host_id").to_string(),
+        ));
     }
     upsert_host(paths, record, false)
 }
@@ -350,22 +389,22 @@ fn upsert_host(
         .ensure_data_dir()
         .map_err(|e| SaveError::Io(e.to_string()))?;
     let _lock = DataLock::acquire(&paths.lock_file)
-        .map_err(|e| SaveError::Io(format!("lock failed: {e}")))?;
+        .map_err(|e| SaveError::Io(t!("service.lock_failed", error = e).to_string()))?;
     let old = load_hosts(paths).map_err(SaveError::Io)?;
     if !is_create && !old.hosts.contains_key(&record.id) {
-        return Err(SaveError::NotFound(format!(
-            "host not found: {}",
-            record.id
-        )));
+        return Err(SaveError::NotFound(
+            t!("service.host_not_found", id = record.id).to_string(),
+        ));
     }
     if is_create && old.hosts.contains_key(&record.id) {
-        return Err(SaveError::Validation(format!(
-            "主机 ID 已存在: {}",
-            record.id
-        )));
+        return Err(SaveError::Validation(
+            t!("service.host_id_exists", id = record.id).to_string(),
+        ));
     }
     if record.id.is_empty() {
-        return Err(SaveError::NotFound("missing host id".into()));
+        return Err(SaveError::NotFound(
+            t!("service.missing_host_id").to_string(),
+        ));
     }
     for (id, h) in &old.hosts {
         if id != &record.id && h.alias == record.alias {
@@ -393,10 +432,10 @@ fn upsert_host(
 pub fn delete_host(paths: &Paths, host_id: &str) -> Result<Option<HostRecord>, SaveError> {
     paths
         .ensure_data_dir()
-        .map_err(|e| SaveError::Io(e.to_string()))?;
+        .map_err(|e| SaveError::Io(t!("service.create_data_dir_failed", error = e).to_string()))?;
     let removed = {
         let _lock = DataLock::acquire(&paths.lock_file)
-            .map_err(|e| SaveError::Io(format!("lock failed: {e}")))?;
+            .map_err(|e| SaveError::Io(t!("service.lock_failed", error = e).to_string()))?;
         let old = load_hosts(paths).map_err(SaveError::Io)?;
         let Some(removed) = old.hosts.get(host_id).cloned() else {
             return Ok(None);
@@ -413,7 +452,7 @@ pub fn delete_host(paths: &Paths, host_id: &str) -> Result<Option<HostRecord>, S
     if let Err(_e) = keyring_store::delete_host_credentials(host_id) {
         // Keyring unavailable: queue cleanup for next start.
         let _lock = DataLock::acquire(&paths.lock_file)
-            .map_err(|e| SaveError::Io(format!("lock failed: {e}")))?;
+            .map_err(|e| SaveError::Io(t!("service.lock_failed", error = e).to_string()))?;
         let mut hosts = load_hosts(paths).map_err(SaveError::Io)?;
         if !hosts.pending_cleanup.contains(&host_id.to_string()) {
             hosts.pending_cleanup.push(host_id.to_string());
@@ -427,8 +466,9 @@ pub fn delete_host(paths: &Paths, host_id: &str) -> Result<Option<HostRecord>, S
 pub fn retry_pending_cleanup(paths: &Paths) -> Result<(), String> {
     paths
         .ensure_data_dir()
-        .map_err(|e| format!("create data dir failed: {e}"))?;
-    let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
+        .map_err(|e| t!("service.create_data_dir_failed", error = e).to_string())?;
+    let _lock = DataLock::acquire(&paths.lock_file)
+        .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
     let mut hosts = load_hosts(paths)?;
     if hosts.pending_cleanup.is_empty() {
         return Ok(());
@@ -455,16 +495,17 @@ pub fn set_host_secret(
 ) -> Result<(), String> {
     paths
         .ensure_data_dir()
-        .map_err(|e| format!("create data dir failed: {e}"))?;
-    let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
+        .map_err(|e| t!("service.create_data_dir_failed", error = e).to_string())?;
+    let _lock = DataLock::acquire(&paths.lock_file)
+        .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
     let mut hosts = load_hosts(paths)?;
     if !hosts.hosts.contains_key(host_id) {
-        return Err(format!("host not found: {host_id}"));
+        return Err(t!("service.host_not_found", id = host_id).to_string());
     }
     keyring_store::set_secret(host_id, kind, secret).map_err(|e| e.to_string())?;
     let Some(host) = hosts.hosts.get_mut(host_id) else {
         let _ = keyring_store::delete_secret(host_id, kind);
-        return Err(format!("host not found: {host_id}"));
+        return Err(t!("service.host_not_found", id = host_id).to_string());
     };
     match kind {
         CredentialKind::Password => host.credentials.password_saved = true,
@@ -484,15 +525,16 @@ pub fn clear_host_secret(
 ) -> Result<(), String> {
     paths
         .ensure_data_dir()
-        .map_err(|e| format!("create data dir failed: {e}"))?;
-    let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
+        .map_err(|e| t!("service.create_data_dir_failed", error = e).to_string())?;
+    let _lock = DataLock::acquire(&paths.lock_file)
+        .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
     let mut hosts = load_hosts(paths)?;
     if !hosts.hosts.contains_key(host_id) {
-        return Err(format!("host not found: {host_id}"));
+        return Err(t!("service.host_not_found", id = host_id).to_string());
     }
     keyring_store::delete_secret(host_id, kind).map_err(|e| e.to_string())?;
     let Some(host) = hosts.hosts.get_mut(host_id) else {
-        return Err(format!("host not found: {host_id}"));
+        return Err(t!("service.host_not_found", id = host_id).to_string());
     };
     match kind {
         CredentialKind::Password => host.credentials.password_saved = false,
@@ -592,20 +634,23 @@ pub fn uninstall_markers(paths: &Paths, purge: bool) -> Result<(), String> {
             }
         }
         if !failed.is_empty() {
-            return Err(format!(
-                "keyring 清理失败，已保留数据目录 {}: {}",
-                paths.data_dir.display(),
-                failed.join("; ")
-            ));
+            return Err(t!(
+                "service.keyring_cleanup_failed",
+                data_dir = paths.data_dir.display().to_string(),
+                failed = failed.join("; ")
+            )
+            .to_string());
         }
         match std::fs::remove_dir_all(&paths.data_dir) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
-                return Err(format!(
-                    "删除数据目录 {} 失败: {e}",
-                    paths.data_dir.display()
-                ))
+                return Err(t!(
+                    "service.data_dir_remove_failed",
+                    data_dir = paths.data_dir.display().to_string(),
+                    error = e.to_string()
+                )
+                .to_string())
             }
         }
     }

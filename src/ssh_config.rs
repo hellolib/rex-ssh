@@ -2,6 +2,7 @@ use crate::model::{HostRecord, HostsFile};
 use crate::paths::{set_mode, Paths};
 use crate::storage::{atomic_write, read_to_string_if_exists, resolve_symlink_target};
 use crate::validation::{quote_ssh_value, validate_extra_option_line, validate_host};
+use rust_i18n::t;
 use std::path::{Path, PathBuf};
 
 pub const FRAGMENT_HEADER: &str =
@@ -66,7 +67,7 @@ pub fn validate_fragment_with_ssh(fragment: &str, hosts: &HostsFile) -> Result<(
         uuid::Uuid::new_v4()
     ));
     atomic_write(&tmp, fragment.as_bytes(), 0o600)
-        .map_err(|e| format!("write validation config failed: {e}"))?;
+        .map_err(|e| t!("ssh_config.write_validation_config_failed", error = e).to_string())?;
     let mut result = Ok(());
     for host in hosts.hosts.values() {
         let output = std::process::Command::new(ssh_bin())
@@ -79,15 +80,22 @@ pub fn validate_fragment_with_ssh(fragment: &str, hosts: &HostsFile) -> Result<(
             Ok(out) if out.status.success() => {}
             Ok(out) => {
                 let stderr = String::from_utf8_lossy(&out.stderr);
-                result = Err(format!(
-                    "ssh -G failed for host {}: {}",
-                    host.alias,
-                    stderr.trim().lines().last().unwrap_or("unknown error")
-                ));
+                let detail = stderr
+                    .trim()
+                    .lines()
+                    .last()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| t!("ssh_config.unknown_error").to_string());
+                result = Err(t!(
+                    "ssh_config.ssh_g_failed",
+                    alias = host.alias,
+                    detail = detail
+                )
+                .to_string());
                 break;
             }
             Err(e) => {
-                result = Err(format!("failed to run ssh -G: {e}"));
+                result = Err(t!("ssh_config.validate_failed", error = e).to_string());
                 break;
             }
         }
@@ -100,16 +108,28 @@ pub fn validate_fragment_with_ssh(fragment: &str, hosts: &HostsFile) -> Result<(
 pub fn write_managed_config(paths: &Paths, hosts: &HostsFile) -> Result<bool, String> {
     paths
         .ensure_data_dir()
-        .map_err(|e| format!("create data dir failed: {e}"))?;
+        .map_err(|e| t!("ssh_config.create_data_dir_failed", error = e).to_string())?;
     let fragment = render_fragment(hosts)?;
     validate_fragment_with_ssh(&fragment, hosts)?;
-    let existing = read_to_string_if_exists(&paths.managed_ssh_config)
-        .map_err(|e| format!("read {} failed: {e}", paths.managed_ssh_config.display()))?;
+    let existing = read_to_string_if_exists(&paths.managed_ssh_config).map_err(|e| {
+        t!(
+            "ssh_config.read_failed",
+            path = paths.managed_ssh_config.display().to_string(),
+            error = e
+        )
+        .to_string()
+    })?;
     if existing.as_deref() == Some(fragment.as_str()) {
         return Ok(false);
     }
-    atomic_write(&paths.managed_ssh_config, fragment.as_bytes(), 0o600)
-        .map_err(|e| format!("write {} failed: {e}", paths.managed_ssh_config.display()))?;
+    atomic_write(&paths.managed_ssh_config, fragment.as_bytes(), 0o600).map_err(|e| {
+        t!(
+            "ssh_config.write_failed",
+            path = paths.managed_ssh_config.display().to_string(),
+            error = e
+        )
+        .to_string()
+    })?;
     Ok(true)
 }
 
@@ -142,7 +162,7 @@ pub fn strip_marker_blocks(content: &str) -> Result<(String, bool), String> {
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.trim() == INCLUDE_START {
             if in_block {
-                return Err("ssh config 包含未闭合的 rex-ssh 标记块，拒绝修改".to_string());
+                return Err(t!("ssh_config.unclosed_marker").to_string());
             }
             in_block = true;
             removed = true;
@@ -157,7 +177,7 @@ pub fn strip_marker_blocks(content: &str) -> Result<(String, bool), String> {
         out.push(line);
     }
     if in_block {
-        return Err("ssh config 包含未闭合的 rex-ssh 标记块，拒绝修改".to_string());
+        return Err(t!("ssh_config.unclosed_marker").to_string());
     }
     Ok((out.concat(), removed))
 }
@@ -165,7 +185,7 @@ pub fn strip_marker_blocks(content: &str) -> Result<(String, bool), String> {
 fn backup_ssh_config(paths: &Paths, original: &str, mode: u32) -> Result<Option<PathBuf>, String> {
     paths
         .ensure_data_dir()
-        .map_err(|e| format!("create data dir failed: {e}"))?;
+        .map_err(|e| t!("ssh_config.create_data_dir_failed", error = e).to_string())?;
     let ts = time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_else(|_| "now".into());
@@ -175,7 +195,8 @@ fn backup_ssh_config(paths: &Paths, original: &str, mode: u32) -> Result<Option<
         safe_ts,
         &uuid::Uuid::new_v4().to_string()[..8]
     ));
-    atomic_write(&path, original.as_bytes(), mode).map_err(|e| format!("backup failed: {e}"))?;
+    atomic_write(&path, original.as_bytes(), mode)
+        .map_err(|e| t!("ssh_config.backup_failed", error = e).to_string())?;
     let _ = set_mode(&path, mode);
     prune_backups(&paths.backups_dir, 5);
     Ok(Some(path))
@@ -204,10 +225,16 @@ fn prune_backups(dir: &Path, keep: usize) {
 pub fn ensure_include(paths: &Paths) -> Result<bool, String> {
     paths
         .ensure_data_dir()
-        .map_err(|e| format!("create data dir failed: {e}"))?;
+        .map_err(|e| t!("ssh_config.create_data_dir_failed", error = e).to_string())?;
     let target = resolve_symlink_target(&paths.ssh_config);
-    let existing = read_to_string_if_exists(&target)
-        .map_err(|e| format!("read {} failed: {e}", target.display()))?;
+    let existing = read_to_string_if_exists(&target).map_err(|e| {
+        t!(
+            "ssh_config.read_failed",
+            path = target.display().to_string(),
+            error = e
+        )
+        .to_string()
+    })?;
     let original = existing.clone().unwrap_or_default();
     let (cleaned, _) = strip_marker_blocks(&original)?;
     let block = marker_block(paths);

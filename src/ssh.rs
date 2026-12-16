@@ -2,6 +2,7 @@ use crate::keyring_store;
 use crate::model::HostRecord;
 use crate::paths::Paths;
 use crate::validation::quote_ssh_value;
+use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -280,7 +281,9 @@ fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Outpu
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("无法启动 ssh: {e}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| t!("ssh.spawn_failed", error = e).to_string())?;
     let pid = child.id() as i32;
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
@@ -308,14 +311,14 @@ fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Outpu
                 if start.elapsed() >= timeout {
                     kill_process_tree(pid);
                     let _ = child.wait();
-                    return Err(format!("ssh 进程超时（{} 秒）", timeout.as_secs()));
+                    return Err(t!("ssh.process_timeout", seconds = timeout.as_secs()).to_string());
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
             Err(e) => {
                 kill_process_tree(pid);
                 let _ = child.wait();
-                return Err(format!("等待 ssh 进程失败: {e}"));
+                return Err(t!("ssh.wait_failed", error = e).to_string());
             }
         }
     };
@@ -337,7 +340,7 @@ fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Outpu
 /// Resolve the effective SSH configuration with `ssh -G` before connecting.
 /// This catches unknown/bad options and bad port values without touching the network.
 pub fn validate_host_config_with_ssh(paths: &Paths, host: &HostRecord) -> Result<(), String> {
-    let (mut cmd, _alias) = base_test_command(paths, host, true);
+    let (cmd, _alias) = base_test_command(paths, host, true);
     let output = run_command_with_timeout(cmd, Duration::from_secs(5))?;
     if output.status.success() {
         Ok(())
@@ -350,7 +353,11 @@ pub fn validate_host_config_with_ssh(paths: &Paths, host: &HostRecord) -> Result
             .collect::<Vec<_>>()
             .join("; ");
         Err(if detail.is_empty() {
-            format!("ssh -G 校验失败 (exit {:?})", output.status.code())
+            t!(
+                "ssh.ssh_g_failed",
+                code = format!("{:?}", output.status.code())
+            )
+            .to_string()
         } else {
             detail
         })
@@ -404,35 +411,35 @@ pub fn classify_ssh_error(stderr: &str, timed_out: bool) -> (String, String) {
         .to_string();
     if timed_out {
         return (
-            "连接超时（10 秒）".into(),
-            detail.if_empty("测试连接超过 10 秒，已终止"),
+            t!("ssh.connection_timeout_summary").to_string(),
+            detail.if_empty(&t!("ssh.connection_timeout_detail")),
         );
     }
     let summary = if lower.contains("host key verification failed")
         || lower.contains("no ") && lower.contains("host key is known")
     {
-        "主机指纹未确认：请先正常连接并确认指纹".to_string()
+        t!("ssh.host_key_unconfirmed").to_string()
     } else if lower.contains("connection refused") {
-        "连接被拒绝".to_string()
+        t!("ssh.connection_refused").to_string()
     } else if lower.contains("could not resolve hostname")
         || lower.contains("name or service not known")
     {
-        "无法解析主机名".to_string()
+        t!("ssh.resolve_failed").to_string()
     } else if lower.contains("permission denied") {
-        "认证失败（Permission denied）".to_string()
+        t!("ssh.permission_denied").to_string()
     } else if lower.contains("connection timed out") || lower.contains("operation timed out") {
-        "连接超时".to_string()
+        t!("ssh.connection_timed_out").to_string()
     } else if lower.contains("network is unreachable") || lower.contains("no route to host") {
-        "网络不可达".to_string()
+        t!("ssh.network_unreachable").to_string()
     } else if lower.contains("bad configuration option") || lower.contains("bad port") {
-        "配置无效".to_string()
+        t!("ssh.invalid_config").to_string()
     } else if lower.contains("connection closed") {
-        "连接被关闭".to_string()
+        t!("ssh.connection_closed").to_string()
     } else {
         detail
             .lines()
             .last()
-            .unwrap_or("SSH 测试失败")
+            .unwrap_or(&t!("ssh.test_failed"))
             .trim()
             .to_string()
     };
@@ -468,7 +475,7 @@ pub fn test_connection_with_secrets(
         let (_, detail) = classify_ssh_error(&err, false);
         return TestResult {
             ok: false,
-            summary: "配置无效".to_string(),
+            summary: t!("ssh.invalid_config").to_string(),
             detail,
             timed_out: false,
             elapsed_ms: start.elapsed().as_millis() as u64,
@@ -479,7 +486,7 @@ pub fn test_connection_with_secrets(
         Err(e) => {
             return TestResult {
                 ok: false,
-                summary: "配置无效".into(),
+                summary: t!("ssh.invalid_config").to_string(),
                 detail: e,
                 timed_out: false,
                 elapsed_ms: start.elapsed().as_millis() as u64,
@@ -491,7 +498,7 @@ pub fn test_connection_with_secrets(
         Err(e) => {
             return TestResult {
                 ok: false,
-                summary: format!("无法启动 ssh: {e}"),
+                summary: t!("ssh.spawn_failed", error = e).to_string(),
                 detail: String::new(),
                 timed_out: false,
                 elapsed_ms: start.elapsed().as_millis() as u64,
@@ -562,7 +569,7 @@ pub fn test_connection_with_secrets(
     if ok {
         TestResult {
             ok: true,
-            summary: "连接成功".into(),
+            summary: t!("ssh.test_success").to_string(),
             detail: String::new(),
             timed_out: false,
             elapsed_ms,
@@ -585,6 +592,7 @@ mod tests {
 
     #[test]
     fn error_classification() {
+        rust_i18n::set_locale(crate::i18n::ZH_CN);
         assert!(classify_ssh_error("Host key verification failed.", false)
             .0
             .contains("指纹"));

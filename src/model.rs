@@ -1,3 +1,4 @@
+use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -191,30 +192,31 @@ impl EffectiveSettings {
         if let Some(v) = &patch.panel_layout {
             let v = normalize_lower(v);
             if v != "sidecar" && v != "overlay" {
-                return Err(format!(
-                    "invalid panel_layout: {}",
-                    patch.panel_layout.as_deref().unwrap_or("")
-                ));
+                return Err(t!(
+                    "model.invalid_panel_layout",
+                    value = patch.panel_layout.as_deref().unwrap_or("")
+                )
+                .to_string());
             }
             self.panel_layout = v;
         }
         if let Some(r) = patch.panel_ratio {
             if !(0.05..=0.9).contains(&r) {
-                return Err(format!("invalid panel_ratio: {r}"));
+                return Err(t!("model.invalid_panel_ratio", ratio = r).to_string());
             }
             self.panel_ratio = r;
         }
         if let Some(v) = &patch.open_mode {
             let v = normalize_lower(v);
             if v != "tab" && v != "session" {
-                return Err(format!("invalid open_mode: {v}"));
+                return Err(t!("model.invalid_open_mode", value = v).to_string());
             }
             self.open_mode = v;
         }
         if let Some(v) = &patch.tab_session {
             let v = v.trim().to_string();
             if v.is_empty() || v.contains(char::is_whitespace) {
-                return Err("invalid tab_session".to_string());
+                return Err(t!("model.invalid_tab_session").to_string());
             }
             self.tab_session = v;
         }

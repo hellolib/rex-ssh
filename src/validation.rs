@@ -1,39 +1,40 @@
 use crate::model::HostRecord;
+use rust_i18n::t;
 
 pub const MAX_ALIAS_LEN: usize = 128;
 
 pub fn validate_alias(alias: &str) -> Result<(), String> {
     if alias.is_empty() {
-        return Err("alias 不能为空".to_string());
+        return Err(t!("validation.alias_empty").to_string());
     }
     if alias.len() > MAX_ALIAS_LEN {
-        return Err(format!("alias 过长（最多 {MAX_ALIAS_LEN} 字符）"));
+        return Err(t!("validation.alias_too_long", max = MAX_ALIAS_LEN).to_string());
     }
     if alias.starts_with('-') {
-        return Err("alias 不能以 - 开头".to_string());
+        return Err(t!("validation.alias_leading_dash").to_string());
     }
     if let Some(ch) = alias
         .chars()
         .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '@' | '-')))
     {
-        return Err(format!("alias 包含非法字符: {ch:?}"));
+        return Err(t!("validation.alias_invalid_char", ch = format!("{ch:?}")).to_string());
     }
     Ok(())
 }
 
 pub fn validate_hostname(hostname: &str) -> Result<(), String> {
     if hostname.is_empty() {
-        return Err("hostname 不能为空".to_string());
+        return Err(t!("validation.hostname_empty").to_string());
     }
     if hostname.len() > 255 {
-        return Err("hostname 过长".to_string());
+        return Err(t!("validation.hostname_too_long").to_string());
     }
     if hostname.starts_with('-') {
-        return Err("hostname 不能以 - 开头".to_string());
+        return Err(t!("validation.hostname_leading_dash").to_string());
     }
     for ch in hostname.chars() {
         if ch.is_whitespace() || ch.is_control() || matches!(ch, '"' | '\'' | '\\' | ';' | '#') {
-            return Err(format!("hostname 包含非法字符: {ch:?}"));
+            return Err(t!("validation.hostname_invalid_char", ch = format!("{ch:?}")).to_string());
         }
     }
     Ok(())
@@ -41,61 +42,61 @@ pub fn validate_hostname(hostname: &str) -> Result<(), String> {
 
 pub fn validate_user(user: &str) -> Result<(), String> {
     if user.is_empty() {
-        return Err("user 不能为空".to_string());
+        return Err(t!("validation.user_empty").to_string());
     }
     if let Some(ch) = user
         .chars()
         .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
     {
-        return Err(format!("user 包含非法字符: {ch:?}"));
+        return Err(t!("validation.user_invalid_char", ch = format!("{ch:?}")).to_string());
     }
     Ok(())
 }
 
 pub fn validate_port(port: u16) -> Result<(), String> {
     if port == 0 {
-        return Err("port 必须在 1–65535 之间".to_string());
+        return Err(t!("validation.port_range").to_string());
     }
     Ok(())
 }
 
 pub fn validate_identity_file(path: &str) -> Result<(), String> {
     if path.is_empty() {
-        return Err("identity_file 不能为空".to_string());
+        return Err(t!("validation.identity_empty").to_string());
     }
     if path
         .chars()
         .any(|c| c.is_control() || c == '\n' || c == '\r' || c == '\0')
     {
-        return Err("identity_file 不能包含控制字符或换行".to_string());
+        return Err(t!("validation.identity_control").to_string());
     }
     Ok(())
 }
 
 pub fn validate_proxy_jump(value: &str) -> Result<(), String> {
     if value.is_empty() {
-        return Err("proxy_jump 不能为空".to_string());
+        return Err(t!("validation.proxy_empty").to_string());
     }
     if value.len() > 512 {
-        return Err("proxy_jump 过长".to_string());
+        return Err(t!("validation.proxy_too_long").to_string());
     }
     for part in value.split(',') {
         if part.is_empty() {
-            return Err("proxy_jump 格式无效".to_string());
+            return Err(t!("validation.proxy_invalid").to_string());
         }
         if let Some(ch) = part.chars().find(|c| {
             !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@' | ':' | '[' | ']'))
         }) {
-            return Err(format!("proxy_jump 包含非法字符: {ch:?}"));
+            return Err(t!("validation.proxy_invalid_char", ch = format!("{ch:?}")).to_string());
         }
         if part.starts_with('-') {
-            return Err("proxy_jump 不能以 - 开头".to_string());
+            return Err(t!("validation.proxy_leading_dash").to_string());
         }
         // At least one host character after optional user@
         let host_part = part.rsplit('@').next().unwrap_or(part);
         let host_only = host_part.split(':').next().unwrap_or("");
         if host_only.trim_matches(&['[', ']'][..]).is_empty() {
-            return Err("proxy_jump 缺少主机名".to_string());
+            return Err(t!("validation.proxy_missing_host").to_string());
         }
     }
     Ok(())
@@ -130,16 +131,16 @@ fn forbidden_extra_keyword(kw: &str) -> bool {
 pub fn validate_extra_option_line(line: &str) -> Result<(String, String), String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
-        return Err("extra_options 不能包含空行".to_string());
+        return Err(t!("validation.extra_empty_line").to_string());
     }
     if trimmed
         .chars()
         .any(|c| c.is_control() || c == '\n' || c == '\r' || c == '\0')
     {
-        return Err("extra_options 不能包含控制字符或换行".to_string());
+        return Err(t!("validation.extra_control").to_string());
     }
     if trimmed.starts_with('#') {
-        return Err("extra_options 不支持注释行".to_string());
+        return Err(t!("validation.extra_comment").to_string());
     }
     let keyword_end = trimmed
         .find(|c: char| c.is_whitespace() || c == '=')
@@ -154,14 +155,18 @@ pub fn validate_extra_option_line(line: &str) -> Result<(String, String), String
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
-        return Err(format!("extra_options 行格式无效: {trimmed:?}"));
+        return Err(t!(
+            "validation.extra_invalid_line",
+            line = format!("{trimmed:?}")
+        )
+        .to_string());
     }
     if forbidden_extra_keyword(keyword) {
-        return Err(format!("extra_options 不允许结构/覆盖指令: {keyword}"));
+        return Err(t!("validation.extra_forbidden_keyword", keyword = keyword).to_string());
     }
     let rest = trimmed[keyword_end..].trim_start_matches(|c: char| c.is_whitespace() || c == '=');
     if rest.is_empty() {
-        return Err(format!("extra_options 缺少值: {keyword}"));
+        return Err(t!("validation.extra_missing_value", keyword = keyword).to_string());
     }
     Ok((keyword.to_string(), rest.trim().to_string()))
 }
@@ -190,11 +195,11 @@ pub fn validate_host(host: &HostRecord) -> Result<(), String> {
     }
     validate_extra_options(&host.extra_options)?;
     if host.notes.len() > 4096 {
-        return Err("notes 过长".to_string());
+        return Err(t!("validation.notes_too_long").to_string());
     }
     if let Some(group) = host.group.as_deref() {
         if group.chars().any(|c| c.is_control()) || group.len() > 128 {
-            return Err("分组名称无效".to_string());
+            return Err(t!("validation.group_invalid").to_string());
         }
     }
     for tag in &host.tags {
@@ -202,7 +207,7 @@ pub fn validate_host(host: &HostRecord) -> Result<(), String> {
             || tag.len() > 64
             || tag.chars().any(|c| c.is_control() || c.is_whitespace())
         {
-            return Err(format!("标签无效: {tag:?}"));
+            return Err(t!("validation.tag_invalid", tag = format!("{tag:?}")).to_string());
         }
     }
     Ok(())

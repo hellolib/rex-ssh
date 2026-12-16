@@ -300,7 +300,7 @@ end
 function actions.open_host(params)
   local alias = params.alias
   if type(alias) ~= "string" or alias == "" then
-    return nil, "alias is required"
+    return nil, "err.alias_required", {}
   end
   local open_mode = params.open_mode or "tab"
   if open_mode ~= "tab" and open_mode ~= "session" then
@@ -316,7 +316,7 @@ function actions.open_host(params)
     local name = unique_session_label("rex-ssh:" .. alias)
     target_sid, window_id, err = create_session_with_window(name, alias, layout, jump_on_open)
     if not target_sid or not window_id then
-      return nil, err or "failed to create session"
+      return nil, "err.create_session_failed", { error = tostring(err or "") }
     end
     needs_select = jump_on_open
   else
@@ -329,14 +329,14 @@ function actions.open_host(params)
       else
         target_sid, window_id, err = create_session_with_window("rex-ssh", alias, layout, jump_on_open)
         if not target_sid or not window_id then
-          return nil, err or "failed to create ssh session"
+          return nil, "err.create_ssh_session_failed", { error = tostring(err or "") }
         end
         needs_select = jump_on_open and target_sid ~= session_id
       end
     else
       local existing = find_session_by_label(tab_session)
       if not existing then
-        return nil, "session not found: " .. tostring(tab_session)
+        return nil, "err.session_not_found", { session = tostring(tab_session) }
       end
       target_sid = existing.session_id
     end
@@ -348,7 +348,7 @@ function actions.open_host(params)
         focus = jump_on_open,
       })
       if type(nw) ~= "table" then
-        return nil, nwerr or "session.new_window failed"
+        return nil, "err.new_window_failed", { error = tostring(nwerr or "") }
       end
       window_id = nw.window_id
     end
@@ -356,10 +356,14 @@ function actions.open_host(params)
   end
 
   local warning = nil
+  local warning_code = nil
+  local warning_params = nil
   if needs_select then
     local selected, sel_err = select_session(target_sid, window_id)
     if not selected then
-      warning = "已在目标 session 打开，但无法自动切换：请在 Rex 设置中开启 Remote Control 后重试（" .. tostring(sel_err) .. "）"
+      warning = "opened in target session, but could not switch automatically: " .. tostring(sel_err)
+      warning_code = "warn.remote_control_disabled"
+      warning_params = { error = tostring(sel_err) }
     end
   end
 
@@ -368,6 +372,8 @@ function actions.open_host(params)
     window_id = window_id,
     endpoint = current_endpoint(),
     warning = warning,
+    warning_code = warning_code,
+    warning_params = warning_params,
     jumped = jump_on_open,
   }
 end
@@ -375,7 +381,7 @@ end
 function actions.switch_layout(params)
   local layout = params.layout or "sidecar"
   if layout ~= "sidecar" and layout ~= "overlay" then
-    return nil, "invalid layout: " .. tostring(layout)
+    return nil, "err.invalid_layout", { layout = tostring(layout) }
   end
   local ratio = tonumber(params.ratio) or 0.30
   if ratio < 0.05 then
@@ -436,7 +442,7 @@ function actions.switch_layout(params)
     created, err = rex.call("session.new_split", p)
   end
   if type(created) ~= "table" or type(created.block_ids) ~= "table" or not created.block_ids[1] then
-    return nil, err or "failed to create panel"
+    return nil, "err.create_panel_failed", { error = tostring(err or "") }
   end
   local new_id = created.block_ids[1]
   panel_block_id = new_id
@@ -476,22 +482,43 @@ end
 local function dispatch(req)
   local method = req.method
   if type(method) ~= "string" then
-    return { id = req.id, ok = false, error = "method is required" }
+    return {
+      id = req.id,
+      ok = false,
+      error = "method is required",
+      error_code = "err.method_required",
+      error_params = {},
+    }
   end
   local handler = actions[method]
   if not handler then
-    return { id = req.id, ok = false, error = "unknown method: " .. method }
+    return {
+      id = req.id,
+      ok = false,
+      error = "unknown method: " .. method,
+      error_code = "err.unknown_method",
+      error_params = { method = method },
+    }
   end
   local params = req.params
   if type(params) ~= "table" then
     params = {}
   end
-  local ok, result, err = pcall(handler, params)
+  local ok, result, err, err_params = pcall(handler, params)
   if not ok then
     return { id = req.id, ok = false, error = tostring(result) }
   end
   if err then
-    return { id = req.id, ok = false, error = tostring(err) }
+    local response = {
+      id = req.id,
+      ok = false,
+      error = tostring(err),
+    }
+    if type(err) == "string" then
+      response.error_code = err
+      response.error_params = type(err_params) == "table" and err_params or {}
+    end
+    return response
   end
   return { id = req.id, ok = true, result = result or {} }
 end

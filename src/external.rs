@@ -1,4 +1,5 @@
 use crate::paths::Paths;
+use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -197,11 +198,14 @@ impl<'a> ParserCtx<'a> {
 
     fn parse_content(&mut self, content: &str, source: &Path, depth: usize) {
         if depth > self.depth_limit {
-            self.result.warnings.push(format!(
-                "Include 嵌套超过 {} 层，已跳过 {}",
-                self.depth_limit,
-                source.display()
-            ));
+            self.result.warnings.push(
+                t!(
+                    "external.include_depth_exceeded",
+                    limit = self.depth_limit,
+                    source = source.display().to_string()
+                )
+                .to_string(),
+            );
             return;
         }
         let mut current: Option<ExternalHost> = None;

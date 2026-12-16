@@ -22,6 +22,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
+use rust_i18n::t;
 use std::collections::{BTreeMap, HashSet};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::os::unix::net::UnixStream;
@@ -74,7 +75,7 @@ impl BridgeClient {
                 }
             }
         }
-        Err(format!("bridge 未就绪: {last_err}"))
+        Err(t!("panel.bridge.not_ready", error = last_err).to_string())
     }
 
     fn call(
@@ -93,22 +94,22 @@ impl BridgeClient {
             let reader = self
                 .reader
                 .as_mut()
-                .ok_or_else(|| "bridge not connected".to_string())?;
+                .ok_or_else(|| t!("panel.bridge.not_connected").to_string())?;
             reader
                 .get_mut()
                 .write_all(line.as_bytes())
-                .map_err(|e| format!("bridge write failed: {e}"))?;
+                .map_err(|e| t!("panel.bridge.write_failed", error = e).to_string())?;
             reader
                 .get_mut()
                 .flush()
-                .map_err(|e| format!("bridge flush failed: {e}"))?;
+                .map_err(|e| t!("panel.bridge.flush_failed", error = e).to_string())?;
             for _ in 0..8 {
                 let mut resp_line = String::new();
                 let n = reader
                     .read_line(&mut resp_line)
-                    .map_err(|e| format!("bridge read failed: {e}"))?;
+                    .map_err(|e| t!("panel.bridge.read_failed", error = e).to_string())?;
                 if n == 0 {
-                    return Err("bridge 连接已关闭".to_string());
+                    return Err(t!("panel.bridge.connection_closed").to_string());
                 }
                 let parsed: serde_json::Value = match serde_json::from_str(resp_line.trim()) {
                     Ok(v) => v,
@@ -123,19 +124,79 @@ impl BridgeClient {
                         .cloned()
                         .unwrap_or(serde_json::Value::Null));
                 }
+                if let Some(code) = parsed.get("error_code").and_then(|v| v.as_str()) {
+                    let params = parsed
+                        .get("error_params")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null);
+                    return Err(localize_bridge_error(code, &params));
+                }
                 let err = parsed
                     .get("error")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("bridge request failed")
-                    .to_string();
-                return Err(err);
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| t!("panel.bridge.request_failed").to_string());
+                return Err(localize_bridge_error(&err, &serde_json::Value::Null));
             }
-            Err("bridge response id mismatch".to_string())
+            Err(t!("panel.bridge.id_mismatch").to_string())
         })();
         if result.is_err() {
             self.reader = None;
         }
         result
+    }
+}
+
+fn localize_bridge_error(code: &str, params: &serde_json::Value) -> String {
+    let param = |name: &str| {
+        params
+            .get(name)
+            .map(|v| match v {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            })
+            .unwrap_or_default()
+    };
+    match code {
+        "err.alias_required" => t!("bridge.error.alias_required").to_string(),
+        "err.invalid_layout" => {
+            t!("bridge.error.invalid_layout", layout = param("layout")).to_string()
+        }
+        "err.create_session_failed" => t!("bridge.error.create_session_failed").to_string(),
+        "err.create_ssh_session_failed" => t!("bridge.error.create_ssh_session_failed").to_string(),
+        "err.session_not_found" => {
+            t!("bridge.error.session_not_found", session = param("session")).to_string()
+        }
+        "err.new_window_failed" => t!("bridge.error.new_window_failed").to_string(),
+        "err.create_panel_failed" => t!("bridge.error.create_panel_failed").to_string(),
+        "err.method_required" => t!("bridge.error.method_required").to_string(),
+        "err.unknown_method" => {
+            t!("bridge.error.unknown_method", method = param("method")).to_string()
+        }
+        "bridge request timeout" | "bridge request timed out" => {
+            t!("panel.bridge.timeout").to_string()
+        }
+        other => other.to_string(),
+    }
+}
+
+fn localize_bridge_warning(code: &str, params: &serde_json::Value) -> String {
+    let param = |name: &str| {
+        params
+            .get(name)
+            .map(|v| match v {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            })
+            .unwrap_or_default()
+    };
+    match code {
+        "warn.remote_control_disabled" => t!(
+            "panel.bridge.remote_control_warning",
+            error = param("error")
+        )
+        .to_string(),
+        other => other.to_string(),
     }
 }
 
@@ -151,11 +212,11 @@ enum ViewKind {
 }
 
 impl ViewKind {
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            ViewKind::All => "All",
-            ViewKind::Favorites => "Favorites",
-            ViewKind::Recent => "Recent",
+            ViewKind::All => t!("panel.view.all").to_string(),
+            ViewKind::Favorites => t!("panel.view.favorites").to_string(),
+            ViewKind::Recent => t!("panel.view.recent").to_string(),
         }
     }
     fn next(self) -> Self {
@@ -175,11 +236,11 @@ enum SourceFilter {
 }
 
 impl SourceFilter {
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            SourceFilter::All => "全部",
-            SourceFilter::Managed => "受管",
-            SourceFilter::External => "外部",
+            SourceFilter::All => t!("panel.source.all").to_string(),
+            SourceFilter::Managed => t!("panel.source.managed").to_string(),
+            SourceFilter::External => t!("panel.source.external").to_string(),
         }
     }
     fn next(self) -> Self {
@@ -399,24 +460,24 @@ impl FormState {
         form_snapshot(self) != self.initial_snapshot
     }
 
-    fn field_label(idx: usize) -> &'static str {
+    fn field_label(idx: usize) -> String {
         match idx {
-            F_ALIAS => "别名 *",
-            F_HOSTNAME => "主机名 *",
-            F_USER => "用户名",
-            F_PORT => "端口",
-            F_IDENTITY => "私钥文件",
-            F_PROXY => "ProxyJump",
-            F_GROUP => "分组",
-            F_TAGS => "标签（逗号分隔）",
-            F_NOTES => "备注",
-            F_EXTRA => "额外 ssh 选项（分号分隔）",
-            F_FAVORITE => "收藏",
-            F_PASSWORD => "登录密码（存 keyring）",
-            F_PASSPHRASE => "私钥口令（存 keyring）",
-            F_CLEAR_PWD => "清除已保存密码",
-            F_CLEAR_PASS => "清除已保存口令",
-            _ => "",
+            F_ALIAS => t!("panel.form.alias").to_string(),
+            F_HOSTNAME => t!("panel.form.hostname").to_string(),
+            F_USER => t!("panel.form.user").to_string(),
+            F_PORT => t!("panel.form.port").to_string(),
+            F_IDENTITY => t!("panel.form.identity_file").to_string(),
+            F_PROXY => t!("panel.form.proxy_jump").to_string(),
+            F_GROUP => t!("panel.form.group").to_string(),
+            F_TAGS => t!("panel.form.tags").to_string(),
+            F_NOTES => t!("panel.form.notes").to_string(),
+            F_EXTRA => t!("panel.form.extra_options").to_string(),
+            F_FAVORITE => t!("panel.form.favorite").to_string(),
+            F_PASSWORD => t!("panel.form.password").to_string(),
+            F_PASSPHRASE => t!("panel.form.passphrase").to_string(),
+            F_CLEAR_PWD => t!("panel.form.clear_password").to_string(),
+            F_CLEAR_PASS => t!("panel.form.clear_passphrase").to_string(),
+            _ => String::new(),
         }
     }
 
@@ -591,7 +652,10 @@ impl App {
         // Check whether the bridge is alive; if not, keep the UI usable but short-lived.
         match app.bridge.call("ping", serde_json::json!({})) {
             Ok(_) => {}
-            Err(e) => app.toast(ToastLevel::Warn, format!("警告：Rex 桥接未就绪（{e}）")),
+            Err(e) => app.toast(
+                ToastLevel::Warn,
+                t!("panel.toast.bridge_not_ready_warning", error = e).to_string(),
+            ),
         }
         app
     }
@@ -637,13 +701,19 @@ impl App {
 
     fn scan_external_now(&mut self) {
         if self.settings.effective.auto_import_external {
-            self.toast(ToastLevel::Info, "自动导入已开启，外部主机已显示");
+            self.toast(
+                ToastLevel::Info,
+                t!("panel.toast.auto_import_prompt").to_string(),
+            );
             return;
         }
         self.manual_external_scan = true;
         self.refresh_data(None);
         let count = self.external_map.len();
-        self.toast(ToastLevel::Info, format!("已扫描外部主机 {count} 台"));
+        self.toast(
+            ToastLevel::Info,
+            t!("panel.toast.scanned_external", count = count).to_string(),
+        );
     }
 
     fn build_all_rows(&self) -> Vec<RowItem> {
@@ -857,15 +927,24 @@ impl App {
             return;
         }
         let Some(ext) = self.external_map.get(&row.alias).cloned() else {
-            self.toast(ToastLevel::Error, "外部主机已不存在");
+            self.toast(
+                ToastLevel::Error,
+                t!("panel.toast.external_missing").to_string(),
+            );
             return;
         };
         match service::copy_external_to_managed(&self.paths, &ext, None) {
             Ok(rec) => {
                 self.refresh_data(Some(&rec.id));
-                self.toast(ToastLevel::Ok, format!("已复制为受管主机：{}", rec.alias));
+                self.toast(
+                    ToastLevel::Ok,
+                    t!("panel.toast.copied_managed", alias = rec.alias).to_string(),
+                );
             }
-            Err(e) => self.toast(ToastLevel::Error, format!("复制失败：{e}")),
+            Err(e) => self.toast(
+                ToastLevel::Error,
+                t!("panel.toast.copy_failed", error = e).to_string(),
+            ),
         }
     }
 
@@ -874,7 +953,10 @@ impl App {
             return;
         };
         if !row.managed {
-            self.toast(ToastLevel::Warn, "外部主机为只读，请先按 c 复制为受管主机");
+            self.toast(
+                ToastLevel::Warn,
+                t!("panel.toast.external_readonly_copy").to_string(),
+            );
             return;
         }
         match service::get_host(&self.paths, &row.id) {
@@ -884,7 +966,10 @@ impl App {
                     self.keyring.available,
                 )));
             }
-            Ok(None) => self.toast(ToastLevel::Error, "主机不存在"),
+            Ok(None) => self.toast(
+                ToastLevel::Error,
+                t!("panel.toast.host_missing").to_string(),
+            ),
             Err(e) => self.toast(ToastLevel::Error, e),
         }
     }
@@ -894,7 +979,10 @@ impl App {
             return;
         };
         if !row.managed {
-            self.toast(ToastLevel::Warn, "外部主机为只读，不能删除");
+            self.toast(
+                ToastLevel::Warn,
+                t!("panel.toast.external_readonly_delete").to_string(),
+            );
             return;
         }
         self.modal = Some(Modal::DeleteConfirm {
@@ -911,7 +999,7 @@ impl App {
         if row.managed && !self.include_active {
             self.toast(
                 ToastLevel::Warn,
-                "Include 未生效：请在 ~/.ssh/config 顶部恢复 rex-ssh 受管 Include 后再连接",
+                t!("panel.toast.include_inactive").to_string(),
             );
             return;
         }
@@ -956,11 +1044,18 @@ impl App {
                     .and_then(|x| x.as_str())
                     .unwrap_or("")
                     .to_string();
-                let warning = v
-                    .get("warning")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string();
+                let warning = if let Some(code) = v.get("warning_code").and_then(|x| x.as_str()) {
+                    let params = v
+                        .get("warning_params")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null);
+                    localize_bridge_warning(code, &params)
+                } else {
+                    v.get("warning")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
                 let jumped = v.get("jumped").and_then(|x| x.as_bool()).unwrap_or(true);
                 if !session_id.is_empty() && !window_id.is_empty() {
                     let _ = service::record_connection(
@@ -975,22 +1070,35 @@ impl App {
                 self.refresh_data(Some(&host_id));
                 if warning.is_empty() {
                     if jumped {
-                        self.toast(ToastLevel::Ok, format!("已打开 {}", alias));
+                        self.toast(
+                            ToastLevel::Ok,
+                            t!("panel.toast.opened", alias = alias).to_string(),
+                        );
                     } else {
-                        self.toast(ToastLevel::Ok, format!("已在后台打开 {}（未跳转）", alias));
+                        self.toast(
+                            ToastLevel::Ok,
+                            t!("panel.toast.opened_background", alias = alias).to_string(),
+                        );
                     }
                 } else {
                     self.modal = Some(Modal::Message {
-                        title: "已打开连接，但未能切换 Rex 会话".into(),
-                        message: format!(
-                            "已为 {} 创建终端（会话 {}，窗口 {}）。\n\n{}",
-                            alias, session_id, window_id, warning
-                        ),
+                        title: t!("panel.toast.open_warning_title").to_string(),
+                        message: t!(
+                            "panel.toast.open_warning_message",
+                            alias = alias,
+                            session = session_id,
+                            window = window_id,
+                            warning = warning
+                        )
+                        .to_string(),
                         focus: 0,
                     });
                 }
             }
-            Err(e) => self.toast(ToastLevel::Error, format!("连接失败：{e}")),
+            Err(e) => self.toast(
+                ToastLevel::Error,
+                t!("panel.toast.connect_failed", error = e).to_string(),
+            ),
         }
     }
 
@@ -1012,7 +1120,10 @@ impl App {
             jump_on_open: None,
         };
         if let Err(e) = service::save_settings(&self.paths, &patch) {
-            self.toast(ToastLevel::Error, format!("保存布局设置失败：{e}"));
+            self.toast(
+                ToastLevel::Error,
+                t!("panel.toast.layout_save_failed", error = e).to_string(),
+            );
             return;
         }
         let params = serde_json::json!({"layout": new_layout, "ratio": ratio});
@@ -1032,7 +1143,10 @@ impl App {
                 };
                 let _ = service::save_settings(&self.paths, &restore);
                 let _ = self.refresh_settings();
-                self.toast(ToastLevel::Error, format!("切换布局失败：{e}"));
+                self.toast(
+                    ToastLevel::Error,
+                    t!("panel.toast.layout_switch_failed", error = e).to_string(),
+                );
             }
         }
     }
@@ -1069,7 +1183,7 @@ fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
             .port
             .trim()
             .parse()
-            .map_err(|_| "端口必须是 1-65535 的数字".to_string())?;
+            .map_err(|_| t!("panel.error.invalid_port").to_string())?;
         validation::validate_port(p)?;
         Some(p)
     };
@@ -1123,7 +1237,7 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
         || form.clear_password
         || form.clear_passphrase;
     if wants_secret && !form.keyring_available {
-        form.error = Some("此环境不支持保存密码（keyring 不可用）；请使用 ssh-agent 或私钥".into());
+        form.error = Some(t!("panel.toast.keyring_unsupported").to_string());
         return Some(Modal::Form(form));
     }
     let is_create = form.existing_id.is_none();
@@ -1156,12 +1270,12 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
             &CredentialKind::Password,
             &form.password,
         ) {
-            secret_error = Some(format!("密码保存失败：{e}"));
+            secret_error = Some(t!("panel.toast.password_save_failed", error = e).to_string());
         }
     } else if form.clear_password {
         if let Err(e) = service::clear_host_secret(&app.paths, &host_id, &CredentialKind::Password)
         {
-            secret_error = Some(format!("清除密码失败：{e}"));
+            secret_error = Some(t!("panel.toast.password_clear_failed", error = e).to_string());
         }
     }
     if !form.passphrase.is_empty() {
@@ -1171,24 +1285,27 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
             &CredentialKind::Passphrase,
             &form.passphrase,
         ) {
-            secret_error = Some(format!("私钥口令保存失败：{e}"));
+            secret_error = Some(t!("panel.toast.passphrase_save_failed", error = e).to_string());
         }
     } else if form.clear_passphrase {
         if let Err(e) =
             service::clear_host_secret(&app.paths, &host_id, &CredentialKind::Passphrase)
         {
-            secret_error = Some(format!("清除私钥口令失败：{e}"));
+            secret_error = Some(t!("panel.toast.passphrase_clear_failed", error = e).to_string());
         }
     }
     app.refresh_data(Some(&host_id));
     if let Some(e) = secret_error {
         return Some(Modal::Message {
-            title: "主机已保存，但凭据操作失败".into(),
+            title: t!("panel.toast.credentials_failed_title").to_string(),
             message: e,
             focus: 0,
         });
     }
-    app.toast(ToastLevel::Ok, format!("已保存 {}", alias));
+    app.toast(
+        ToastLevel::Ok,
+        t!("panel.toast.saved", alias = alias).to_string(),
+    );
     None
 }
 
@@ -1235,7 +1352,7 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         Ok(r) => r,
         Err(_) => {
             let mut s = state.clone();
-            s.error = Some("panel_ratio 必须是 0.05 到 0.90 之间的数字".into());
+            s.error = Some(t!("panel.error.ratio_range", min = 0.05, max = 0.90).to_string());
             return Some(Modal::Settings(s));
         }
     };
@@ -1278,12 +1395,12 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
             }
             Err(e) => {
                 let mut s = state.clone();
-                s.error = Some(format!("布局设置已保存，但切换失败：{e}"));
+                s.error = Some(t!("panel.toast.layout_save_switch_failed", error = e).to_string());
                 Some(Modal::Settings(s))
             }
         }
     } else {
-        app.toast(ToastLevel::Ok, "设置已保存");
+        app.toast(ToastLevel::Ok, t!("panel.toast.settings_saved").to_string());
         None
     }
 }
@@ -1318,12 +1435,12 @@ fn reset_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
             }
             Err(e) => {
                 let mut s = state.clone();
-                s.error = Some(format!("设置已重置，但切换布局失败：{e}"));
+                s.error = Some(t!("panel.toast.layout_reset_switch_failed", error = e).to_string());
                 Some(Modal::Settings(s))
             }
         }
     } else {
-        app.toast(ToastLevel::Ok, "已恢复默认设置");
+        app.toast(ToastLevel::Ok, t!("panel.toast.settings_reset").to_string());
         None
     }
 }
@@ -1338,12 +1455,12 @@ struct TermGuard {
 
 impl TermGuard {
     fn enter() -> Result<Self, String> {
-        enable_raw_mode().map_err(|e| format!("enable raw mode failed: {e}"))?;
+        enable_raw_mode().map_err(|e| t!("panel.error.raw_mode_failed", error = e).to_string())?;
         let mut guard = Self { active: true };
         let mut out = io::stdout();
         if let Err(e) = execute!(out, EnterAlternateScreen, EnableMouseCapture) {
             guard.restore();
-            return Err(format!("enter alternate screen failed: {e}"));
+            return Err(t!("panel.error.alternate_screen_failed", error = e).to_string());
         }
         Ok(guard)
     }
@@ -1439,7 +1556,7 @@ fn draw_button_flow(
     inner: Rect,
     y_start: u16,
     y_limit: u16,
-    buttons: &[(Btn, &str, bool, bool)],
+    buttons: &[(Btn, String, bool, bool)],
 ) {
     let mut x = inner.x;
     let mut y = y_start;
@@ -1447,7 +1564,7 @@ fn draw_button_flow(
         if y >= y_limit {
             break;
         }
-        let need_w = (UnicodeWidthStr::width(*label) as u16) + 2;
+        let need_w = (UnicodeWidthStr::width(label.as_str()) as u16) + 2;
         if x > inner.x && x + need_w > inner.x + inner.width {
             x = inner.x;
             y += 1;
@@ -1562,36 +1679,37 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(Span::styled(row.alias.clone(), title_style)));
     lines.push(Line::from(vec![
-        Span::styled("来源: ", label_style),
-        Span::raw(
-            if row.managed {
-                "受管主机"
-            } else {
-                "外部只读"
-            }
-            .to_string(),
-        ),
+        Span::styled(format!("{}: ", t!("panel.detail.source")), label_style),
+        Span::raw(if row.managed {
+            t!("panel.detail.managed").to_string()
+        } else {
+            t!("panel.detail.external_readonly").to_string()
+        }),
     ]));
     if !row.managed {
         lines.push(Line::from(vec![
-            Span::styled("配置文件: ", label_style),
+            Span::styled(format!("{}: ", t!("panel.detail.config_file")), label_style),
             Span::raw(row.source_label.clone()),
         ]));
     }
     lines.push(Line::from(vec![
-        Span::styled("目标: ", label_style),
+        Span::styled(format!("{}: ", t!("panel.detail.target")), label_style),
         Span::raw(row.target.clone()),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("主机名: ", label_style),
+        Span::styled(format!("{}: ", t!("panel.detail.hostname")), label_style),
         Span::raw(row.hostname.clone()),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("用户名: ", label_style),
-        Span::raw(row.user.clone().unwrap_or_else(|| "（默认）".into())),
+        Span::styled(format!("{}: ", t!("panel.detail.user")), label_style),
+        Span::raw(
+            row.user
+                .clone()
+                .unwrap_or_else(|| t!("panel.detail.default_user").to_string()),
+        ),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("端口: ", label_style),
+        Span::styled(format!("{}: ", t!("panel.detail.port")), label_style),
         Span::raw(
             row.port
                 .map(|p| p.to_string())
@@ -1599,75 +1717,82 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
         ),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("分组: ", label_style),
-        Span::raw(row.group.clone().unwrap_or_else(|| "未分组".into())),
+        Span::styled(format!("{}: ", t!("panel.detail.group")), label_style),
+        Span::raw(
+            row.group
+                .clone()
+                .unwrap_or_else(|| t!("panel.detail.ungrouped").to_string()),
+        ),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("标签: ", label_style),
+        Span::styled(format!("{}: ", t!("panel.detail.tags")), label_style),
         Span::raw(if row.tags.is_empty() {
-            "—".into()
+            "—".to_string()
         } else {
             row.tags.join(", ")
         }),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("收藏: ", label_style),
-        Span::raw(if row.favorite { "是" } else { "否" }.to_string()),
+        Span::styled(format!("{}: ", t!("panel.detail.favorite")), label_style),
+        Span::raw(if row.favorite {
+            t!("panel.detail.yes").to_string()
+        } else {
+            t!("panel.detail.no").to_string()
+        }),
     ]));
     if row.managed {
         if let Some(h) = app.hosts_map.get(&row.id) {
             lines.push(Line::from(vec![
-                Span::styled("私钥文件: ", label_style),
+                Span::styled(
+                    format!("{}: ", t!("panel.detail.identity_file")),
+                    label_style,
+                ),
                 Span::raw(h.identity_file.clone().unwrap_or_else(|| "—".into())),
             ]));
             lines.push(Line::from(vec![
-                Span::styled("ProxyJump: ", label_style),
+                Span::styled(format!("{}: ", t!("panel.detail.proxy_jump")), label_style),
                 Span::raw(h.proxy_jump.clone().unwrap_or_else(|| "—".into())),
             ]));
             if !h.extra_options.is_empty() {
                 lines.push(Line::from(vec![
-                    Span::styled("额外选项: ", label_style),
+                    Span::styled(
+                        format!("{}: ", t!("panel.detail.extra_options")),
+                        label_style,
+                    ),
                     Span::raw(h.extra_options.join("; ")),
                 ]));
             }
             if !h.notes.is_empty() {
                 lines.push(Line::from(vec![
-                    Span::styled("备注: ", label_style),
+                    Span::styled(format!("{}: ", t!("panel.detail.notes")), label_style),
                     Span::raw(h.notes.clone()),
                 ]));
             }
         }
         lines.push(Line::from(vec![
-            Span::styled("登录密码: ", label_style),
-            Span::raw(
-                if row.credentials.password_saved {
-                    "已保存在 keyring"
-                } else {
-                    "未保存"
-                }
-                .to_string(),
-            ),
+            Span::styled(format!("{}: ", t!("panel.detail.password")), label_style),
+            Span::raw(if row.credentials.password_saved {
+                t!("panel.detail.saved_in_keyring").to_string()
+            } else {
+                t!("panel.detail.not_saved").to_string()
+            }),
         ]));
         lines.push(Line::from(vec![
-            Span::styled("私钥口令: ", label_style),
-            Span::raw(
-                if row.credentials.passphrase_saved {
-                    "已保存在 keyring"
-                } else {
-                    "未保存"
-                }
-                .to_string(),
-            ),
+            Span::styled(format!("{}: ", t!("panel.detail.passphrase")), label_style),
+            Span::raw(if row.credentials.passphrase_saved {
+                t!("panel.detail.saved_in_keyring").to_string()
+            } else {
+                t!("panel.detail.not_saved").to_string()
+            }),
         ]));
         lines.push(Line::from(vec![
-            Span::styled("Keyring: ", label_style),
+            Span::styled(format!("{}: ", t!("panel.detail.keyring")), label_style),
             Span::styled(
                 if app.keyring.available {
-                    "可用"
+                    t!("panel.detail.available").to_string()
                 } else {
-                    "不可用（不能保存密码）"
-                }
-                .to_string(),
+                    t!("panel.detail.unavailable").to_string()
+                },
                 Style::default().fg(if app.keyring.available {
                     Color::Green
                 } else {
@@ -1679,24 +1804,31 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
     match &row.recent {
         Some(rec) => {
             lines.push(Line::from(Span::styled(
-                "最近连接".to_string(),
+                t!("panel.detail.recent").to_string(),
                 label_style,
             )));
-            lines.push(Line::from(format!("  时间: {}", rec.connected_at)));
             lines.push(Line::from(format!(
-                "  位置: {} / {} / {}",
-                rec.server_endpoint, rec.session_id, rec.window_id
+                "  {}: {}",
+                t!("panel.detail.time"),
+                rec.connected_at
+            )));
+            lines.push(Line::from(format!(
+                "  {}: {} / {} / {}",
+                t!("panel.detail.location"),
+                rec.server_endpoint,
+                rec.session_id,
+                rec.window_id
             )));
         }
         None => {
             lines.push(Line::from(Span::styled(
-                "最近连接: —".to_string(),
+                format!("{}: —", t!("panel.detail.recent")),
                 label_style,
             )));
         }
     }
     lines.push(Line::from(Span::styled(
-        "Enter 连接 · Esc 关闭".to_string(),
+        t!("panel.detail.footer").to_string(),
         Style::default().fg(Color::DarkGray),
     )));
     lines
@@ -1710,9 +1842,9 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(if is_sidecar { Color::Blue } else { Color::Cyan }))
         .title(if is_sidecar {
-            " rex-ssh "
+            t!("panel.title").to_string()
         } else {
-            " rex-ssh (overlay) "
+            t!("panel.title_overlay").to_string()
         });
     let inner = border.inner(area);
     if inner.width == 0 || inner.height == 0 {
@@ -1745,7 +1877,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             inner.x,
             y,
             right_x,
-            "All",
+            &t!("panel.view.all"),
             Btn::ViewAll,
             app.view == ViewKind::All,
             false,
@@ -1756,7 +1888,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             x,
             y,
             right_x,
-            "Favorites",
+            &t!("panel.view.favorites"),
             Btn::ViewFav,
             app.view == ViewKind::Favorites,
             false,
@@ -1767,7 +1899,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             x,
             y,
             right_x,
-            "Recent",
+            &t!("panel.view.recent"),
             Btn::ViewRecent,
             app.view == ViewKind::Recent,
             false,
@@ -1789,8 +1921,8 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     if y < inner.y + top_h {
         let mut x = inner.x;
         let glabel = match &app.group_filter {
-            Some(g) => format!("分组: {}", truncate_width(g, 16)),
-            None => "分组: 全部".to_string(),
+            Some(g) => format!("{}: {}", t!("panel.detail.group"), truncate_width(g, 16)),
+            None => format!("{}: {}", t!("panel.detail.group"), t!("panel.source.all")),
         };
         let gbtn = draw_button(
             f,
@@ -1804,7 +1936,11 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             app.groups.is_empty(),
         );
         x = gbtn;
-        let slabel = format!("来源: {}", app.source_filter.label());
+        let slabel = format!(
+            "{}: {}",
+            t!("panel.detail.source"),
+            app.source_filter.label()
+        );
         draw_button(
             f,
             app,
@@ -1827,10 +1963,11 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             Style::default().fg(Color::White)
         };
         let text = if app.search.is_empty() && !app.search_mode {
-            " / 搜索: alias / hostname / 标签 / 备注".to_string()
+            t!("panel.main.search_placeholder").to_string()
         } else {
             format!(
-                " / 搜索: {}{}",
+                " / {}: {}{}",
+                t!("panel.main.search_label"),
                 app.search,
                 if app.search_mode { "▏" } else { "" }
             )
@@ -1848,7 +1985,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             let rect = Rect::new(inner.x, y, inner.width, 1);
             f.render_widget(
                 Paragraph::new(truncate_width(
-                    " ⚠ ~/.ssh/config Include 未生效，受管主机连接已禁用",
+                    &t!("panel.main.include_warning"),
                     inner.width as usize,
                 ))
                 .style(Style::default().fg(Color::Black).bg(Color::Yellow)),
@@ -1859,7 +1996,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             let rect = Rect::new(inner.x, y, inner.width, 1);
             f.render_widget(
                 Paragraph::new(truncate_width(
-                    " ⚠ 此环境不支持保存密码（keyring 不可用）",
+                    &t!("panel.main.keyring_warning"),
                     inner.width as usize,
                 ))
                 .style(Style::default().fg(Color::Black).bg(Color::Yellow)),
@@ -1888,15 +2025,35 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
 
     // Bottom button rows
     let buttons = [
-        (Btn::Connect, "Connect", false, false),
-        (Btn::New, "New", false, false),
-        (Btn::Edit, "Edit", false, false),
-        (Btn::Copy, "Copy", false, false),
-        (Btn::Delete, "Delete", false, false),
-        (Btn::Layout, "Layout", false, false),
-        (Btn::Settings, "Settings", false, false),
-        (Btn::Help, "?", false, false),
-        (Btn::Close, "Close", false, false),
+        (
+            Btn::Connect,
+            t!("panel.main.connect").to_string(),
+            false,
+            false,
+        ),
+        (Btn::New, t!("panel.main.new").to_string(), false, false),
+        (Btn::Edit, t!("panel.main.edit").to_string(), false, false),
+        (Btn::Copy, t!("panel.main.copy").to_string(), false, false),
+        (
+            Btn::Delete,
+            t!("panel.main.delete").to_string(),
+            false,
+            false,
+        ),
+        (
+            Btn::Layout,
+            t!("panel.main.layout").to_string(),
+            false,
+            false,
+        ),
+        (
+            Btn::Settings,
+            t!("panel.main.settings").to_string(),
+            false,
+            false,
+        ),
+        (Btn::Help, t!("panel.main.help").to_string(), false, false),
+        (Btn::Close, t!("panel.main.close").to_string(), false, false),
     ];
     let btn_area = Rect::new(inner.x, bottom_y, inner.width, bottom_h);
     draw_button_flow(f, app, btn_area, bottom_y, inner.y + inner.height, &buttons);
@@ -1907,7 +2064,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::DarkGray))
-        .title(format!(" 主机 ({}) ", app.rows.len()));
+        .title(t!("panel.list.title", count = app.rows.len()).to_string());
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
@@ -1918,9 +2075,9 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
             && app.group_filter.is_none()
             && app.source_filter == SourceFilter::All
         {
-            "还没有主机。\n按 n 新建 SSH 连接，符合配置的主机也会显示在这里。"
+            t!("panel.list.empty").to_string()
         } else {
-            "没有匹配的主机。\n按 Esc 退出搜索或按 g / x 调整筛选。"
+            t!("panel.list.no_match").to_string()
         };
         let p = Paragraph::new(msg)
             .style(Style::default().fg(Color::Gray))
@@ -1974,7 +2131,7 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::DarkGray))
-        .title(" 详情 ");
+        .title(t!("panel.detail.title").to_string());
     let inner = block.inner(area);
     f.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
@@ -1982,7 +2139,8 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let Some(row) = app.selected_row_cloned() else {
         f.render_widget(
-            Paragraph::new("未选择主机").style(Style::default().fg(Color::Gray)),
+            Paragraph::new(t!("panel.detail.empty").to_string())
+                .style(Style::default().fg(Color::Gray)),
             inner,
         );
         return;
@@ -2030,16 +2188,55 @@ fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     };
     match modal {
         Modal::Help => draw_help_modal(f, app, full_area),
-        Modal::Message { title, message, .. } => draw_message_modal(f, app, full_area, &title, &message),
-        Modal::DeleteConfirm { alias, focus, .. } => {
-            draw_confirm_modal(f, app, full_area, "删除主机", &format!("确定删除受管主机 {alias} 吗？\n将同时移除受管 ssh 配置、metadata 和 keyring 凭据；已打开的会话不会被强制关闭。"), &[("Cancel", Btn::DeleteCancel), ("Delete", Btn::DeleteConfirm)], focus)
+        Modal::Message { title, message, .. } => {
+            draw_message_modal(f, app, full_area, &title, &message)
         }
-        Modal::Conflict { alias, focus, .. } => {
-            draw_confirm_modal(f, app, full_area, "别名冲突", &format!("别名 {alias} 已被使用。\n请修改别名，或复制为带后缀的新主机。"), &[("Cancel", Btn::ConflictBack), ("修改别名", Btn::ConflictRename), ("复制后缀", Btn::ConflictCopy)], focus)
-        }
-        Modal::DirtyConfirm { focus, .. } => {
-            draw_confirm_modal(f, app, full_area, "放弃未保存修改", "表单有未保存的修改，确定放弃吗？", &[("Cancel", Btn::DirtyCancel), ("Discard", Btn::DirtyDiscard)], focus)
-        }
+        Modal::DeleteConfirm { alias, focus, .. } => draw_confirm_modal(
+            f,
+            app,
+            full_area,
+            &t!("panel.modal.delete_title"),
+            &t!("panel.modal.delete_message", alias = alias),
+            &[
+                (t!("panel.modal.delete_cancel").as_ref(), Btn::DeleteCancel),
+                (
+                    t!("panel.modal.delete_confirm").as_ref(),
+                    Btn::DeleteConfirm,
+                ),
+            ],
+            focus,
+        ),
+        Modal::Conflict { alias, focus, .. } => draw_confirm_modal(
+            f,
+            app,
+            full_area,
+            &t!("panel.modal.conflict_title"),
+            &t!("panel.modal.conflict_message", alias = alias),
+            &[
+                (
+                    t!("panel.modal.conflict_cancel").as_ref(),
+                    Btn::ConflictBack,
+                ),
+                (
+                    t!("panel.modal.conflict_rename").as_ref(),
+                    Btn::ConflictRename,
+                ),
+                (t!("panel.modal.conflict_copy").as_ref(), Btn::ConflictCopy),
+            ],
+            focus,
+        ),
+        Modal::DirtyConfirm { focus, .. } => draw_confirm_modal(
+            f,
+            app,
+            full_area,
+            &t!("panel.modal.dirty_title"),
+            &t!("panel.modal.dirty_message"),
+            &[
+                (t!("panel.modal.dirty_cancel").as_ref(), Btn::DirtyCancel),
+                (t!("panel.modal.dirty_discard").as_ref(), Btn::DirtyDiscard),
+            ],
+            focus,
+        ),
         Modal::Form(form) => draw_form_modal(f, app, full_area, &form),
         Modal::Settings(state) => draw_settings_modal(f, app, full_area, &state),
     }
@@ -2102,7 +2299,7 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
         inner.x,
         y,
         inner.x + inner.width,
-        "OK",
+        &t!("panel.modal.message_ok"),
         Btn::MessageOk,
         true,
         false,
@@ -2112,9 +2309,9 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
 fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     let area = centered_rect(72, 72, full_area);
     f.render_widget(Clear, area);
-    let (block, inner) = modal_block("帮助", area);
+    let (block, inner) = modal_block(&t!("panel.modal.help_title"), area);
     f.render_widget(block, area);
-    let text = "快捷键\n  j / k / ↑ / ↓    选择主机\n  Enter             连接（每次新建，遵循 open_mode / jump_on_open）\n  /                 搜索\n  n                 新建主机\n  i                 手动扫描一次外部 ~/.ssh/config 主机\n  e                 编辑受管主机\n  d                 删除受管主机\n  c                 将外部主机复制为受管主机\n  g                 切换分组筛选\n  x                 切换来源筛选\n  v                 切换 All / Favorites / Recent\n  s                 设置\n  l                 切换 sidecar / overlay 布局\n  ?                 本帮助\n  Esc               关闭面板（弹窗中为取消/关闭）\n\n鼠标\n  单击选择 · 双击连接 · 滚轮滚动列表 · 点击按钮\n\nEnter 每次新建连接；外部 ssh config 主机默认不自动导入，可按 i 手动扫描或到设置开启。";
+    let text = t!("panel.modal.help_body").to_string();
     let msg_h = inner.height.saturating_sub(2);
     f.render_widget(
         Paragraph::new(text)
@@ -2129,7 +2326,7 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
         inner.x,
         y,
         inner.x + inner.width,
-        "Close",
+        &t!("panel.modal.help_close"),
         Btn::HelpClose,
         true,
         false,
@@ -2140,11 +2337,11 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let area = centered_rect(86, 88, full_area);
     f.render_widget(Clear, area);
     let title = if form.existing_id.is_some() {
-        "编辑 SSH 主机"
+        t!("panel.modal.form_title_edit")
     } else {
-        "新建 SSH 主机"
+        t!("panel.modal.form_title_new")
     };
-    let (block, inner) = modal_block(title, area);
+    let (block, inner) = modal_block(&title, area);
     f.render_widget(block, area);
     if inner.height < 6 || inner.width < 20 {
         return;
@@ -2175,51 +2372,57 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             F_FAVORITE => format!(
                 "[{}] {}",
                 if form.favorite { "x" } else { " " },
-                if form.favorite { "收藏" } else { "未收藏" }
+                if form.favorite {
+                    t!("panel.form.favorite_yes")
+                } else {
+                    t!("panel.form.favorite_no")
+                }
             ),
             F_CLEAR_PWD => format!(
-                "[{}] 清除已保存密码（当前：{}）",
+                "[{}] {} ({})",
                 if form.clear_password { "x" } else { " " },
+                t!("panel.form.clear_password"),
                 if form.credentials_initial.password_saved {
-                    "已保存"
+                    t!("panel.form.saved")
                 } else {
-                    "未保存"
+                    t!("panel.form.not_saved")
                 }
             ),
             F_CLEAR_PASS => format!(
-                "[{}] 清除已保存口令（当前：{}）",
+                "[{}] {} ({})",
                 if form.clear_passphrase { "x" } else { " " },
+                t!("panel.form.clear_passphrase"),
                 if form.credentials_initial.passphrase_saved {
-                    "已保存"
+                    t!("panel.form.saved")
                 } else {
-                    "未保存"
+                    t!("panel.form.not_saved")
                 }
             ),
             F_PASSWORD => {
                 let saved = if form.credentials_initial.password_saved {
-                    "已保存"
+                    t!("panel.form.saved")
                 } else {
-                    "未保存"
+                    t!("panel.form.not_saved")
                 };
                 let typed = if form.password.is_empty() {
                     String::new()
                 } else {
                     format!(" {}", "*".repeat(form.password.chars().count()))
                 };
-                format!("{}{}（输入新值则替换）", saved, typed)
+                t!("panel.form.saved_with_value", saved = saved, typed = typed).to_string()
             }
             F_PASSPHRASE => {
                 let saved = if form.credentials_initial.passphrase_saved {
-                    "已保存"
+                    t!("panel.form.saved")
                 } else {
-                    "未保存"
+                    t!("panel.form.not_saved")
                 };
                 let typed = if form.passphrase.is_empty() {
                     String::new()
                 } else {
                     format!(" {}", "*".repeat(form.passphrase.chars().count()))
                 };
-                format!("{}{}（输入新值则替换）", saved, typed)
+                t!("panel.form.saved_with_value", saved = saved, typed = typed).to_string()
             }
             F_EXTRA => {
                 if form.extra_options.is_empty() {
@@ -2256,7 +2459,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     if let Some(err) = &form.error {
         f.render_widget(
             Paragraph::new(truncate_width(
-                &format!("错误：{err}"),
+                &t!("panel.form.error", error = err),
                 inner.width as usize,
             ))
             .style(Style::default().fg(Color::White).bg(Color::Red)),
@@ -2271,11 +2474,15 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             Style::default().fg(Color::Red)
         };
         let first = format!(
-            "{} {}（{} ms）{}",
+            "{} {} ({} ms){}",
             if result.ok { "✓" } else { "✗" },
             result.summary,
             result.elapsed_ms,
-            if result.timed_out { " 超时" } else { "" }
+            if result.timed_out {
+                format!(" {}", t!("panel.form.timeout"))
+            } else {
+                String::new()
+            }
         );
         let detail = if result.detail.trim().is_empty() {
             "".to_string()
@@ -2297,7 +2504,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     if !form.keyring_available {
         f.render_widget(
             Paragraph::new(truncate_width(
-                "提示：keyring 不可用，无法保存密码；可使用 ssh-agent 或私钥。",
+                &t!("panel.form.keyring_hint"),
                 inner.width as usize,
             ))
             .style(Style::default().fg(Color::Yellow)),
@@ -2306,18 +2513,28 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     }
     let btn_y = inner.y + inner.height.saturating_sub(button_rows);
     let buttons = [
-        (Btn::FormSave, "Save", form.focus == BTN_SAVE, false),
+        (
+            Btn::FormSave,
+            t!("panel.modal.form_save").to_string(),
+            form.focus == BTN_SAVE,
+            false,
+        ),
         (
             Btn::FormTest,
             if form.testing {
-                "Testing..."
+                t!("panel.modal.form_testing").to_string()
             } else {
-                "Test Connection"
+                t!("panel.modal.form_test").to_string()
             },
             form.focus == BTN_TEST,
             form.testing || app.test_rx.is_some(),
         ),
-        (Btn::FormCancel, "Cancel", form.focus == BTN_CANCEL, false),
+        (
+            Btn::FormCancel,
+            t!("panel.modal.form_cancel").to_string(),
+            form.focus == BTN_CANCEL,
+            false,
+        ),
     ];
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
 
@@ -2333,44 +2550,51 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
 fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &SettingsState) {
     let area = centered_rect(72, 66, full_area);
     f.render_widget(Clear, area);
-    let (block, inner) = modal_block("设置", area);
+    let (block, inner) = modal_block(&t!("panel.settings.title"), area);
     f.render_widget(block, area);
     if inner.height < 5 || inner.width < 20 {
         return;
     }
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut field_rows: Vec<(usize, u16)> = Vec::new();
+    let toggle_hint = t!("panel.settings.toggle_hint").to_string();
     let fields = [
         (
             S_LAYOUT,
             "panel_layout",
-            format!("[{}]  Enter/←→ 切换", state.panel_layout),
+            format!("[{}]  {}", state.panel_layout, toggle_hint),
         ),
         (S_RATIO, "panel_ratio", state.panel_ratio.clone()),
         (
             S_OPEN_MODE,
             "open_mode",
-            format!("[{}]  Enter/←→ 切换", state.open_mode),
+            format!("[{}]  {}", state.open_mode, toggle_hint),
         ),
         (S_TAB_SESSION, "tab_session", state.tab_session.clone()),
         (
             S_AUTO_IMPORT,
             "auto_import_external",
             format!(
-                "[{}]  Enter/←→ 切换",
+                "[{}]  {}",
                 if state.auto_import_external {
-                    "开"
+                    t!("panel.settings.on")
                 } else {
-                    "关"
-                }
+                    t!("panel.settings.off")
+                },
+                toggle_hint
             ),
         ),
         (
             S_JUMP_ON_OPEN,
             "jump_on_open",
             format!(
-                "[{}]  Enter/←→ 切换",
-                if state.jump_on_open { "开" } else { "关" }
+                "[{}]  {}",
+                if state.jump_on_open {
+                    t!("panel.settings.on")
+                } else {
+                    t!("panel.settings.off")
+                },
+                toggle_hint
             ),
         ),
     ];
@@ -2396,22 +2620,22 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             },
         ));
         spans.push(Span::styled(
-            format!("  来源: {source}"),
+            format!("  {}: {source}", t!("panel.detail.source")),
             Style::default().fg(Color::DarkGray),
         ));
         field_rows.push((idx, lines.len() as u16));
         lines.push(Line::from(spans));
     }
     lines.push(Line::from(Span::styled(
-        "tab 模式: current | ssh | <自定义 label>；panel_ratio 范围 0.05-0.90。",
+        t!("panel.settings.layout_hint", min = "0.05", max = "0.90").to_string(),
         Style::default().fg(Color::Gray),
     )));
     lines.push(Line::from(Span::styled(
-        "Session 模式隐藏页签会话；auto_import_external 默认关，jump_on_open 默认开。",
+        t!("panel.settings.mode_hint").to_string(),
         Style::default().fg(Color::Gray),
     )));
     lines.push(Line::from(Span::styled(
-        "保存写 settings.json 并优先于 setup 参数；Reset 清除 settings.json。",
+        t!("panel.settings.save_hint").to_string(),
         Style::default().fg(Color::Gray),
     )));
     let fields_h = inner.height.saturating_sub(3);
@@ -2423,7 +2647,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     if let Some(err) = &state.error {
         f.render_widget(
             Paragraph::new(truncate_width(
-                &format!("错误：{err}"),
+                &t!("panel.settings.error", error = err),
                 inner.width as usize,
             ))
             .style(Style::default().fg(Color::White).bg(Color::Red)),
@@ -2432,16 +2656,21 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         y += 1;
     }
     let buttons = [
-        (Btn::SettingsSave, "Save", state.focus == S_BTN_SAVE, false),
+        (
+            Btn::SettingsSave,
+            t!("panel.modal.settings_save").to_string(),
+            state.focus == S_BTN_SAVE,
+            false,
+        ),
         (
             Btn::SettingsReset,
-            "Reset",
+            t!("panel.modal.settings_reset").to_string(),
             state.focus == S_BTN_RESET,
             false,
         ),
         (
             Btn::SettingsCancel,
-            "Cancel",
+            t!("panel.modal.settings_cancel").to_string(),
             state.focus == S_BTN_CANCEL,
             false,
         ),
@@ -2817,7 +3046,8 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
                 KeyCode::Enter => match focus {
                     0 | 1 => {
                         form.focus = F_ALIAS;
-                        form.error = Some(format!("别名 {alias} 冲突，请修改别名"));
+                        form.error =
+                            Some(t!("panel.error.alias_conflict", alias = alias).to_string());
                         Some(Modal::Form(form))
                     }
                     2 => {
@@ -2879,13 +3109,19 @@ fn delete_confirmed(app: &mut App, host_id: &str, alias: &str) {
     match service::delete_host(&app.paths, host_id) {
         Ok(Some(_)) => {
             app.refresh_data(None);
-            app.toast(ToastLevel::Ok, format!("已删除 {alias}"));
+            app.toast(
+                ToastLevel::Ok,
+                t!("panel.toast.deleted", alias = alias).to_string(),
+            );
         }
         Ok(None) => {
             app.refresh_data(None);
-            app.toast(ToastLevel::Info, "主机已不存在");
+            app.toast(ToastLevel::Info, t!("panel.toast.host_missing").to_string());
         }
-        Err(e) => app.toast(ToastLevel::Error, format!("删除失败：{e}")),
+        Err(e) => app.toast(
+            ToastLevel::Error,
+            t!("panel.toast.delete_failed", error = e).to_string(),
+        ),
     }
 }
 
@@ -2912,7 +3148,7 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
             }
             Btn::ConflictRename => {
                 form.focus = F_ALIAS;
-                form.error = Some(format!("别名 {alias} 冲突，请修改别名"));
+                form.error = Some(t!("panel.error.alias_conflict", alias = alias).to_string());
                 Some(Modal::Form(form))
             }
             Btn::ConflictCopy => {
@@ -3255,9 +3491,9 @@ fn drain_test_result(app: &mut App) {
         Ok(result) => {
             app.test_rx = None;
             let title = if result.ok {
-                "Test Connection 成功"
+                t!("panel.toast.test_success_title").to_string()
             } else {
-                "Test Connection 失败"
+                t!("panel.toast.test_failure_title").to_string()
             };
             let mut handled = false;
             if let Some(Modal::Form(form)) = &mut app.modal {
@@ -3272,7 +3508,13 @@ fn drain_test_result(app: &mut App) {
                     } else {
                         ToastLevel::Error
                     },
-                    format!("{title}：{}（{} ms）", result.summary, result.elapsed_ms),
+                    t!(
+                        "panel.toast.test_result_toast",
+                        title = title,
+                        summary = result.summary,
+                        ms = result.elapsed_ms
+                    )
+                    .to_string(),
                 );
             }
         }
@@ -3282,7 +3524,10 @@ fn drain_test_result(app: &mut App) {
             if let Some(Modal::Form(form)) = &mut app.modal {
                 form.testing = false;
             }
-            app.toast(ToastLevel::Error, "Test Connection 工作线程异常结束");
+            app.toast(
+                ToastLevel::Error,
+                t!("panel.toast.test_worker_crashed").to_string(),
+            );
         }
     }
 }
@@ -3299,7 +3544,7 @@ fn restore_terminal_best_effort() {
 
 pub fn run_panel(socket: &str, label: &str) -> i32 {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        eprintln!("rex-ssh panel must run in a terminal");
+        eprintln!("{}", t!("panel.error.terminal_required"));
         return 2;
     }
     STOP_FLAG.store(false, Ordering::SeqCst);
@@ -3335,7 +3580,7 @@ pub fn run_panel(socket: &str, label: &str) -> i32 {
     let mut terminal = match Terminal::new(backend) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("create terminal failed: {e}");
+            eprintln!("{}", t!("panel.error.create_terminal_failed", error = e));
             guard.restore();
             return 1;
         }
@@ -3361,7 +3606,7 @@ pub fn run_panel(socket: &str, label: &str) -> i32 {
             }
             draw_toast(f, &mut app, area);
         }) {
-            eprintln!("draw error: {e}");
+            eprintln!("{}", t!("panel.error.draw_failed", error = e));
             break;
         }
         let timeout = Duration::from_millis(50);
@@ -3812,5 +4057,24 @@ mod tests {
         assert_eq!(app.settings.effective.panel_ratio, 0.30);
         let saved = storage::load_settings_patch(&app.paths).unwrap();
         assert_eq!(saved, SettingsPatch::default());
+    }
+
+    #[test]
+    fn bridge_error_and_warning_localize() {
+        let params = serde_json::json!({"session": "ssh"});
+        assert_eq!(
+            localize_bridge_error("err.session_not_found", &params),
+            "session not found: ssh"
+        );
+        assert_eq!(
+            localize_bridge_error("err.unknown_method", &serde_json::json!({"method": "x"})),
+            "unknown method: x"
+        );
+        let warning = localize_bridge_warning(
+            "warn.remote_control_disabled",
+            &serde_json::json!({"error": "denied"}),
+        );
+        assert!(warning.contains("Remote Control"), "{warning}");
+        assert!(warning.contains("denied"), "{warning}");
     }
 }

@@ -1,4 +1,5 @@
 use crate::keyring_store::{get_secret, CredentialKind, KeyringError};
+use rust_i18n::t;
 use std::io::{Read, Write};
 use zeroize::Zeroize;
 
@@ -143,30 +144,34 @@ where
     F: FnOnce(&CredentialKind) -> Result<Option<String>, KeyringError>,
 {
     if ctx.host_id.is_empty() {
-        return AskpassOutcome::Failed("REX_SSH_HOST_ID is not set".into());
+        return AskpassOutcome::Failed(t!("askpass.host_id_unset").to_string());
     }
     let Some(kind) = CredentialKind::prompt_kind(prompt) else {
-        return AskpassOutcome::NeedTtyFallback("unsupported or unmatched ssh prompt".into());
+        return AskpassOutcome::NeedTtyFallback(t!("askpass.unmatched_prompt").to_string());
     };
     if !prompt_matches(prompt, ctx, &kind) {
-        return AskpassOutcome::NeedTtyFallback(
-            "prompt does not match this connection's credentials".into(),
-        );
+        return AskpassOutcome::NeedTtyFallback(t!("askpass.prompt_mismatch").to_string());
     }
     if let Some(path) = &ctx.grant_file {
         let Some(expected_nonce) = ctx.nonce.as_deref().filter(|s| !s.is_empty()) else {
-            return AskpassOutcome::Failed("grant nonce is not set".into());
+            return AskpassOutcome::Failed(t!("askpass.grant_nonce_unset").to_string());
         };
         let raw = match std::fs::read_to_string(path) {
             Ok(v) => v,
-            Err(e) => return AskpassOutcome::Failed(format!("read secret grant failed: {e}")),
+            Err(e) => {
+                return AskpassOutcome::Failed(
+                    t!("askpass.grant_read_failed", error = e).to_string(),
+                )
+            }
         };
         let grant: serde_json::Value = match serde_json::from_str(&raw) {
             Ok(v) => v,
-            Err(e) => return AskpassOutcome::Failed(format!("invalid secret grant: {e}")),
+            Err(e) => {
+                return AskpassOutcome::Failed(t!("askpass.grant_invalid", error = e).to_string())
+            }
         };
         if grant.get("nonce").and_then(|v| v.as_str()) != Some(expected_nonce) {
-            return AskpassOutcome::Failed("secret grant nonce mismatch".into());
+            return AskpassOutcome::Failed(t!("askpass.grant_nonce_mismatch").to_string());
         }
         let field = match kind {
             CredentialKind::Password => "password",
@@ -183,8 +188,10 @@ where
     }
     match fetch(&kind) {
         Ok(Some(secret)) if !secret.is_empty() => AskpassOutcome::Secret(secret),
-        Ok(_) => AskpassOutcome::NeedTtyFallback("no saved credential".into()),
-        Err(e) => AskpassOutcome::NeedTtyFallback(format!("keyring unavailable: {e}")),
+        Ok(_) => AskpassOutcome::NeedTtyFallback(t!("askpass.no_saved_credential").to_string()),
+        Err(e) => AskpassOutcome::NeedTtyFallback(
+            t!("askpass.keyring_unavailable", error = e).to_string(),
+        ),
     }
 }
 
@@ -194,19 +201,19 @@ pub fn read_from_tty(prompt: &str) -> Result<String, String> {
         .read(true)
         .write(true)
         .open("/dev/tty")
-        .map_err(|e| format!("cannot open /dev/tty: {e}"))?;
+        .map_err(|e| t!("askpass.tty_open_failed", error = e).to_string())?;
     let fd = {
         use std::os::unix::io::AsRawFd;
         tty.as_raw_fd()
     };
     let mut original = unsafe { std::mem::zeroed::<libc::termios>() };
     if unsafe { libc::tcgetattr(fd, &mut original) } != 0 {
-        return Err("tcgetattr failed".into());
+        return Err(t!("askpass.tty_tcgetattr_failed").to_string());
     }
     let mut hidden = original;
     hidden.c_lflag &= !libc::ECHO;
     if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &hidden) } != 0 {
-        return Err("tcsetattr failed".into());
+        return Err(t!("askpass.tty_tcsetattr_failed").to_string());
     }
     let _ = tty.write_all(prompt.as_bytes());
     let _ = tty.flush();
@@ -223,7 +230,7 @@ pub fn read_from_tty(prompt: &str) -> Result<String, String> {
                     line.pop();
                 } else if byte[0] == 0x03 {
                     line.zeroize();
-                    break Err("cancelled".to_string());
+                    break Err(t!("askpass.cancelled").to_string());
                 } else {
                     line.push(byte[0]);
                 }
@@ -246,7 +253,7 @@ pub fn read_from_tty(prompt: &str) -> Result<String, String> {
     s = s.trim_end_matches(['\r', '\n']).to_string();
     if s.is_empty() {
         s.zeroize();
-        return Err("empty input".into());
+        return Err(t!("askpass.empty_input").to_string());
     }
     Ok(s)
 }
@@ -283,7 +290,7 @@ pub fn run_askpass_main(args: &[String]) -> i32 {
                     0
                 }
                 Err(_) => {
-                    eprintln!("rex-ssh-askpass: {reason}; tty fallback failed");
+                    eprintln!("{}", t!("askpass.tty_fallback_failed", reason = reason));
                     1
                 }
             }

@@ -1,42 +1,48 @@
+rust_i18n::i18n!("locales", fallback = "en-US");
+
 use rex_ssh::askpass::run_askpass_main;
 use rex_ssh::bridge_helper::run_bridge_helper;
 use rex_ssh::keyring_store;
 use rex_ssh::paths::Paths;
 use rex_ssh::service;
+use rust_i18n::t;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-fn usage() -> &'static str {
-    "rex-ssh 0.1.0 - SSH connection manager plugin for Rex\n\nUSAGE:\n  rex-ssh panel --socket <path> [--label rex-ssh]\n  rex-ssh init\n  rex-ssh uninit [--purge]\n  rex-ssh cleanup-keyring [--purge]\n  rex-ssh askpass <prompt>\n  rex-ssh bridge-helper <socket>\n  rex-ssh probe-bridge <socket>\n  rex-ssh test-connection <alias>\n  rex-ssh version\n"
+fn usage() -> String {
+    t!("cli.usage").to_string()
 }
 
 fn probe_bridge(socket: &str) -> i32 {
     let result = (|| -> Result<(), String> {
-        let mut stream = UnixStream::connect(socket).map_err(|e| format!("connect failed: {e}"))?;
+        let mut stream = UnixStream::connect(socket)
+            .map_err(|e| t!("cli.probe_connect_failed", error = e.to_string()).to_string())?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
         let req = serde_json::json!({"id": "probe", "method": "ping", "params": {}});
         stream
             .write_all(format!("{}\n", req).as_bytes())
-            .map_err(|e| format!("write failed: {e}"))?;
-        stream.flush().map_err(|e| format!("flush failed: {e}"))?;
+            .map_err(|e| t!("cli.probe_write_failed", error = e.to_string()).to_string())?;
+        stream
+            .flush()
+            .map_err(|e| t!("cli.probe_flush_failed", error = e.to_string()).to_string())?;
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         reader
             .read_line(&mut line)
-            .map_err(|e| format!("read failed: {e}"))?;
-        let v: serde_json::Value =
-            serde_json::from_str(line.trim()).map_err(|e| format!("invalid response: {e}"))?;
+            .map_err(|e| t!("cli.probe_read_failed", error = e.to_string()).to_string())?;
+        let v: serde_json::Value = serde_json::from_str(line.trim())
+            .map_err(|e| t!("cli.probe_invalid_response", error = e.to_string()).to_string())?;
         if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
             Ok(())
         } else {
-            Err(format!("bridge not ready: {}", line.trim()))
+            Err(t!("cli.probe_not_ready", response = line.trim()).to_string())
         }
     })();
     match result {
         Ok(()) => {
-            println!("ok");
+            println!("{}", t!("cli.probe_ok"));
             0
         }
         Err(e) => {
@@ -56,12 +62,14 @@ fn cleanup_keyring(purge: bool) -> Result<(), String> {
         }
     }
     if !failed.is_empty() {
-        let msg = format!("部分 keyring 条目无法删除: {}", failed.join("; "));
+        let msg = t!("cli.keyring_partial_failed", failed = failed.join("; ")).to_string();
         if purge {
-            return Err(format!(
-                "{msg}；已保留数据目录 {}",
-                paths.data_dir.display()
-            ));
+            return Err(t!(
+                "cli.keyring_partial_failed_purge",
+                message = msg,
+                data_dir = paths.data_dir.display().to_string()
+            )
+            .to_string());
         }
         return Err(msg);
     }
@@ -70,10 +78,12 @@ fn cleanup_keyring(purge: bool) -> Result<(), String> {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
-                return Err(format!(
-                    "删除数据目录 {} 失败: {e}",
-                    paths.data_dir.display()
-                ))
+                return Err(t!(
+                    "cli.data_dir_remove_failed",
+                    path = paths.data_dir.display().to_string(),
+                    error = e.to_string()
+                )
+                .to_string())
             }
         }
     }
@@ -95,7 +105,7 @@ fn test_connection_cli(alias: &str) -> i32 {
     };
     let host = hosts.hosts.values().find(|h| h.alias == alias).cloned();
     let Some(host) = host else {
-        eprintln!("host not found in managed hosts: {alias}");
+        eprintln!("{}", t!("cli.host_not_found", alias = alias));
         return 1;
     };
     let result = rex_ssh::ssh::test_connection(&paths, &host, Duration::from_secs(10));
@@ -111,6 +121,7 @@ fn test_connection_cli(alias: &str) -> i32 {
 }
 
 fn main() {
+    rex_ssh::i18n::init_locale();
     let args: Vec<String> = std::env::args().collect();
     let arg0 = args.first().cloned().unwrap_or_default();
     let invoked_as_askpass = std::path::Path::new(&arg0)
@@ -145,7 +156,7 @@ fn main() {
             match socket {
                 Some(s) => rex_ssh::panel::run_panel(&s, &label),
                 None => {
-                    eprintln!("panel: --socket is required");
+                    eprintln!("{}", t!("cli.panel_socket_required"));
                     2
                 }
             }
@@ -156,7 +167,7 @@ fn main() {
         }
         "bridge-helper" => {
             let Some(sock) = args.get(2) else {
-                eprintln!("bridge-helper: socket path is required");
+                eprintln!("{}", t!("cli.bridge_helper_socket_required"));
                 std::process::exit(2);
             };
             run_bridge_helper(sock)
@@ -166,11 +177,17 @@ fn main() {
             let paths = Paths::from_env();
             match service::ensure_ready(&paths) {
                 Ok(()) => {
-                    println!("rex-ssh initialized ({})", paths.data_dir.display());
+                    println!(
+                        "{}",
+                        t!(
+                            "cli.init_ok",
+                            data_dir = paths.data_dir.display().to_string()
+                        )
+                    );
                     0
                 }
                 Err(e) => {
-                    eprintln!("init failed: {e}");
+                    eprintln!("{}", t!("cli.init_failed", error = e));
                     1
                 }
             }
@@ -180,11 +197,11 @@ fn main() {
             let paths = Paths::from_env();
             match service::uninstall_markers(&paths, purge) {
                 Ok(()) => {
-                    println!("rex-ssh include removed");
+                    println!("{}", t!("cli.uninit_ok"));
                     0
                 }
                 Err(e) => {
-                    eprintln!("uninit failed: {e}");
+                    eprintln!("{}", t!("cli.uninit_failed", error = e));
                     1
                 }
             }
@@ -205,7 +222,7 @@ fn main() {
             0
         }
         "version" | "-V" | "--version" => {
-            println!("rex-ssh 0.1.0");
+            println!("{}", t!("app.version"));
             0
         }
         "" => {
@@ -213,7 +230,10 @@ fn main() {
             0
         }
         other => {
-            eprintln!("unknown command: {other}\n\n{}", usage());
+            eprintln!(
+                "{}",
+                t!("cli.unknown_command", command = other, usage = usage())
+            );
             2
         }
     };

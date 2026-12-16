@@ -1,6 +1,9 @@
+rust_i18n::i18n!("locales", fallback = "en-US");
+
 pub mod askpass;
 pub mod bridge_helper;
 pub mod external;
+pub mod i18n;
 pub mod keyring_store;
 pub mod model;
 pub mod panel;

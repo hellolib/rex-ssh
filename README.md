@@ -84,7 +84,12 @@ Priority: defaults < `setup{...}` < `settings.json`.
 Environment overrides: `REX_CONFIG`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
 `REX_SSH_CODE_DIR`, `REX_SSH_DATA_DIR`, `REX_SSH_SSH_DIR`, `REX_SSH_SSH_CONFIG`,
 `REX_SSH_INIT_LUA`, `REX_SSH_BIN`, `REX_SSH_ASKPASS`, `REX_SSH_BIN_SRC`,
-`REX_SSH_REPO`, `REX_SSH_VERSION`, `REX_SSH_FROM_SOURCE`, `REX_SSH_NO_RELOAD`.
+`REX_SSH_REPO`, `REX_SSH_VERSION`, `REX_SSH_FROM_SOURCE`, `REX_SSH_NO_RELOAD`,
+`REX_SSH_LANG`.
+
+Language is chosen from `REX_SSH_LANG`, then `LC_ALL`, `LC_MESSAGES`, or `LANG`.
+`zh_CN*` / `zh-CN*` (and other Chinese variants) use `zh-CN`; other values fall back to
+`en-US`. The panel and CLI messages follow the selected locale.
 
 ## Usage
 
