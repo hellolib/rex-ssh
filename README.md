@@ -61,12 +61,12 @@ existing `ssh.lua` or its shortcuts.
 
 ### Configuration
 
-Default shortcut is `cmd+shift+s` (toggle panel). Optional overrides in
+Default shortcut is `ctrl+alt+s` (toggle panel). Optional overrides in
 `~/.config/rex/init.lua`:
 
 ```lua
 require("rex-ssh").setup{
-  key = "cmd+shift+s",
+  key = "ctrl+alt+s",
   panel_layout = "sidecar",   -- or "overlay"
   panel_ratio = 0.25,         -- sidecar width ratio
   open_mode = "tab",          -- or "session"
@@ -86,7 +86,7 @@ Environment overrides: `REX_CONFIG`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
 
 ## Usage
 
-Open the panel with `cmd+shift+s` (or run the `rex_ssh_open` action).
+Open the panel with `ctrl+alt+s` (or run the `rex_ssh_open` action).
 
 ### Shortcuts
 

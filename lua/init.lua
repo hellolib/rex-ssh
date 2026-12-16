@@ -4,7 +4,7 @@
 --   require("rex-ssh").setup{}
 --
 -- setup options:
---   key             shortcut to toggle the manager panel (default "cmd+shift+s")
+--   key             shortcut to toggle the manager panel (default "ctrl+alt+s")
 --   panel_layout    "sidecar" | "overlay" (default "sidecar")
 --   panel_ratio     sidecar width ratio (default 0.25)
 --   open_mode       "tab" | "session" (default "tab")
@@ -135,6 +135,19 @@ local function rex_bin()
     local p = trim(r.stdout)
     if p ~= "" then
       return p
+    end
+  end
+  -- The Rex server often runs from a systemd unit whose PATH does not
+  -- include ~/.local/bin; fall back to the common install locations.
+  for _, candidate in ipairs({
+    home_dir() .. "/.local/bin/rex",
+    "/usr/local/bin/rex",
+    "/usr/bin/rex",
+  }) do
+    local f = io.open(candidate, "r")
+    if f then
+      f:close()
+      return candidate
     end
   end
   return "rex"
@@ -414,7 +427,7 @@ function M.setup(opts)
   active_opts = opts
   local key = opts.key
   if key == nil then
-    key = "cmd+shift+s"
+    key = "ctrl+alt+s"
   end
   rex.action{
     name = "rex_ssh_open",

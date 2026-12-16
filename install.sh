@@ -199,4 +199,4 @@ printf '    data   : %s\n' "$DATA_DIR"
 printf '    ssh    : %s (Include managed fragment %s/ssh_config)\n' "$SSH_CONFIG" "$DATA_DIR"
 printf '    rex    : %s (managed require block)\n' "$INIT_LUA"
 printf 'Add this to ~/.config/rex/init.lua if you want custom setup options:\n'
-printf '    require("rex-ssh").setup{ key = "cmd+shift+s" }\n'
+printf '    require("rex-ssh").setup{ key = "ctrl+alt+s" }\n'
