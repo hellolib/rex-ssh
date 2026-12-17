@@ -379,7 +379,7 @@ function actions.open_host(params)
 end
 
 function actions.switch_layout(params)
-  local layout = params.layout or "sidecar"
+  local layout = params.layout or "overlay"
   if layout ~= "sidecar" and layout ~= "overlay" then
     return nil, "err.invalid_layout", { layout = tostring(layout) }
   end

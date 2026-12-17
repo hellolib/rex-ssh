@@ -4139,38 +4139,53 @@ mod tests {
         let mut app = test_app(paths);
         let recent = t!("panel.view.recent").to_string();
         let text = render_text(&mut app, 100, 30);
-        let header = text.lines().next().unwrap();
+        let header = text
+            .lines()
+            .find(|line| line.contains(&recent))
+            .expect("header row");
         let search_col = header.find('⌕').expect("search icon");
         let recent_col = header.find(&recent).expect("recent view tab");
         assert!(search_col > recent_col, "{header}");
         app.search_mode = true;
         app.rebuild_rows(None);
         let text = render_text(&mut app, 100, 30);
-        let top_border = text.lines().nth(2).expect("search top border");
-        let search_bar = text.lines().nth(3).expect("dedicated search bar");
-        let bottom_border = text.lines().nth(4).expect("search bottom border");
+        let lines: Vec<&str> = text.lines().collect();
+        let bar_idx = lines
+            .iter()
+            .position(|line| line.contains('⌕') && line.contains("×") && !line.contains("rex-ssh"))
+            .expect("dedicated search bar");
+        let top_border = lines[bar_idx - 1];
+        let search_bar = lines[bar_idx];
+        let bottom_border = lines[bar_idx + 1];
         assert!(
-            top_border.starts_with('┌') && top_border.ends_with('┐'),
+            top_border.contains('┌') && top_border.contains('┐'),
             "{top_border}"
         );
         assert!(search_bar.contains('⌕'), "{search_bar}");
         assert!(search_bar.contains("×"), "{search_bar}");
         assert!(
-            bottom_border.starts_with('└') && bottom_border.ends_with('┘'),
+            bottom_border.contains('└') && bottom_border.contains('┘'),
             "{bottom_border}"
         );
         app.search = "production".into();
         app.rebuild_rows(None);
         app.search_cursor_visible = true;
         let text = render_text(&mut app, 100, 30);
-        let search_bar = text.lines().nth(3).expect("dedicated search bar");
+        let lines: Vec<&str> = text.lines().collect();
+        let search_bar = lines
+            .iter()
+            .find(|line| line.contains("production"))
+            .expect("dedicated search bar");
         assert!(search_bar.contains("production▏"), "{search_bar}");
         assert!(search_bar.contains("Enter"), "{search_bar}");
         let search_col = search_bar.find('⌕').expect("search input");
-        assert!(search_col < 6, "{search_bar}");
+        assert!(search_col < 12, "{search_bar}");
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
-        let search_bar = text.lines().nth(3).expect("dedicated search bar");
+        let search_bar = text
+            .lines()
+            .find(|line| line.contains("production"))
+            .expect("dedicated search bar");
         assert!(!search_bar.contains('▏'), "{search_bar}");
         assert!(search_bar.contains("production"), "{search_bar}");
     }

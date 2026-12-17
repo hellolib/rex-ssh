@@ -69,8 +69,8 @@ Default shortcut is `ctrl+alt+s` (toggle panel). Optional overrides in
 ```lua
 require("rex-ssh").setup{
   key = "ctrl+alt+s",
-  panel_layout = "sidecar",   -- or "overlay"
-  panel_ratio = 0.30,         -- sidecar width ratio
+  panel_layout = "overlay",   -- or "sidecar"
+  panel_ratio = 0.30,         -- sidecar width ratio when panel_layout = "sidecar"
   open_mode = "tab",          -- or "session"
   tab_session = "current",    -- "current", "ssh", or a session label
   auto_import_external = false, -- show unmanaged ~/.ssh/config hosts
@@ -116,7 +116,7 @@ Open the panel with `ctrl+alt+s` (or run the `rex_ssh_open` action).
 | `x` | Cycle source filter |
 | `v` | Cycle view (All / Favorites / Recent) |
 | `s` | Settings |
-| `l` | Switch panel layout (sidecar / overlay) |
+| `l` | Switch panel layout (overlay / sidecar) |
 | `?` | Help |
 | `Esc` | Clear search/filters, or close dialog/panel when nothing is active |
 | `q` / `Ctrl-C` | Close panel |

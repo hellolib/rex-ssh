@@ -5,8 +5,8 @@
 --
 -- setup options:
 --   key             shortcut to toggle the manager panel (default "ctrl+alt+s")
---   panel_layout    "sidecar" | "overlay" (default "sidecar")
---   panel_ratio     sidecar width ratio (default 0.30)
+--   panel_layout    "sidecar" | "overlay" (default "overlay")
+--   panel_ratio     sidecar width ratio when panel_layout = "sidecar" (default 0.30)
 --   open_mode       "tab" | "session" (default "tab")
 --   tab_session     "current" | "ssh" | "<session label>" (default "current")
 --   auto_import_external  show unmanaged hosts from ~/.ssh/config (default false)
@@ -223,7 +223,7 @@ end
 
 local function effective_layout(opts)
   local file_patch = settings_file_patch()
-  local layout = "sidecar"
+  local layout = "overlay"
   local ratio = 0.30
   if opts.panel_layout ~= nil then
     layout = opts.panel_layout
@@ -237,8 +237,8 @@ local function effective_layout(opts)
   if file_patch.panel_ratio ~= nil then
     ratio = tonumber(file_patch.panel_ratio) or 0.30
   end
-  if layout ~= "overlay" then
-    layout = "sidecar"
+  if layout ~= "sidecar" and layout ~= "overlay" then
+    layout = "overlay"
   end
   if ratio < 0.05 then
     ratio = 0.05

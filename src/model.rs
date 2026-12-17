@@ -181,7 +181,7 @@ pub struct EffectiveSettings {
 impl Default for EffectiveSettings {
     fn default() -> Self {
         Self {
-            panel_layout: "sidecar".to_string(),
+            panel_layout: "overlay".to_string(),
             panel_ratio: 0.30,
             open_mode: "tab".to_string(),
             tab_session: "current".to_string(),

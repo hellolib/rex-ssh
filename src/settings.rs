@@ -107,7 +107,7 @@ mod tests {
         let resolved = ResolvedSettings::load(&paths, SettingsPatch::default()).unwrap();
         assert_eq!(resolved.effective.open_mode, "session");
         assert_eq!(resolved.source_label("open_mode"), "settings.json");
-        assert_eq!(resolved.effective.panel_layout, "sidecar");
+        assert_eq!(resolved.effective.panel_layout, "overlay");
         assert_eq!(resolved.effective.panel_ratio, 0.30);
         assert!(!resolved.effective.auto_import_external);
         assert!(resolved.effective.jump_on_open);
