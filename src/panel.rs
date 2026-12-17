@@ -2128,7 +2128,6 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         let icon_items = [
             (Btn::Close, icons::CLOSE, theme::error()),
             (Btn::Help, icons::HELP, theme::accent()),
-            (Btn::Settings, icons::SETTINGS, theme::accent()),
         ];
         if inner.width >= 18 {
             for (btn, icon, style) in icon_items {
@@ -2166,8 +2165,21 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                     layout_rect,
                 );
                 app.hits.push((layout_rect, HitAction::Button(Btn::Layout)));
-                left_x = left_x.saturating_add(layout_w.saturating_add(1));
+                left_x = left_x.saturating_add(layout_w);
             }
+
+            let settings_w = (UnicodeWidthStr::width(icons::SETTINGS) as u16).saturating_add(1);
+            if left_x.saturating_add(settings_w) <= icons_left {
+                let settings_rect = Rect::new(left_x, y, settings_w, 1);
+                f.render_widget(
+                    Paragraph::new(format!(" {}", icons::SETTINGS)).style(theme::accent()),
+                    settings_rect,
+                );
+                app.hits
+                    .push((settings_rect, HitAction::Button(Btn::Settings)));
+                left_x = left_x.saturating_add(settings_w);
+            }
+            left_x = left_x.saturating_add(1);
         }
         let search_x = if inner.width >= 18 && icons_left > inner.x {
             if app.search_mode {
