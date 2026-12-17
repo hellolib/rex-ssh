@@ -7,7 +7,7 @@ and open connections as tabs or sessions.
 ## Features
 
 - Host list with group and source filters, and search
-- Clean host rows that show the alias plus a monochrome host icon (`🖥` default / optional `🖵`, U+FE0E text presentation)
+- Clean host rows that show the alias plus a hollow host dot (`○`)
   and reveal Edit/Delete or Copy actions on the selected or hovered row
   across alias, hostname, user, tags and notes
 - Managed SSH hosts stored in `hosts.json` with a generated OpenSSH config fragment
