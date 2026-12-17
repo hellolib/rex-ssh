@@ -2088,6 +2088,11 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_widget(border, area);
         inner
     };
+    let inner = if inner.width > 4 && inner.height > 4 {
+        Rect::new(inner.x + 1, inner.y + 1, inner.width - 2, inner.height - 2)
+    } else {
+        inner
+    };
     if inner.width == 0 || inner.height == 0 {
         return;
     }
