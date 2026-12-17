@@ -2032,8 +2032,12 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         1u16.min(inner.height)
     };
-    let bottom_h =
-        if warning.is_some() { 2u16 } else { 1u16 }.min(inner.height.saturating_sub(top_h));
+    let toast_active = app
+        .toast
+        .as_ref()
+        .is_some_and(|toast| Instant::now() < toast.expires);
+    let extra_rows = u16::from(warning.is_some()) + u16::from(toast_active);
+    let bottom_h = (1 + extra_rows).min(inner.height.saturating_sub(top_h));
     let right_x = inner.x + inner.width;
 
     // Row 1: search control, view tabs, and right-side icon buttons.
@@ -2151,21 +2155,22 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         }
     }
 
+    let bottom_bar_y = inner.y + inner.height - 1;
+    let mut extra_y = bottom_y;
     if let Some(warning) = warning {
-        if bottom_h > 1 {
-            let wy = inner.y + inner.height - bottom_h;
+        if extra_y < bottom_bar_y {
             let shown = truncate_width(&warning, inner.width as usize);
             f.render_widget(
                 Paragraph::new(shown).style(theme::secondary()),
-                Rect::new(inner.x, wy, inner.width, 1),
+                Rect::new(inner.x, extra_y, inner.width, 1),
             );
+            extra_y = extra_y.saturating_add(1);
         }
     }
-    draw_bottom_bar(
-        f,
-        Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
-    );
-    draw_toast(f, app, inner);
+    if toast_active && extra_y < bottom_bar_y {
+        draw_toast(f, app, Rect::new(inner.x, extra_y, inner.width, 1));
+    }
+    draw_bottom_bar(f, Rect::new(inner.x, bottom_bar_y, inner.width, 1));
 }
 
 fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
@@ -2250,7 +2255,7 @@ fn draw_toast(f: &mut Frame, app: &App, inner: Rect) {
         return;
     }
     let msg = truncate_width(&format!(" {} ", toast.message), inner.width as usize);
-    let rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
+    let rect = Rect::new(inner.x, inner.y, inner.width, 1);
     f.render_widget(Paragraph::new(msg).style(theme::toast(toast.level)), rect);
 }
 
@@ -3873,7 +3878,6 @@ pub fn run_panel(socket: &str, label: &str) -> i32 {
             if app.modal.is_some() {
                 draw_modal(f, &mut app, area);
             }
-            draw_toast(f, &mut app, area);
         }) {
             eprintln!("{}", t!("panel.error.draw_failed", error = e));
             break;
@@ -4003,7 +4007,6 @@ mod tests {
                 if app.modal.is_some() {
                     draw_modal(f, app, area);
                 }
-                draw_toast(f, app, area);
             })
             .unwrap();
         let buf = terminal.backend().buffer();
@@ -4513,6 +4516,28 @@ mod tests {
             .expect("imported row");
         assert!(row.managed, "imported host should be managed");
         assert_eq!(row_actions(row), vec![RowAction::Edit, RowAction::Delete]);
+    }
+
+    #[test]
+    fn toast_uses_row_above_bottom_hint_in_narrow_panel() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        app.toast(
+            ToastLevel::Warn,
+            "警告：Rex 桥接未就绪（bridge 未就绪：No such file or directory）",
+        );
+        let text = render_text(&mut app, 44, 20);
+        let lines: Vec<&str> = text.lines().collect();
+        let hint = lines
+            .iter()
+            .position(|line| line.contains("Enter"))
+            .expect("bottom hint row");
+        let toast = lines
+            .iter()
+            .position(|line| line.contains("警告"))
+            .expect("toast row");
+        assert!(toast < hint, "toast should sit above hint:\n{text}");
     }
 
     #[test]
