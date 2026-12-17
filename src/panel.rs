@@ -2145,13 +2145,14 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
 
         let mut left_x = inner.x;
         if inner.width >= 18 {
-            let new_rect = Rect::new(left_x, y, 3, 1);
+            let new_w = (UnicodeWidthStr::width(icons::NEW) as u16).saturating_add(2);
+            let new_rect = Rect::new(left_x, y, new_w, 1);
             f.render_widget(
                 Paragraph::new(format!(" {} ", icons::NEW)).style(theme::success()),
                 new_rect,
             );
             app.hits.push((new_rect, HitAction::Button(Btn::New)));
-            left_x = left_x.saturating_add(4);
+            left_x = left_x.saturating_add(new_w.saturating_add(1));
         }
         let search_x = if inner.width >= 18 && icons_left > inner.x {
             if app.search_mode {
