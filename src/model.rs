@@ -13,14 +13,14 @@ pub struct CredentialsState {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum HostIcon {
-    Monitor,
     #[default]
+    Monitor,
     Screen,
 }
 
 impl HostIcon {
     pub fn is_default(&self) -> bool {
-        matches!(self, HostIcon::Screen)
+        matches!(self, HostIcon::Monitor)
     }
 
     pub fn toggled(&self) -> Self {
@@ -234,17 +234,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn host_icon_defaults_to_screen_and_roundtrips_monitor() {
+    fn host_icon_defaults_to_monitor_and_roundtrips_screen() {
         let mut h = HostRecord::new("prod", "10.0.0.1");
-        assert_eq!(h.icon, HostIcon::Screen);
-        h.icon = h.icon.toggled();
         assert_eq!(h.icon, HostIcon::Monitor);
+        h.icon = h.icon.toggled();
+        assert_eq!(h.icon, HostIcon::Screen);
         let json = serde_json::to_string(&h).unwrap();
-        assert!(json.contains("\"icon\":\"monitor\""), "{json}");
+        assert!(json.contains("\"icon\":\"screen\""), "{json}");
         let back: HostRecord = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.icon, HostIcon::Monitor);
+        assert_eq!(back.icon, HostIcon::Screen);
         let legacy: HostRecord =
             serde_json::from_str(r#"{"id":"x","alias":"a","hostname":"h"}"#).unwrap();
-        assert_eq!(legacy.icon, HostIcon::Screen);
+        assert_eq!(legacy.icon, HostIcon::Monitor);
     }
 }

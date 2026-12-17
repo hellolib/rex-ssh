@@ -4421,7 +4421,7 @@ mod tests {
         assert!(text.contains("prod"), "{text}");
         assert!(!text.contains("10.0.0.1"), "{text}");
         assert!(!text.contains("web"), "{text}");
-        assert!(text.contains(icons::HOST_SCREEN), "{text}");
+        assert!(text.contains(icons::HOST), "{text}");
         let (selected_only, _) = row_line(&row, true, false, 80);
         let selected_text: String = selected_only
             .spans
@@ -4434,10 +4434,9 @@ mod tests {
         );
         assert_eq!(
             selected_text
-                .find(icons::HOST_SCREEN)
+                .find(icons::HOST)
                 .map(|i| selected_text[..i].chars().count()),
-            text.find(icons::HOST_SCREEN)
-                .map(|i| text[..i].chars().count()),
+            text.find(icons::HOST).map(|i| text[..i].chars().count()),
             "selected={selected_text} unselected={text}"
         );
         assert_eq!(
