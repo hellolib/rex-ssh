@@ -2125,7 +2125,6 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             (Btn::Help, icons::HELP, theme::accent()),
             (Btn::Settings, icons::SETTINGS, theme::accent()),
             (Btn::Layout, icons::LAYOUT, theme::accent()),
-            (Btn::New, icons::NEW, theme::success()),
         ];
         if inner.width >= 18 {
             for (btn, icon, style) in icon_items {
@@ -2144,12 +2143,22 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             icons_left = right_x;
         }
 
+        let mut left_x = inner.x;
+        if inner.width >= 18 {
+            let new_rect = Rect::new(left_x, y, 3, 1);
+            f.render_widget(
+                Paragraph::new(format!(" {} ", icons::NEW)).style(theme::success()),
+                new_rect,
+            );
+            app.hits.push((new_rect, HitAction::Button(Btn::New)));
+            left_x = left_x.saturating_add(4);
+        }
         let search_x = if inner.width >= 18 && icons_left > inner.x {
             if app.search_mode {
-                inner.x
+                left_x.min(icons_left)
             } else {
                 let search_w = search_control_width(app);
-                icons_left.saturating_sub(search_w).max(inner.x)
+                icons_left.saturating_sub(search_w).max(left_x)
             }
         } else {
             icons_left
