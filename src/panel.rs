@@ -3438,7 +3438,7 @@ fn handle_settings_field_click(
     }
     if state.focus == idx {
         match idx {
-            S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN => {
+            S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_LANGUAGE => {
                 settings_toggle_focus(&mut state)
             }
             _ => {}
@@ -4168,6 +4168,22 @@ mod tests {
         assert_eq!(state.language, "en-US");
         settings_toggle_focus(&mut state);
         assert_eq!(state.language, "auto");
+        // Clicking the language row focuses, then toggles on the next click.
+        let state = match app.modal.take().unwrap() {
+            Modal::Settings(state) => state,
+            _ => unreachable!(),
+        };
+        let modal = handle_settings_field_click(&mut app, state, S_LANGUAGE).unwrap();
+        let Modal::Settings(state) = modal else {
+            panic!("settings modal should remain open");
+        };
+        assert_eq!(state.focus, S_LANGUAGE);
+        assert_eq!(state.language, "auto");
+        let modal = handle_settings_field_click(&mut app, state, S_LANGUAGE).unwrap();
+        let Modal::Settings(state) = modal else {
+            panic!("settings modal should remain open");
+        };
+        assert_eq!(state.language, "zh-CN");
     }
 
     #[test]

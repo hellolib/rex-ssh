@@ -601,6 +601,9 @@ pub fn save_settings(paths: &Paths, patch: &SettingsPatch) -> Result<(), String>
     if patch.jump_on_open.is_some() {
         merged.jump_on_open = patch.jump_on_open;
     }
+    if patch.language.is_some() {
+        merged.language = patch.language.clone();
+    }
     // Validate effective result before save.
     let setup = crate::settings::setup_patch_from_env();
     let mut eff = crate::model::EffectiveSettings::default();

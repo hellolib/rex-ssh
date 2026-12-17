@@ -166,6 +166,30 @@ mod tests {
     }
 
     #[test]
+    fn language_persists_through_save_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let vars = vec![
+            ("HOME".into(), dir.path().to_string_lossy().into_owned()),
+            (
+                "REX_SSH_DATA_DIR".into(),
+                dir.path().join("data").to_string_lossy().into_owned(),
+            ),
+        ];
+        let paths = Paths::resolve(&vars);
+        crate::service::save_settings(
+            &paths,
+            &SettingsPatch {
+                language: Some("en-US".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let resolved = ResolvedSettings::load(&paths, SettingsPatch::default()).unwrap();
+        assert_eq!(resolved.effective.language, "en-US");
+        assert_eq!(resolved.source_label("language"), "settings.json");
+    }
+
+    #[test]
     fn language_setting_normalizes_and_validates() {
         let mut e = EffectiveSettings::default();
         assert_eq!(e.language, "auto");
