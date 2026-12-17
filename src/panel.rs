@@ -19,7 +19,7 @@ use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
@@ -1685,6 +1685,20 @@ fn draw_button_flow(
     }
 }
 
+fn button_rows_needed(width: u16, buttons: &[(Btn, String, bool, bool)]) -> u16 {
+    let mut rows: u16 = 1;
+    let mut x: u16 = 0;
+    for (_, label, _, _) in buttons {
+        let need_w = (UnicodeWidthStr::width(label.as_str()) as u16) + 2;
+        if x > 0 && x + need_w > width {
+            rows += 1;
+            x = 0;
+        }
+        x = x.saturating_add(need_w + 1);
+    }
+    rows
+}
+
 fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
     let vertical = Layout::default()
         .direction(Direction::Vertical)
@@ -2422,7 +2436,8 @@ fn modal_block(title: &str, area: Rect) -> (Block<'static>, Rect) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(theme::border())
-        .title(Span::styled(format!(" {title} "), theme::title()));
+        .title(Span::styled(format!(" {title} "), theme::title()))
+        .title_alignment(Alignment::Center);
     let inner = block.inner(area);
     // Keep one blank row between the borders and modal content.
     let inner = if inner.height > 2 {
@@ -2864,7 +2879,6 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             Rect::new(inner.x, y, inner.width, 1),
         );
     }
-    let btn_y = inner.y + inner.height.saturating_sub(button_rows);
     let buttons = [
         (
             Btn::FormSave,
@@ -2889,6 +2903,9 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             false,
         ),
     ];
+    // Bottom-align the button rows: one blank row stays between them and the border.
+    let btn_rows = button_rows_needed(inner.width, &buttons);
+    let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
 
     // Clickable field rows
@@ -3021,23 +3038,11 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             theme::muted(),
         )));
     }
-    let fields_h = inner.height.saturating_sub(3);
+    let fields_h = inner.height.saturating_sub(2);
     f.render_widget(
         Paragraph::new(Text::from(lines)),
         Rect::new(inner.x, inner.y, inner.width, fields_h),
     );
-    let mut y = inner.y + inner.height.saturating_sub(3);
-    if let Some(err) = &state.error {
-        f.render_widget(
-            Paragraph::new(truncate_width(
-                &t!("panel.settings.error", error = err),
-                inner.width as usize,
-            ))
-            .style(theme::error()),
-            Rect::new(inner.x, y, inner.width, 1),
-        );
-        y += 1;
-    }
     let buttons = [
         (
             Btn::SettingsSave,
@@ -3058,7 +3063,21 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             false,
         ),
     ];
-    draw_button_flow(f, app, inner, y, inner.y + inner.height, &buttons);
+    let btn_rows = button_rows_needed(inner.width, &buttons);
+    // Keep the buttons on the last inner rows so one blank row stays above the border.
+    let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
+    if let Some(err) = &state.error {
+        let err_y = btn_y.saturating_sub(1).max(inner.y);
+        f.render_widget(
+            Paragraph::new(truncate_width(
+                &t!("panel.settings.error", error = err),
+                inner.width as usize,
+            ))
+            .style(theme::error()),
+            Rect::new(inner.x, err_y, inner.width, 1),
+        );
+    }
+    draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
     for (idx, line_no) in field_rows {
         if line_no < fields_h {
             let rect = Rect::new(inner.x, inner.y + line_no, inner.width, 1);
