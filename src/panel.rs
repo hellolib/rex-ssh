@@ -2439,14 +2439,13 @@ fn modal_block(title: &str, area: Rect) -> (Block<'static>, Rect) {
         .title(Span::styled(format!(" {title} "), theme::title()))
         .title_alignment(Alignment::Center);
     let inner = block.inner(area);
-    // Keep one blank row/column between the borders and modal content.
+    // Keep one blank column between the borders and modal content.
     let pad_x: u16 = if inner.width > 2 { 1 } else { 0 };
-    let pad_y: u16 = if inner.height > 2 { 1 } else { 0 };
     let inner = Rect::new(
         inner.x + pad_x,
-        inner.y + pad_y,
+        inner.y,
         inner.width.saturating_sub(pad_x * 2),
-        inner.height.saturating_sub(pad_y * 2),
+        inner.height,
     );
     (block, inner)
 }
