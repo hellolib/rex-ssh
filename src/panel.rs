@@ -20,9 +20,9 @@ use crossterm::terminal::{
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 use rust_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1934,29 +1934,38 @@ fn draw_compact_text(
 }
 
 fn draw_search_row(f: &mut Frame, app: &mut App, area: Rect) {
-    if area.height < 3 || area.width < 8 {
+    if area.height < 2 || area.width < 8 {
         return;
     }
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(theme::border())
-        .style(theme::input_bg());
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    if inner.height == 0 || inner.width < 4 {
-        return;
-    }
+    let top_y = area.y;
+    let y = area.y + 1;
+    let bottom_style = Style::default().add_modifier(Modifier::UNDERLINED);
+    let horizontal = "─".repeat(area.width.saturating_sub(2) as usize);
     f.render_widget(
-        Paragraph::new(" ".repeat(inner.width as usize)).style(theme::input_bg()),
+        Paragraph::new(format!("╭{horizontal}╮")).style(theme::border()),
+        Rect::new(area.x, top_y, area.width, 1),
+    );
+    f.render_widget(
+        Paragraph::new("│").style(theme::border()),
+        Rect::new(area.x, y, 1, 1),
+    );
+    f.render_widget(
+        Paragraph::new("│").style(theme::border()),
+        Rect::new(area.x + area.width - 1, y, 1, 1),
+    );
+    let inner = Rect::new(area.x + 1, y, area.width.saturating_sub(2), 1);
+    f.render_widget(
+        Paragraph::new(" ".repeat(inner.width as usize)).style(bottom_style),
         inner,
     );
-    let y = inner.y;
-    let clear_w = 3u16.min(inner.width);
+
+    let has_clear = !app.search.is_empty();
+    let clear_w = if has_clear { 3u16.min(inner.width) } else { 0 };
     let clear_x = inner.x + inner.width - clear_w;
     let prefix_w = 3u16.min(clear_x.saturating_sub(inner.x));
     f.render_widget(
-        Paragraph::new(format!(" {} ", icons::SEARCH)).style(theme::accent()),
+        Paragraph::new(format!(" {} ", icons::SEARCH))
+            .style(theme::accent().add_modifier(Modifier::UNDERLINED)),
         Rect::new(inner.x, y, prefix_w, 1),
     );
     app.hits.push((
@@ -1975,11 +1984,14 @@ fn draw_search_row(f: &mut Frame, app: &mut App, area: Rect) {
                 } else {
                     " "
                 };
-                spans.push(Span::styled(cursor, theme::accent()));
+                spans.push(Span::styled(
+                    cursor,
+                    theme::accent().add_modifier(Modifier::UNDERLINED),
+                ));
             }
             spans.push(Span::styled(
                 truncate_width(&placeholder, text_max.saturating_sub(spans.len() as usize)),
-                theme::muted(),
+                theme::muted().add_modifier(Modifier::UNDERLINED),
             ));
             f.render_widget(
                 Paragraph::new(Line::from(spans)),
@@ -1989,7 +2001,10 @@ fn draw_search_row(f: &mut Frame, app: &mut App, area: Rect) {
             let query_max = text_max.saturating_sub(usize::from(app.search_mode));
             let query = truncate_width(&app.search, query_max);
             let query_w = (UnicodeWidthStr::width(query.as_str()) as u16).min(query_max as u16);
-            let mut spans = vec![Span::styled(query, theme::text())];
+            let mut spans = vec![Span::styled(
+                query,
+                theme::text().add_modifier(Modifier::UNDERLINED),
+            )];
             if app.search_mode && query_w < text_max as u16 {
                 let cursor = if app.search_cursor_visible {
                     icons::CURSOR
@@ -2000,7 +2015,8 @@ fn draw_search_row(f: &mut Frame, app: &mut App, area: Rect) {
                     theme::accent()
                 } else {
                     theme::text()
-                };
+                }
+                .add_modifier(Modifier::UNDERLINED);
                 spans.push(Span::styled(cursor, style));
             }
             f.render_widget(
@@ -2009,9 +2025,9 @@ fn draw_search_row(f: &mut Frame, app: &mut App, area: Rect) {
             );
         }
     }
-    if clear_w > 0 {
+    if has_clear && clear_w > 0 {
         f.render_widget(
-            Paragraph::new(" × ").style(theme::secondary()),
+            Paragraph::new(" × ").style(theme::secondary().add_modifier(Modifier::UNDERLINED)),
             Rect::new(clear_x, y, clear_w, 1),
         );
         app.hits.push((
@@ -2106,9 +2122,9 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let show_filters = app.group_filter.is_some() || app.source_filter != SourceFilter::All;
     let top_h = if show_filters {
-        5u16.min(inner.height)
-    } else {
         4u16.min(inner.height)
+    } else {
+        3u16.min(inner.height)
     };
     let toast_active = app
         .toast
@@ -2173,14 +2189,14 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         }
     }
 
-    // Row 2: rounded search input box.
-    if top_h >= 4 {
-        draw_search_row(f, app, Rect::new(inner.x, inner.y + 1, inner.width, 3));
+    // Row 2: two-row compact search input with top border + underline edge.
+    if top_h >= 3 {
+        draw_search_row(f, app, Rect::new(inner.x, inner.y + 1, inner.width, 2));
     }
 
     // Row 3: compact group/source filters, shown only when a filter is active.
-    if top_h > 4 {
-        let y = inner.y + 4;
+    if top_h > 3 {
+        let y = inner.y + 3;
         let mut x = inner.x;
         let mut has_filter = false;
         if let Some(g) = &app.group_filter {
@@ -4252,16 +4268,12 @@ mod tests {
         assert_eq!(search_idx, header_idx + 2, "{text}");
         let top_border = lines[search_idx - 1];
         let search_row = lines[search_idx];
-        let bottom_border = lines[search_idx + 1];
         assert!(
             top_border.contains('╭') && top_border.contains('╮'),
             "{top_border}"
         );
-        assert!(
-            bottom_border.contains('╰') && bottom_border.contains('╯'),
-            "{bottom_border}"
-        );
-        assert!(search_row.contains('×'), "{search_row}");
+        assert!(search_row.contains('│'), "{search_row}");
+        assert!(!search_row.contains('×'), "{search_row}");
 
         app.search_mode = true;
         app.search = "production".into();
@@ -4280,6 +4292,7 @@ mod tests {
             .expect("search row");
         assert!(search_row.contains("production▏"), "{search_row}");
         assert!(search_row.contains('⌕'), "{search_row}");
+        assert!(search_row.contains('×'), "{search_row}");
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
         let search_row = text
