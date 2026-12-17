@@ -1630,13 +1630,20 @@ fn draw_button(
     }
     let rect = Rect::new(x, y, w, 1);
     let style = theme::button(focused, disabled);
+    let label_style = theme::button_label(focused, disabled);
     let full_w = UnicodeWidthStr::width(full.as_str()) as u16;
-    let text = if w >= full_w {
-        full
+    let shown = if w >= full_w {
+        label.to_string()
     } else {
-        format!(" {} ", truncate_width(label, w.saturating_sub(2) as usize))
+        truncate_width(label, w.saturating_sub(2) as usize)
     };
-    f.render_widget(Paragraph::new(text).style(style), rect);
+    // Underline only the caption so each button gets its own underline segment.
+    let line = Line::from(vec![
+        Span::styled(" ".to_string(), style),
+        Span::styled(shown, label_style),
+        Span::styled(" ".to_string(), style),
+    ]);
+    f.render_widget(Paragraph::new(line), rect);
     if !disabled && w > 0 {
         app.hits.push((rect, HitAction::Button(btn)));
     }

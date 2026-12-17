@@ -66,6 +66,15 @@ pub fn button(focused: bool, disabled: bool) -> Style {
     }
 }
 
+/// Style for the button caption: same color as the button, underlined.
+pub fn button_label(focused: bool, disabled: bool) -> Style {
+    if disabled {
+        muted()
+    } else {
+        button(focused, disabled).add_modifier(Modifier::UNDERLINED)
+    }
+}
+
 pub fn warning() -> Style {
     Style::default().fg(Color::Yellow)
 }
