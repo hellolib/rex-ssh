@@ -49,7 +49,9 @@ pub fn border() -> Style {
 }
 
 pub fn form_focus() -> Style {
-    Style::default().add_modifier(Modifier::REVERSED)
+    Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD)
 }
 
 pub fn button(focused: bool, disabled: bool) -> Style {

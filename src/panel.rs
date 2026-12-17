@@ -598,6 +598,7 @@ struct App {
     mouse_pos: Option<(u16, u16)>,
     last_click: Option<(Instant, usize)>,
     test_rx: Option<Receiver<TestResult>>,
+    help_scroll: u16,
     quit: bool,
 }
 
@@ -638,6 +639,7 @@ impl App {
             mouse_pos: None,
             last_click: None,
             test_rx: None,
+            help_scroll: 0,
             quit: false,
         };
         app.refresh_data(None);
@@ -1589,6 +1591,16 @@ fn truncate_width(s: &str, max: usize) -> String {
     out
 }
 
+fn pad_display(s: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let mut out = truncate_width(s, width);
+    let used = UnicodeWidthStr::width(out.as_str());
+    out.push_str(&" ".repeat(width.saturating_sub(used)));
+    out
+}
+
 fn draw_button(
     f: &mut Frame,
     app: &mut App,
@@ -2536,23 +2548,38 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
 }
 
 fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
-    let area = centered_rect(72, 72, full_area);
+    let area = centered_rect(84, 80, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(&t!("panel.modal.help_title"), area);
     f.render_widget(block, area);
-    let text = t!("panel.modal.help_body").to_string();
-    let msg_h = inner.height.saturating_sub(2);
+    if inner.height < 4 || inner.width < 12 {
+        return;
+    }
+    let raw = t!("panel.modal.help_body").to_string();
+    let all_lines: Vec<Line<'static>> = raw
+        .lines()
+        .map(|line| {
+            Line::from(Span::styled(
+                truncate_width(line, inner.width as usize),
+                theme::text(),
+            ))
+        })
+        .collect();
+    let msg_h = inner.height.saturating_sub(2) as usize;
+    let max_scroll = all_lines.len().saturating_sub(msg_h) as u16;
+    app.help_scroll = app.help_scroll.min(max_scroll);
+    let start = app.help_scroll as usize;
+    let visible: Vec<Line<'static>> = all_lines.into_iter().skip(start).take(msg_h).collect();
     f.render_widget(
-        Paragraph::new(text)
-            .wrap(Wrap { trim: false })
-            .style(theme::text()),
-        Rect::new(inner.x, inner.y, inner.width, msg_h),
+        Paragraph::new(Text::from(visible)),
+        Rect::new(inner.x, inner.y, inner.width, msg_h as u16),
     );
     let y = inner.y + inner.height.saturating_sub(1);
-    draw_button(
+    let mut x = inner.x;
+    x = draw_button(
         f,
         app,
-        inner.x,
+        x,
         y,
         inner.x + inner.width,
         &t!("panel.modal.help_close"),
@@ -2560,6 +2587,22 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
         true,
         false,
     );
+    if max_scroll > 0 {
+        let hint = format!("↑/↓ {} / {}", app.help_scroll + 1, max_scroll + 1);
+        let w = (UnicodeWidthStr::width(hint.as_str()) as u16).min(
+            inner
+                .x
+                .saturating_add(inner.width)
+                .saturating_sub(x)
+                .saturating_sub(1),
+        );
+        if w > 0 {
+            f.render_widget(
+                Paragraph::new(truncate_width(&hint, w as usize)).style(theme::muted()),
+                Rect::new(inner.x + inner.width - w, y, w, 1),
+            );
+        }
+    }
 }
 
 fn draw_host_key_confirm(
@@ -2639,7 +2682,7 @@ fn draw_host_key_confirm(
 }
 
 fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormState) {
-    let area = centered_rect(86, 88, full_area);
+    let area = centered_rect(92, 88, full_area);
     f.render_widget(Clear, area);
     let title = if form.existing_id.is_some() {
         t!("panel.modal.form_title_edit")
@@ -2657,6 +2700,14 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let fields_h = inner
         .height
         .saturating_sub(button_rows + error_h + result_h + 1);
+    let label_w = if inner.width >= 64 {
+        18usize
+    } else if inner.width >= 44 {
+        14usize
+    } else {
+        10usize.min((inner.width as usize).saturating_sub(4).max(4))
+    };
+    let value_w = (inner.width as usize).saturating_sub(2 + label_w).max(4);
     let mut lines: Vec<Line<'static>> = Vec::new();
     for idx in 0..FIELD_COUNT {
         let focused = form.focus == idx;
@@ -2670,7 +2721,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             theme::active_filter(),
         ));
         spans.push(Span::styled(
-            format!("{:<18}", FormState::field_label(idx)),
+            pad_display(&FormState::field_label(idx), label_w),
             theme::secondary(),
         ));
         let content = match idx {
@@ -2737,7 +2788,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             }
         };
         spans.push(Span::styled(
-            content,
+            pad_display(&content, value_w),
             if focused {
                 theme::form_focus()
             } else {
@@ -2840,7 +2891,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
 }
 
 fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &SettingsState) {
-    let area = centered_rect(72, 66, full_area);
+    let area = centered_rect(84, 78, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(&t!("panel.settings.title"), area);
     f.render_widget(block, area);
@@ -2895,12 +2946,29 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             format!("[{}]  {}", state.language, toggle_hint),
         ),
     ];
+    let name_w = if inner.width >= 64 {
+        20usize
+    } else if inner.width >= 48 {
+        16usize
+    } else {
+        12usize.min((inner.width as usize).saturating_sub(4).max(4))
+    };
     for (idx, name, shown) in fields {
         if idx == S_TAB_SESSION && state.open_mode != "tab" {
             continue;
         }
         let focused = state.focus == idx;
         let source = app.settings.source_label(name);
+        let source_text = format!("  {}: {source}", t!("panel.detail.source"));
+        let source_w = UnicodeWidthStr::width(source_text.as_str()) as u16;
+        let show_source = inner.width
+            >= 2u16
+                .saturating_add(name_w as u16)
+                .saturating_add(16)
+                .saturating_add(source_w);
+        let value_w = (inner.width as usize)
+            .saturating_sub(2 + name_w + if show_source { source_w as usize } else { 0 })
+            .max(4);
         let mut spans = vec![
             Span::styled(
                 if focused {
@@ -2910,35 +2978,36 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
                 },
                 theme::active_filter(),
             ),
-            Span::styled(format!("{:<20}", name), theme::secondary()),
+            Span::styled(pad_display(name, name_w), theme::secondary()),
         ];
         spans.push(Span::styled(
-            format!("{:<24}", truncate_width(&shown, 24)),
+            pad_display(&shown, value_w),
             if focused {
                 theme::form_focus()
             } else {
                 theme::text()
             },
         ));
-        spans.push(Span::styled(
-            format!("  {}: {source}", t!("panel.detail.source")),
-            theme::muted(),
-        ));
+        if show_source {
+            spans.push(Span::styled(
+                truncate_width(&source_text, source_w as usize),
+                theme::muted(),
+            ));
+        }
         field_rows.push((idx, lines.len() as u16));
         lines.push(Line::from(spans));
     }
-    lines.push(Line::from(Span::styled(
+    let hint_w = inner.width as usize;
+    for hint in [
         t!("panel.settings.layout_hint", min = "0.05", max = "0.90").to_string(),
-        theme::muted(),
-    )));
-    lines.push(Line::from(Span::styled(
         t!("panel.settings.mode_hint").to_string(),
-        theme::muted(),
-    )));
-    lines.push(Line::from(Span::styled(
         t!("panel.settings.save_hint").to_string(),
-        theme::muted(),
-    )));
+    ] {
+        lines.push(Line::from(Span::styled(
+            truncate_width(&hint, hint_w),
+            theme::muted(),
+        )));
+    }
     let fields_h = inner.height.saturating_sub(3);
     f.render_widget(
         Paragraph::new(Text::from(lines)),
@@ -3305,6 +3374,21 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
             ) {
                 None
             } else {
+                match key.code {
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        app.help_scroll = app.help_scroll.saturating_sub(1);
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        app.help_scroll = app.help_scroll.saturating_add(1);
+                    }
+                    KeyCode::PageUp => {
+                        app.help_scroll = app.help_scroll.saturating_sub(10);
+                    }
+                    KeyCode::PageDown => {
+                        app.help_scroll = app.help_scroll.saturating_add(10);
+                    }
+                    _ => {}
+                }
                 Some(Modal::Help)
             }
         }
@@ -3719,7 +3803,10 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
             }));
         }
         KeyCode::Char('l') => app.switch_layout_toggle(),
-        KeyCode::Char('?') => app.modal = Some(Modal::Help),
+        KeyCode::Char('?') => {
+            app.help_scroll = 0;
+            app.modal = Some(Modal::Help);
+        }
         KeyCode::Esc => {
             if !app.search.is_empty() {
                 app.search.clear();
@@ -3772,7 +3859,10 @@ fn handle_button(app: &mut App, btn: Btn) {
                 error: None,
             }));
         }
-        Btn::Help => app.modal = Some(Modal::Help),
+        Btn::Help => {
+            app.help_scroll = 0;
+            app.modal = Some(Modal::Help);
+        }
         Btn::Close => app.request_close(),
         _ => {}
     }
@@ -4148,6 +4238,7 @@ mod tests {
             mouse_pos: None,
             last_click: None,
             test_rx: None,
+            help_scroll: 0,
             quit: false,
         };
         app.refresh_data(None);
@@ -4334,6 +4425,28 @@ mod tests {
         assert!(!app.search_mode);
         assert_eq!(app.search, "production");
         assert_eq!(app.rows.len(), 1);
+    }
+
+    #[test]
+    fn zz_preview_modals2() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        handle_button(&mut app, Btn::Settings);
+        println!("SETTINGS 44:\n{}", render_text(&mut app, 44, 20));
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.open_form_for_selected();
+        println!("FORM 44:\n{}", render_text(&mut app, 44, 24));
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        if app.modal.is_some() {
+            press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            if app.modal.is_some() {
+                press_key(
+                    &mut app,
+                    KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+                );
+            }
+        }
     }
 
     #[test]
