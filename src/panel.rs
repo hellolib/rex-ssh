@@ -2234,13 +2234,8 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     let bottom_y = inner.y + inner.height - bottom_h;
     if bottom_y > content_top {
         let content = Rect::new(inner.x, content_top, inner.width, bottom_y - content_top);
-        let content = if content.width > 4 && content.height > 2 {
-            Rect::new(
-                content.x + 1,
-                content.y + 1,
-                content.width - 2,
-                content.height - 2,
-            )
+        let content = if content.width > 4 {
+            Rect::new(content.x + 1, content.y, content.width - 2, content.height)
         } else {
             content
         };
