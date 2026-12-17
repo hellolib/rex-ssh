@@ -143,7 +143,7 @@ pub fn resolve_askpass<F>(ctx: &AskpassContext, prompt: &str, fetch: F) -> Askpa
 where
     F: FnOnce(&CredentialKind) -> Result<Option<String>, KeyringError>,
 {
-    if ctx.host_id.is_empty() {
+    if ctx.host_id.is_empty() && ctx.grant_file.is_none() {
         return AskpassOutcome::Failed(t!("askpass.host_id_unset").to_string());
     }
     let Some(kind) = CredentialKind::prompt_kind(prompt) else {
@@ -408,6 +408,13 @@ mod tests {
             resolve_askpass(&c, p, |_| Ok(None)),
             AskpassOutcome::Secret("from-grant".into())
         );
+        // Unsaved hosts have no host_id yet; the one-time grant is still valid.
+        c.host_id.clear();
+        assert_eq!(
+            resolve_askpass(&c, p, |_| Ok(None)),
+            AskpassOutcome::Secret("from-grant".into())
+        );
+        c.host_id = "h1".into();
         c.nonce = Some("wrong".into());
         assert!(matches!(
             resolve_askpass(&c, p, |_| Ok(None)),
