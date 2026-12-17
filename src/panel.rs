@@ -2088,11 +2088,6 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_widget(border, area);
         inner
     };
-    let inner = if inner.width > 4 && inner.height > 4 {
-        Rect::new(inner.x + 1, inner.y + 1, inner.width - 2, inner.height - 2)
-    } else {
-        inner
-    };
     if inner.width == 0 || inner.height == 0 {
         return;
     }
@@ -2239,6 +2234,16 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     let bottom_y = inner.y + inner.height - bottom_h;
     if bottom_y > content_top {
         let content = Rect::new(inner.x, content_top, inner.width, bottom_y - content_top);
+        let content = if content.width > 4 && content.height > 2 {
+            Rect::new(
+                content.x + 1,
+                content.y + 1,
+                content.width - 2,
+                content.height - 2,
+            )
+        } else {
+            content
+        };
         if is_sidecar || inner.width < 64 {
             draw_list(f, app, content);
         } else {
