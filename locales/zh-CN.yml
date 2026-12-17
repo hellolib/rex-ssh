@@ -245,7 +245,8 @@ panel:
   main:
     bottom_hint: "Enter 连接  / 搜索  n 新建  i 扫描"
     search_label: "搜索"
-    search_placeholder: " / 搜索: alias / hostname / 标签 / 备注"
+    search_placeholder: "搜索主机：alias / 主机名 / 标签 / 备注"
+    search_hint: "Enter 保留 · Esc 清除"
     include_warning: " ⚠ ~/.ssh/config Include 未生效，受管主机连接已禁用"
     keyring_warning: " ⚠ 此环境不支持保存密码（keyring 不可用）"
     connect: "连接"

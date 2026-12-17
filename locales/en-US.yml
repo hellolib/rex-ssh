@@ -245,7 +245,8 @@ panel:
   main:
     bottom_hint: "Enter connect  / search  n new  i scan"
     search_label: "Search"
-    search_placeholder: " / Search: alias / hostname / tag / notes"
+    search_placeholder: "Search hosts: alias / hostname / tag / notes"
+    search_hint: "Enter keep · Esc clear"
     include_warning: " ⚠ ~/.ssh/config Include is not active; managed host connections are disabled"
     keyring_warning: " ⚠ keyring is unavailable; passwords cannot be saved in this environment"
     connect: "Connect"

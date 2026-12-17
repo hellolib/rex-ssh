@@ -1891,50 +1891,22 @@ fn draw_compact_text(
 }
 
 fn search_control_width(app: &App) -> u16 {
-    const MAX_WIDTH: u16 = 24;
-    const CLEAR_WIDTH: u16 = 3;
-    let query_width = UnicodeWidthStr::width(app.search.as_str()) as u16;
-    if app.search_mode {
-        (UnicodeWidthStr::width(" ⌕ ") as u16)
-            .saturating_add(query_width)
-            .saturating_add(UnicodeWidthStr::width("▏") as u16)
-            .saturating_add(CLEAR_WIDTH)
-            .min(MAX_WIDTH)
-    } else if app.search.is_empty() {
-        3
-    } else {
-        (UnicodeWidthStr::width(" ⌕ ") as u16)
-            .saturating_add(query_width)
-            .saturating_add(1)
-            .saturating_add(CLEAR_WIDTH)
-            .min(MAX_WIDTH)
+    if app.search_mode || app.search.is_empty() {
+        return 3;
     }
+    let query_width = UnicodeWidthStr::width(app.search.as_str()) as u16;
+    (UnicodeWidthStr::width(" ⌕ ") as u16)
+        .saturating_add(query_width)
+        .saturating_add(1)
+        .saturating_add(3)
+        .min(30)
 }
 
 fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16) -> u16 {
     if x >= max_x {
         return x;
     }
-    let clear_w = 3u16.min(max_x - x);
-    let text_max = max_x.saturating_sub(x + clear_w);
-    if app.search_mode {
-        let text = format!(" ⌕ {}▏", app.search);
-        let shown = truncate_width(&text, text_max as usize);
-        let w = (UnicodeWidthStr::width(shown.as_str()) as u16).min(text_max);
-        if w > 0 {
-            let rect = Rect::new(x, y, w, 1);
-            f.render_widget(Paragraph::new(shown).style(theme::form_focus()), rect);
-            app.hits.push((rect, HitAction::Button(Btn::Search)));
-        }
-        let cx = x + w;
-        if clear_w > 0 {
-            let rect = Rect::new(cx, y, clear_w, 1);
-            f.render_widget(Paragraph::new(" × ").style(theme::secondary()), rect);
-            app.hits.push((rect, HitAction::Button(Btn::SearchClear)));
-        }
-        return cx + clear_w;
-    }
-    if app.search.is_empty() {
+    if app.search_mode || app.search.is_empty() {
         return draw_compact_text(
             f,
             app,
@@ -1946,10 +1918,11 @@ fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16)
             Some(HitAction::Button(Btn::Search)),
         );
     }
+    let clear_w = 3u16.min(max_x - x);
+    let text_max = max_x.saturating_sub(x + clear_w);
     let chip = format!(" ⌕ {} ", app.search);
-    let query_max = text_max.saturating_sub(0);
-    let shown = truncate_width(&chip, query_max as usize);
-    let w = (UnicodeWidthStr::width(shown.as_str()) as u16).min(query_max);
+    let shown = truncate_width(&chip, text_max as usize);
+    let w = (UnicodeWidthStr::width(shown.as_str()) as u16).min(text_max);
     if w > 0 {
         let rect = Rect::new(x, y, w, 1);
         f.render_widget(Paragraph::new(shown).style(theme::active_filter()), rect);
@@ -1962,6 +1935,82 @@ fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16)
         app.hits.push((rect, HitAction::Button(Btn::SearchClear)));
     }
     cx + clear_w
+}
+
+fn draw_search_bar(f: &mut Frame, app: &mut App, area: Rect) {
+    if area.height == 0 || area.width < 8 {
+        return;
+    }
+    let y = area.y;
+    let inner_x = area.x + 1;
+    let inner_w = area.width.saturating_sub(2);
+    let clear_w = 3u16.min(inner_w);
+    let clear_x = inner_x + inner_w - clear_w;
+    let hint = t!("panel.main.search_hint").to_string();
+    let hint_w = UnicodeWidthStr::width(hint.as_str()) as u16;
+    let show_hint = inner_w >= hint_w.saturating_add(clear_w).saturating_add(24);
+    let input_end = if show_hint {
+        clear_x.saturating_sub(hint_w.saturating_add(2))
+    } else {
+        clear_x.saturating_sub(1)
+    };
+    let text_x = inner_x + 3;
+    let text_max = input_end.saturating_sub(text_x) as usize;
+
+    let input_rect = Rect::new(area.x, y, input_end.saturating_sub(area.x), 1);
+    app.hits.push((input_rect, HitAction::Button(Btn::Search)));
+    f.render_widget(
+        Paragraph::new(" ⌕ ").style(theme::accent()),
+        Rect::new(area.x, y, 3u16.min(area.width), 1),
+    );
+    if text_max > 0 {
+        if app.search.is_empty() {
+            let placeholder = t!("panel.main.search_placeholder").to_string();
+            let shown = truncate_width(&placeholder, text_max);
+            f.render_widget(
+                Paragraph::new(shown).style(theme::muted()),
+                Rect::new(text_x, y, text_max as u16, 1),
+            );
+        } else {
+            let query_max = text_max.saturating_sub(1);
+            let query = truncate_width(&app.search, query_max);
+            let query_w = (UnicodeWidthStr::width(query.as_str()) as u16).min(query_max as u16);
+            let mut spans = vec![Span::styled(query, theme::text())];
+            if query_w < text_max as u16 {
+                spans.push(Span::styled("▏", theme::accent()));
+            }
+            f.render_widget(
+                Paragraph::new(Line::from(spans)),
+                Rect::new(text_x, y, text_max as u16, 1),
+            );
+        }
+    }
+    if show_hint && input_end < clear_x {
+        let hint_x = clear_x.saturating_sub(hint_w.saturating_add(2));
+        let shown = truncate_width(
+            &hint,
+            clear_x.saturating_sub(hint_x).saturating_sub(1) as usize,
+        );
+        f.render_widget(
+            Paragraph::new(shown).style(theme::muted()),
+            Rect::new(hint_x, y, hint_w.min(clear_x.saturating_sub(hint_x)), 1),
+        );
+    }
+    f.render_widget(
+        Paragraph::new(" × ").style(theme::secondary()),
+        Rect::new(clear_x, y, clear_w, 1),
+    );
+    app.hits.push((
+        Rect::new(clear_x, y, clear_w, 1),
+        HitAction::Button(Btn::SearchClear),
+    ));
+    if area.height > 1 {
+        let border = "─".repeat(area.width as usize);
+        f.render_widget(
+            Paragraph::new(border).style(theme::border()),
+            Rect::new(area.x, area.y + 1, area.width, 1),
+        );
+    }
 }
 
 fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
@@ -2040,6 +2089,12 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     let top_h = 2u16.min(inner.height);
     let bottom_h =
         if warning.is_some() { 2u16 } else { 1u16 }.min(inner.height.saturating_sub(top_h));
+    let search_h =
+        if app.search_mode && inner.height >= top_h.saturating_add(bottom_h).saturating_add(4) {
+            2u16
+        } else {
+            0u16
+        };
     let right_x = inner.x + inner.width;
 
     // Row 1: title, search control, view tabs, and right-side icon buttons.
@@ -2172,7 +2227,14 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         );
     }
 
-    let content_top = inner.y + top_h;
+    if search_h > 0 {
+        draw_search_bar(
+            f,
+            app,
+            Rect::new(inner.x, inner.y + top_h, inner.width, search_h),
+        );
+    }
+    let content_top = inner.y + top_h + search_h;
     let bottom_y = inner.y + inner.height - bottom_h;
     if bottom_y > content_top {
         let content = Rect::new(inner.x, content_top, inner.width, bottom_y - content_top);
@@ -4032,15 +4094,19 @@ mod tests {
         let recent_col = header.find(&recent).expect("recent view tab");
         assert!(search_col > recent_col, "{header}");
         app.search_mode = true;
+        app.rebuild_rows(None);
+        let text = render_text(&mut app, 100, 30);
+        let search_bar = text.lines().nth(2).expect("dedicated search bar");
+        assert!(search_bar.contains('⌕'), "{search_bar}");
+        assert!(search_bar.contains("×"), "{search_bar}");
         app.search = "production".into();
         app.rebuild_rows(None);
         let text = render_text(&mut app, 100, 30);
-        let header = text.lines().next().unwrap();
-        assert!(header.contains("⌕ production▏"), "{header}");
-        let search_col = header.find('⌕').expect("search input");
-        let recent_col = header.find(&recent).expect("recent view tab");
-        assert!(search_col > recent_col, "{header}");
-        assert!(header.contains('×'), "{header}");
+        let search_bar = text.lines().nth(2).expect("dedicated search bar");
+        assert!(search_bar.contains("production▏"), "{search_bar}");
+        assert!(search_bar.contains("Enter"), "{search_bar}");
+        let search_col = search_bar.find('⌕').expect("search input");
+        assert!(search_col < 5, "{search_bar}");
     }
 
     #[test]
