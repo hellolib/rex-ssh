@@ -1882,6 +1882,27 @@ fn draw_compact_text(
     x + w
 }
 
+fn search_control_width(app: &App) -> u16 {
+    const MAX_WIDTH: u16 = 24;
+    const CLEAR_WIDTH: u16 = 3;
+    let query_width = UnicodeWidthStr::width(app.search.as_str()) as u16;
+    if app.search_mode {
+        (UnicodeWidthStr::width(" ⌕ ") as u16)
+            .saturating_add(query_width)
+            .saturating_add(UnicodeWidthStr::width("▏") as u16)
+            .saturating_add(CLEAR_WIDTH)
+            .min(MAX_WIDTH)
+    } else if app.search.is_empty() {
+        3
+    } else {
+        (UnicodeWidthStr::width(" ⌕ ") as u16)
+            .saturating_add(query_width)
+            .saturating_add(1)
+            .saturating_add(CLEAR_WIDTH)
+            .min(MAX_WIDTH)
+    }
+}
+
 fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16) -> u16 {
     if x >= max_x {
         return x;
@@ -2039,17 +2060,23 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             icons_left = right_x;
         }
 
+        let search_w = search_control_width(app);
+        let search_x = if inner.width >= 18 && icons_left > inner.x {
+            icons_left.saturating_sub(search_w).max(inner.x)
+        } else {
+            icons_left
+        };
         let mut x = inner.x;
         let title = "rex-ssh";
         let title_w = UnicodeWidthStr::width(title) as u16;
-        if x + title_w <= icons_left {
+        if x + title_w < search_x {
             f.render_widget(
                 Paragraph::new(title).style(theme::title()),
                 Rect::new(x, y, title_w, 1),
             );
             x += title_w + 1;
         }
-        x = draw_search_control(f, app, x, y, icons_left).saturating_add(1);
+        let tabs_right = search_x.saturating_sub(1);
         for (btn, label, active) in [
             (
                 Btn::ViewAll,
@@ -2078,12 +2105,13 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                 app,
                 x,
                 y,
-                icons_left,
+                tabs_right,
                 &shown,
                 style,
                 Some(HitAction::Button(btn)),
             );
         }
+        draw_search_control(f, app, search_x, y, icons_left);
     }
 
     // Row 2: compact group/source filters.
@@ -3966,6 +3994,29 @@ mod tests {
         assert!(!app.search_mode);
         assert!(app.search.is_empty());
         assert_eq!(app.rows.len(), 3);
+    }
+
+    #[test]
+    fn search_control_sits_on_right_side_of_header() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        let recent = t!("panel.view.recent").to_string();
+        let text = render_text(&mut app, 100, 30);
+        let header = text.lines().next().unwrap();
+        let search_col = header.find('⌕').expect("search icon");
+        let recent_col = header.find(&recent).expect("recent view tab");
+        assert!(search_col > recent_col, "{header}");
+        app.search_mode = true;
+        app.search = "production".into();
+        app.rebuild_rows(None);
+        let text = render_text(&mut app, 100, 30);
+        let header = text.lines().next().unwrap();
+        assert!(header.contains("⌕ production▏"), "{header}");
+        let search_col = header.find('⌕').expect("search input");
+        let recent_col = header.find(&recent).expect("recent view tab");
+        assert!(search_col > recent_col, "{header}");
+        assert!(header.contains('×'), "{header}");
     }
 
     #[test]
