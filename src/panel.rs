@@ -1643,6 +1643,19 @@ fn draw_button(
     x + w + 1
 }
 
+fn buttons_row_width(buttons: &[(Btn, String, bool, bool)]) -> u16 {
+    let mut total: u16 = 0;
+    for (i, (_, label, _, _)) in buttons.iter().enumerate() {
+        if i > 0 {
+            total = total.saturating_add(1);
+        }
+        total = total
+            .saturating_add(UnicodeWidthStr::width(label.as_str()) as u16)
+            .saturating_add(2);
+    }
+    total
+}
+
 fn draw_button_flow(
     f: &mut Frame,
     app: &mut App,
@@ -1651,7 +1664,12 @@ fn draw_button_flow(
     y_limit: u16,
     buttons: &[(Btn, String, bool, bool)],
 ) {
-    let mut x = inner.x;
+    // Bottom button rows sit on the right edge; wrap from the left only when too wide.
+    let mut x = if button_rows_needed(inner.width, buttons) <= 1 {
+        inner.x + inner.width.saturating_sub(buttons_row_width(buttons))
+    } else {
+        inner.x
+    };
     let mut y = y_start;
     for (btn, label, focused, disabled) in buttons {
         if y >= y_limit {
@@ -2533,21 +2551,13 @@ fn draw_confirm_modal(
         Paragraph::new(truncate_multiline(message, inner.width as usize)).style(theme::text()),
         msg_rect,
     );
-    let mut x = inner.x;
     let y = inner.y + inner.height.saturating_sub(1);
-    for (i, (label, btn)) in buttons.iter().enumerate() {
-        x = draw_button(
-            f,
-            app,
-            x,
-            y,
-            inner.x + inner.width,
-            label,
-            *btn,
-            focus == i,
-            false,
-        );
-    }
+    let items: Vec<(Btn, String, bool, bool)> = buttons
+        .iter()
+        .enumerate()
+        .map(|(i, (label, btn))| (*btn, (*label).to_string(), focus == i, false))
+        .collect();
+    draw_button_flow(f, app, inner, y, inner.y + inner.height, &items);
 }
 
 fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, message: &str) {
@@ -2561,16 +2571,18 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
         Rect::new(inner.x, inner.y, inner.width, msg_h),
     );
     let y = inner.y + inner.height.saturating_sub(1);
-    draw_button(
+    draw_button_flow(
         f,
         app,
-        inner.x,
+        inner,
         y,
-        inner.x + inner.width,
-        &t!("panel.modal.message_ok"),
-        Btn::MessageOk,
-        true,
-        false,
+        inner.y + inner.height,
+        &[(
+            Btn::MessageOk,
+            t!("panel.modal.message_ok").to_string(),
+            true,
+            false,
+        )],
     );
 }
 
@@ -2612,33 +2624,34 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
         Rect::new(inner.x, inner.y, inner.width, msg_h as u16),
     );
     let y = inner.y + inner.height.saturating_sub(1);
-    let mut x = inner.x;
-    x = draw_button(
-        f,
-        app,
-        x,
-        y,
-        inner.x + inner.width,
-        &t!("panel.modal.help_close"),
-        Btn::HelpClose,
-        true,
-        false,
-    );
+    let mut occupied_from = inner.x;
     if max_scroll > 0 {
         let hint = format!("↑/↓ {} / {}", app.help_scroll + 1, max_scroll + 1);
-        let w = (UnicodeWidthStr::width(hint.as_str()) as u16).min(
-            inner
-                .x
-                .saturating_add(inner.width)
-                .saturating_sub(x)
-                .saturating_sub(1),
-        );
-        if w > 0 {
+        let w = UnicodeWidthStr::width(hint.as_str()) as u16;
+        if w > 0 && w < inner.width {
             f.render_widget(
                 Paragraph::new(truncate_width(&hint, w as usize)).style(theme::muted()),
-                Rect::new(inner.x + inner.width - w, y, w, 1),
+                Rect::new(inner.x, y, w, 1),
             );
+            occupied_from = inner.x + w + 1;
         }
+    }
+    let close_w = UnicodeWidthStr::width(t!("panel.modal.help_close").as_ref()) as u16 + 2;
+    let close_x = (inner.x + inner.width).saturating_sub(close_w);
+    if close_x > occupied_from || max_scroll == 0 {
+        draw_button_flow(
+            f,
+            app,
+            inner,
+            y,
+            inner.y + inner.height,
+            &[(
+                Btn::HelpClose,
+                t!("panel.modal.help_close").to_string(),
+                true,
+                false,
+            )],
+        );
     }
 }
 
@@ -2693,28 +2706,26 @@ fn draw_host_key_confirm(
         Rect::new(inner.x, inner.y, inner.width, text_h),
     );
     let y = inner.y + inner.height.saturating_sub(1);
-    let mut x = inner.x;
-    x = draw_button(
+    draw_button_flow(
         f,
         app,
-        x,
+        inner,
         y,
-        inner.x + inner.width,
-        &t!("panel.host_key.confirm"),
-        Btn::HostKeyConfirm,
-        focus == 0,
-        false,
-    );
-    draw_button(
-        f,
-        app,
-        x,
-        y,
-        inner.x + inner.width,
-        &t!("panel.host_key.cancel"),
-        Btn::HostKeyCancel,
-        focus == 1,
-        false,
+        inner.y + inner.height,
+        &[
+            (
+                Btn::HostKeyCancel,
+                t!("panel.host_key.cancel").to_string(),
+                focus == 1,
+                false,
+            ),
+            (
+                Btn::HostKeyConfirm,
+                t!("panel.host_key.confirm").to_string(),
+                focus == 0,
+                false,
+            ),
+        ],
     );
 }
 
@@ -2893,9 +2904,9 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     }
     let buttons = [
         (
-            Btn::FormSave,
-            t!("panel.modal.form_save").to_string(),
-            form.focus == BTN_SAVE,
+            Btn::FormCancel,
+            t!("panel.modal.form_cancel").to_string(),
+            form.focus == BTN_CANCEL,
             false,
         ),
         (
@@ -2909,9 +2920,9 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             form.testing || app.test_rx.is_some(),
         ),
         (
-            Btn::FormCancel,
-            t!("panel.modal.form_cancel").to_string(),
-            form.focus == BTN_CANCEL,
+            Btn::FormSave,
+            t!("panel.modal.form_save").to_string(),
+            form.focus == BTN_SAVE,
             false,
         ),
     ];
@@ -3057,9 +3068,9 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     );
     let buttons = [
         (
-            Btn::SettingsSave,
-            t!("panel.modal.settings_save").to_string(),
-            state.focus == S_BTN_SAVE,
+            Btn::SettingsCancel,
+            t!("panel.modal.settings_cancel").to_string(),
+            state.focus == S_BTN_CANCEL,
             false,
         ),
         (
@@ -3069,9 +3080,9 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             false,
         ),
         (
-            Btn::SettingsCancel,
-            t!("panel.modal.settings_cancel").to_string(),
-            state.focus == S_BTN_CANCEL,
+            Btn::SettingsSave,
+            t!("panel.modal.settings_save").to_string(),
+            state.focus == S_BTN_SAVE,
             false,
         ),
     ];
