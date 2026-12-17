@@ -2120,11 +2120,16 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     if top_h > 0 {
         let y = inner.y;
         let mut icons_left = right_x;
+        let layout_icon = if app.settings.effective.panel_layout == "sidecar" {
+            icons::LAYOUT_SIDECAR
+        } else {
+            icons::LAYOUT_OVERLAY
+        };
         let icon_items = [
             (Btn::Close, icons::CLOSE, theme::error()),
             (Btn::Help, icons::HELP, theme::accent()),
             (Btn::Settings, icons::SETTINGS, theme::accent()),
-            (Btn::Layout, icons::LAYOUT, theme::accent()),
+            (Btn::Layout, layout_icon, theme::accent()),
         ];
         if inner.width >= 18 {
             for (btn, icon, style) in icon_items {
