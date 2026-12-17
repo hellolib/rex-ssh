@@ -37,7 +37,7 @@ pub fn active_filter() -> Style {
 }
 
 pub fn selected() -> Style {
-    Style::default().add_modifier(Modifier::UNDERLINED | Modifier::BOLD)
+    Style::default().add_modifier(Modifier::BOLD)
 }
 
 pub fn hovered() -> Style {
