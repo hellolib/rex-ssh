@@ -241,6 +241,7 @@ struct RowItem {
     tags: Vec<String>,
     notes: String,
     managed: bool,
+    imported_local: bool,
     source_label: String,
     credentials: CredentialsState,
     target: String,
@@ -578,6 +579,7 @@ struct App {
     include_active: bool,
     hosts_map: BTreeMap<String, HostRecord>,
     external_map: BTreeMap<String, ExternalHost>,
+    external_aliases: BTreeSet<String>,
     hidden_external: BTreeSet<String>,
     manual_external_scan: bool,
     rows: Vec<RowItem>,
@@ -618,6 +620,7 @@ impl App {
             include_active: false,
             hosts_map: BTreeMap::new(),
             external_map: BTreeMap::new(),
+            external_aliases: BTreeSet::new(),
             hidden_external: BTreeSet::new(),
             manual_external_scan: false,
             rows: Vec::new(),
@@ -679,9 +682,11 @@ impl App {
         if external_scanned {
             self.manual_external_scan = true;
         }
+        let scanned_external = crate::external::scan_external_hosts(&self.paths).hosts;
+        self.external_aliases = scanned_external.keys().cloned().collect();
         let mut external_map =
             if self.settings.effective.auto_import_external || self.manual_external_scan {
-                crate::external::scan_external_hosts(&self.paths).hosts
+                scanned_external
             } else {
                 BTreeMap::new()
             };
@@ -810,6 +815,7 @@ impl App {
                 tags: h.tags.clone(),
                 notes: h.notes.clone(),
                 managed: true,
+                imported_local: self.external_aliases.contains(&h.alias),
                 source_label: "managed".into(),
                 credentials: h.credentials.clone(),
                 target: h.display_target(),
@@ -830,6 +836,7 @@ impl App {
                 tags: Vec::new(),
                 notes: String::new(),
                 managed: false,
+                imported_local: false,
                 source_label: h.source_file.clone(),
                 credentials: CredentialsState::default(),
                 target: h.display_target(),
@@ -1702,6 +1709,14 @@ fn row_actions(row: &RowItem) -> Vec<RowAction> {
     }
 }
 
+fn display_alias(row: &RowItem) -> String {
+    if row.imported_local {
+        format!("{} [{}]", row.alias, t!("panel.list.local_marker"))
+    } else {
+        row.alias.clone()
+    }
+}
+
 fn row_line(
     row: &RowItem,
     selected: bool,
@@ -1755,7 +1770,7 @@ fn row_line(
         theme::text()
     };
     if left_width > used {
-        let alias = truncate_width(&row.alias, left_width.saturating_sub(used));
+        let alias = truncate_width(&display_alias(row), left_width.saturating_sub(used));
         let alias_w = UnicodeWidthStr::width(alias.as_str());
         spans.push(Span::styled(alias, alias_style));
         used += alias_w;
@@ -1786,7 +1801,7 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(vec![
         Span::styled(format!("{} ", icons::HOST), theme::text()),
-        Span::styled(row.alias.clone(), title_style),
+        Span::styled(display_alias(row), title_style),
     ]));
     lines.push(Line::from(vec![
         Span::styled(format!("{}: ", t!("panel.detail.source")), label_style),
@@ -4059,6 +4074,7 @@ mod tests {
             include_active: false,
             hosts_map: BTreeMap::new(),
             external_map: BTreeMap::new(),
+            external_aliases: BTreeSet::new(),
             hidden_external: BTreeSet::new(),
             manual_external_scan: false,
             rows: Vec::new(),
@@ -4620,6 +4636,12 @@ mod tests {
             .expect("imported row");
         assert!(row.managed, "imported host should be managed");
         assert_eq!(row_actions(row), vec![RowAction::Edit, RowAction::Delete]);
+        let (line, _) = row_line(row, false, false, 100);
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            text.contains(&format!("[{}]", t!("panel.list.local_marker"))),
+            "imported host name should carry local marker: {text}"
+        );
     }
 
     #[test]
