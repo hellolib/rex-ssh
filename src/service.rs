@@ -1,6 +1,6 @@
 use crate::external::{scan_external_hosts, ExternalHost};
 use crate::keyring_store::{self, CredentialKind};
-use crate::model::{HostRecord, SettingsPatch};
+use crate::model::{HostIcon, HostRecord, SettingsPatch};
 use crate::paths::Paths;
 use crate::settings::ResolvedSettings;
 use crate::ssh_config::{ensure_include, remove_include, write_managed_config};
@@ -25,6 +25,7 @@ pub struct ListedHost {
     pub port: Option<u16>,
     pub group: Option<String>,
     pub tags: Vec<String>,
+    pub icon: HostIcon,
     pub notes: String,
     pub source: HostSource,
     pub source_label: String,
@@ -235,6 +236,7 @@ pub fn list_hosts(paths: &Paths) -> Result<HostList, String> {
             port: h.port,
             group: h.group.clone(),
             tags: h.tags.clone(),
+            icon: h.icon.clone(),
             notes: h.notes.clone(),
             source: HostSource::Managed,
             source_label: "managed".into(),
@@ -255,6 +257,7 @@ pub fn list_hosts(paths: &Paths) -> Result<HostList, String> {
             port: h.port,
             group: None,
             tags: vec![],
+            icon: HostIcon::default(),
             notes: String::new(),
             source: HostSource::External,
             source_label: h.source_file.clone(),

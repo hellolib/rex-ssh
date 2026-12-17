@@ -1,7 +1,7 @@
 use crate::external::ExternalHost;
 use crate::icons;
 use crate::keyring_store::{self, CredentialKind, KeyringStatus};
-use crate::model::{CredentialsState, HostRecord, SettingsPatch};
+use crate::model::{CredentialsState, HostIcon, HostRecord, SettingsPatch};
 use crate::paths::Paths;
 use crate::service::{self, SaveError};
 use crate::settings::{self, ResolvedSettings};
@@ -239,6 +239,7 @@ struct RowItem {
     port: Option<u16>,
     group: Option<String>,
     tags: Vec<String>,
+    icon: HostIcon,
     notes: String,
     managed: bool,
     source_label: String,
@@ -319,6 +320,7 @@ struct FormState {
     tags: String,
     notes: String,
     extra_options: String,
+    icon: HostIcon,
     password: String,
     passphrase: String,
     clear_password: bool,
@@ -342,19 +344,20 @@ const F_GROUP: usize = 6;
 const F_TAGS: usize = 7;
 const F_NOTES: usize = 8;
 const F_EXTRA: usize = 9;
-const F_PASSWORD: usize = 10;
-const F_PASSPHRASE: usize = 11;
-const F_CLEAR_PWD: usize = 12;
-const F_CLEAR_PASS: usize = 13;
-const FIELD_COUNT: usize = 14;
-const BTN_SAVE: usize = 14;
-const BTN_TEST: usize = 15;
-const BTN_CANCEL: usize = 16;
-const FORM_ITEMS: usize = 17;
+const F_ICON: usize = 10;
+const F_PASSWORD: usize = 11;
+const F_PASSPHRASE: usize = 12;
+const F_CLEAR_PWD: usize = 13;
+const F_CLEAR_PASS: usize = 14;
+const FIELD_COUNT: usize = 15;
+const BTN_SAVE: usize = 15;
+const BTN_TEST: usize = 16;
+const BTN_CANCEL: usize = 17;
+const FORM_ITEMS: usize = 18;
 
 fn form_snapshot(f: &FormState) -> String {
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         f.alias,
         f.hostname,
         f.user,
@@ -365,6 +368,7 @@ fn form_snapshot(f: &FormState) -> String {
         f.tags,
         f.notes,
         f.extra_options,
+        matches!(f.icon, HostIcon::Screen),
         f.password.len(),
         f.passphrase.len(),
         f.clear_password,
@@ -387,6 +391,7 @@ impl FormState {
             tags: String::new(),
             notes: String::new(),
             extra_options: String::new(),
+            icon: HostIcon::default(),
             password: String::new(),
             passphrase: String::new(),
             clear_password: false,
@@ -416,6 +421,7 @@ impl FormState {
             tags: host.tags.join(", "),
             notes: host.notes.clone(),
             extra_options: host.extra_options.join("; "),
+            icon: host.icon.clone(),
             password: String::new(),
             passphrase: String::new(),
             clear_password: false,
@@ -448,6 +454,7 @@ impl FormState {
             F_TAGS => t!("panel.form.tags").to_string(),
             F_NOTES => t!("panel.form.notes").to_string(),
             F_EXTRA => t!("panel.form.extra_options").to_string(),
+            F_ICON => t!("panel.form.icon").to_string(),
             F_PASSWORD => t!("panel.form.password").to_string(),
             F_PASSPHRASE => t!("panel.form.passphrase").to_string(),
             F_CLEAR_PWD => t!("panel.form.clear_password").to_string(),
@@ -724,6 +731,7 @@ impl App {
                 port: h.port,
                 group: h.group.clone().filter(|g| !g.trim().is_empty()),
                 tags: h.tags.clone(),
+                icon: h.icon.clone(),
                 notes: h.notes.clone(),
                 managed: true,
                 source_label: "managed".into(),
@@ -744,6 +752,7 @@ impl App {
                 port: h.port,
                 group: None,
                 tags: Vec::new(),
+                icon: HostIcon::default(),
                 notes: String::new(),
                 managed: false,
                 source_label: h.source_file.clone(),
@@ -1191,6 +1200,7 @@ fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
         extra_options: parse_extra_options(&form.extra_options),
         group: Some(form.group.trim().to_string()).filter(|s| !s.is_empty()),
         tags: parse_tags(&form.tags),
+        icon: form.icon.clone(),
         notes: form.notes.trim().to_string(),
         credentials: existing
             .as_ref()
@@ -1651,7 +1661,7 @@ fn row_line(
         },
     ));
     let mut used = UnicodeWidthStr::width(mark.as_str());
-    let host_icon = format!("{} ", icons::HOST);
+    let host_icon = format!("{} ", icons::host_glyph(&row.icon));
     used += UnicodeWidthStr::width(host_icon.as_str());
     spans.push(Span::styled(host_icon, theme::text()));
 
@@ -1692,7 +1702,10 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
     let label_style = theme::accent();
     let title_style = theme::title();
     let mut lines: Vec<Line<'static>> = Vec::new();
-    lines.push(Line::from(Span::styled(row.alias.clone(), title_style)));
+    lines.push(Line::from(vec![
+        Span::styled(format!("{} ", icons::host_glyph(&row.icon)), theme::text()),
+        Span::styled(row.alias.clone(), title_style),
+    ]));
     lines.push(Line::from(vec![
         Span::styled(format!("{}: ", t!("panel.detail.source")), label_style),
         Span::raw(if row.managed {
@@ -2514,6 +2527,14 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             theme::secondary(),
         ));
         let content = match idx {
+            F_ICON => {
+                let monitor = icons::host_glyph(&HostIcon::Monitor);
+                let screen = icons::host_glyph(&HostIcon::Screen);
+                match form.icon {
+                    HostIcon::Monitor => format!("[{monitor}]  {screen}"),
+                    HostIcon::Screen => format!("{monitor}  [{screen}]"),
+                }
+            }
             F_CLEAR_PWD => format!(
                 "[{}] {} ({})",
                 if form.clear_password { "x" } else { " " },
@@ -2873,6 +2894,12 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
             return Some(Modal::Form(form));
         }
         (KeyCode::Enter, _) => match form.focus {
+            F_ICON => {
+                form.icon = form.icon.toggled();
+                form.test_result = None;
+                form.error = None;
+                return Some(Modal::Form(form));
+            }
             F_CLEAR_PWD => {
                 form.clear_password = !form.clear_password;
                 return Some(Modal::Form(form));
@@ -2899,6 +2926,7 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
         },
         (KeyCode::Left, _) | (KeyCode::Right, _) => {
             match form.focus {
+                F_ICON => form.icon = form.icon.toggled(),
                 F_CLEAR_PWD => form.clear_password = !form.clear_password,
                 F_CLEAR_PASS => form.clear_passphrase = !form.clear_passphrase,
                 BTN_SAVE | BTN_TEST | BTN_CANCEL => {
@@ -2929,6 +2957,12 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
                 return Some(Modal::Form(form));
             }
             return submit_form(app, form);
+        }
+        (KeyCode::Char(' '), _) if form.focus == F_ICON => {
+            form.icon = form.icon.toggled();
+            form.test_result = None;
+            form.error = None;
+            return Some(Modal::Form(form));
         }
         (KeyCode::Char(c), _) => {
             let focus = form.focus;
@@ -3441,6 +3475,7 @@ fn handle_form_field_click(app: &mut App, mut form: FormState, idx: usize) -> Op
     }
     form.focus = idx;
     match idx {
+        F_ICON => form.icon = form.icon.toggled(),
         F_CLEAR_PWD => form.clear_password = !form.clear_password,
         F_CLEAR_PASS => form.clear_passphrase = !form.clear_passphrase,
         _ => {}

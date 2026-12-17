@@ -165,6 +165,7 @@ panel:
     tags: "标签（逗号分隔）"
     notes: "备注"
     extra_options: "额外 ssh 选项（分号分隔）"
+    icon: "主机图标"
     password: "登录密码（存 keyring）"
     passphrase: "私钥口令（存 keyring）"
     clear_password: "清除已保存密码"

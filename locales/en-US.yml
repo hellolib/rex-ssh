@@ -165,6 +165,7 @@ panel:
     tags: "Tags (comma separated)"
     notes: "Notes"
     extra_options: "Extra ssh options (semicolon separated)"
+    icon: "Host icon"
     password: "Login password (stored in keyring)"
     passphrase: "Private key passphrase (stored in keyring)"
     clear_password: "Clear saved password"

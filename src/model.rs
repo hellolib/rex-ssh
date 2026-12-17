@@ -10,6 +10,27 @@ pub struct CredentialsState {
     pub passphrase_saved: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum HostIcon {
+    #[default]
+    Monitor,
+    Screen,
+}
+
+impl HostIcon {
+    pub fn is_default(&self) -> bool {
+        matches!(self, HostIcon::Monitor)
+    }
+
+    pub fn toggled(&self) -> Self {
+        match self {
+            HostIcon::Monitor => HostIcon::Screen,
+            HostIcon::Screen => HostIcon::Monitor,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HostRecord {
     pub id: String,
@@ -29,6 +50,8 @@ pub struct HostRecord {
     pub group: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "HostIcon::is_default")]
+    pub icon: HostIcon,
     #[serde(default)]
     pub notes: String,
     #[serde(default)]
@@ -48,6 +71,7 @@ impl HostRecord {
             extra_options: Vec::new(),
             group: None,
             tags: Vec::new(),
+            icon: HostIcon::default(),
             notes: String::new(),
             credentials: CredentialsState::default(),
         }
@@ -203,4 +227,24 @@ impl EffectiveSettings {
 
 pub fn normalize_lower(s: &str) -> String {
     s.trim().to_ascii_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_icon_defaults_to_monitor_and_roundtrips_screen() {
+        let mut h = HostRecord::new("prod", "10.0.0.1");
+        assert_eq!(h.icon, HostIcon::Monitor);
+        h.icon = h.icon.toggled();
+        assert_eq!(h.icon, HostIcon::Screen);
+        let json = serde_json::to_string(&h).unwrap();
+        assert!(json.contains("\"icon\":\"screen\""), "{json}");
+        let back: HostRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.icon, HostIcon::Screen);
+        let legacy: HostRecord =
+            serde_json::from_str(r#"{"id":"x","alias":"a","hostname":"h"}"#).unwrap();
+        assert_eq!(legacy.icon, HostIcon::Monitor);
+    }
 }

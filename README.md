@@ -14,7 +14,7 @@ and open connections as tabs or sessions.
   (`~/.local/share/rex-ssh/ssh_config`) included from `~/.ssh/config`
 - Imports / read-only view of existing hosts from `~/.ssh/config` (including `Include` files)
   with "copy to managed" support
-- Create/edit/delete hosts with validation; optional group, tags and notes
+- Create/edit/delete hosts with validation; optional group, tags, host icon and notes
 - System keyring integration for saved passwords and key passphrases (Secret Service on Linux,
   Keychain on macOS), with `rex-ssh askpass` helper
 - Test Connection uses the unsaved form values with `ssh -o ...` and never modifies `known_hosts`
