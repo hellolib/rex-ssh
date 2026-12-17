@@ -2194,11 +2194,6 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                     layout_icon,
                     t!("panel.main.layout").to_string(),
                 ),
-                (
-                    Btn::Settings,
-                    icons::SETTINGS,
-                    t!("panel.main.settings").to_string(),
-                ),
             ];
             for (btn, icon, label) in actions {
                 let text = if show_labels {
@@ -2216,7 +2211,37 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             }
         }
         let search_label = show_labels.then(|| t!("panel.main.search_label").to_string());
-        draw_search_control(f, app, left_x, y, right_limit, search_label.as_deref());
+        let settings_text = if show_labels {
+            format!("{} {} ", icons::SETTINGS, t!("panel.main.settings"))
+        } else {
+            format!("{} ", icons::SETTINGS)
+        };
+        let settings_w = UnicodeWidthStr::width(settings_text.as_str()) as u16;
+        if app.search_mode {
+            let settings_x = right_limit.saturating_sub(settings_w);
+            let search_max = if settings_x > left_x {
+                settings_x - 1
+            } else {
+                right_limit
+            };
+            draw_search_control(f, app, left_x, y, search_max, None);
+            if left_x < right_limit
+                && settings_x >= left_x
+                && settings_x + settings_w <= right_limit
+            {
+                let rect = Rect::new(settings_x, y, settings_w, 1);
+                f.render_widget(Paragraph::new(settings_text).style(theme::accent()), rect);
+                app.hits.push((rect, HitAction::Button(Btn::Settings)));
+            }
+        } else {
+            let after_search =
+                draw_search_control(f, app, left_x, y, right_limit, search_label.as_deref());
+            if inner.width >= 18 && after_search.saturating_add(settings_w) <= right_limit {
+                let rect = Rect::new(after_search, y, settings_w, 1);
+                f.render_widget(Paragraph::new(settings_text).style(theme::accent()), rect);
+                app.hits.push((rect, HitAction::Button(Btn::Settings)));
+            }
+        }
     }
 
     // Row 2: compact group/source filters, shown only when a filter is active.
@@ -4267,7 +4292,7 @@ mod tests {
         let text = render_text(&mut app, 100, 30);
         let header = text
             .lines()
-            .find(|line| line.contains('⌕'))
+            .find(|line| line.contains(icons::SEARCH))
             .expect("header row");
         for key in [
             "panel.main.search_label",
@@ -4291,7 +4316,7 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         let header_idx = lines
             .iter()
-            .position(|line| line.contains('[') && line.contains('⌕'))
+            .position(|line| line.contains('[') && line.contains(icons::SEARCH))
             .expect("header row");
         let header = lines[header_idx];
         assert!(header.contains('×'), "{header}");
@@ -4307,7 +4332,7 @@ mod tests {
             .expect("header search input");
         assert!(!header.contains("rex-ssh"), "{header}");
         assert!(header.contains("production▏"), "{header}");
-        assert!(header.contains('⌕'), "{header}");
+        assert!(header.contains(icons::SEARCH), "{header}");
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
         let header = text
