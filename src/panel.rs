@@ -2025,53 +2025,16 @@ fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16)
     cx + clear_w
 }
 
-fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
+fn draw_bottom_bar(f: &mut Frame, area: Rect) {
     if area.height == 0 || area.width == 0 {
         return;
     }
     let hint = t!("panel.main.bottom_hint").to_string();
-    let buttons = [
-        (Btn::New, t!("panel.main.new").to_string()),
-        (Btn::Layout, t!("panel.main.layout").to_string()),
-        (Btn::Settings, t!("panel.main.settings").to_string()),
-        (Btn::Help, t!("panel.main.help").to_string()),
-        (Btn::Close, t!("panel.main.close").to_string()),
-    ];
-    let buttons_width: u16 = buttons
-        .iter()
-        .map(|(_, label)| (UnicodeWidthStr::width(label.as_str()) as u16) + 3)
-        .sum();
-    if area.width >= buttons_width {
-        let btn_x = area.x + area.width.saturating_sub(buttons_width);
-        let hint_w = btn_x.saturating_sub(area.x + 1);
-        if hint_w > 0 {
-            let shown = truncate_width(&hint, hint_w as usize);
-            f.render_widget(
-                Paragraph::new(shown).style(theme::muted()),
-                Rect::new(area.x, area.y, hint_w, 1),
-            );
-        }
-        let mut x = btn_x;
-        for (btn, label) in buttons {
-            x = draw_button(
-                f,
-                app,
-                x,
-                area.y,
-                area.x + area.width,
-                &label,
-                btn,
-                false,
-                false,
-            );
-        }
-    } else {
-        let shown = truncate_width(&hint, area.width as usize);
-        f.render_widget(
-            Paragraph::new(shown).style(theme::muted()),
-            Rect::new(area.x, area.y, area.width, 1),
-        );
-    }
+    let shown = truncate_width(&hint, area.width as usize);
+    f.render_widget(
+        Paragraph::new(shown).style(theme::muted()),
+        Rect::new(area.x, area.y, area.width, 1),
+    );
 }
 
 fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
@@ -2116,6 +2079,8 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             (Btn::Close, "×", theme::error()),
             (Btn::Help, "?", theme::accent()),
             (Btn::Settings, "⚙", theme::accent()),
+            (Btn::Layout, "▤", theme::accent()),
+            (Btn::New, "+", theme::success()),
         ];
         if inner.width >= 18 {
             for (btn, icon, style) in icon_items {
@@ -2271,7 +2236,6 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     }
     draw_bottom_bar(
         f,
-        app,
         Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
     );
     draw_toast(f, app, inner);
