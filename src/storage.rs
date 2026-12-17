@@ -190,38 +190,45 @@ pub fn remove_recent_for_host(paths: &Paths, host_id: &str) -> Result<(), String
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct HiddenExternalFile {
+struct ExternalStateFile {
     #[serde(default)]
     hidden: Vec<String>,
+    #[serde(default)]
+    scanned: bool,
 }
 
-fn hidden_external_path(paths: &Paths) -> PathBuf {
+fn external_state_path(paths: &Paths) -> PathBuf {
     paths.data_dir.join("external_hidden.json")
 }
 
-pub fn load_hidden_external(paths: &Paths) -> Result<BTreeSet<String>, String> {
-    let path = hidden_external_path(paths);
+pub fn load_external_state(paths: &Paths) -> Result<(BTreeSet<String>, bool), String> {
+    let path = external_state_path(paths);
     let text = read_to_string_if_exists(&path)
         .map_err(|e| format!("read {} failed: {e}", path.display()))?;
     match text {
         Some(t) if !t.trim().is_empty() => {
-            let file: HiddenExternalFile = serde_json::from_str(&t)
+            let file: ExternalStateFile = serde_json::from_str(&t)
                 .map_err(|e| format!("parse {} failed: {e}", path.display()))?;
-            Ok(file.hidden.into_iter().collect())
+            Ok((file.hidden.into_iter().collect(), file.scanned))
         }
-        _ => Ok(BTreeSet::new()),
+        _ => Ok((BTreeSet::new(), false)),
     }
 }
 
-pub fn save_hidden_external(paths: &Paths, hidden: &BTreeSet<String>) -> Result<(), String> {
+pub fn save_external_state(
+    paths: &Paths,
+    hidden: &BTreeSet<String>,
+    scanned: bool,
+) -> Result<(), String> {
     paths
         .ensure_data_dir()
         .map_err(|e| format!("create data dir failed: {e}"))?;
     let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
-    let file = HiddenExternalFile {
+    let file = ExternalStateFile {
         hidden: hidden.iter().cloned().collect(),
+        scanned,
     };
-    json_atomic_write(&hidden_external_path(paths), &file)
+    json_atomic_write(&external_state_path(paths), &file)
 }
 
 pub fn load_settings_patch(paths: &Paths) -> Result<SettingsPatch, String> {

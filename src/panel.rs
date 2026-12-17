@@ -689,7 +689,12 @@ impl App {
             .map(|h| h.hosts)
             .unwrap_or_default();
         let _ = self.refresh_settings();
-        self.hidden_external = storage::load_hidden_external(&self.paths).unwrap_or_default();
+        let (hidden_external, external_scanned) =
+            storage::load_external_state(&self.paths).unwrap_or_default();
+        self.hidden_external = hidden_external;
+        if external_scanned {
+            self.manual_external_scan = true;
+        }
         let mut external_map =
             if self.settings.effective.auto_import_external || self.manual_external_scan {
                 crate::external::scan_external_hosts(&self.paths).hosts
@@ -726,6 +731,12 @@ impl App {
             return;
         }
         self.manual_external_scan = true;
+        if let Err(e) = storage::save_external_state(&self.paths, &self.hidden_external, true) {
+            self.toast(
+                ToastLevel::Error,
+                t!("panel.toast.external_hide_failed", error = e).to_string(),
+            );
+        }
         self.refresh_data(None);
         let count = self.external_map.len();
         self.toast(
@@ -975,7 +986,7 @@ impl App {
         }
         let mut hidden = self.hidden_external.clone();
         hidden.insert(row.alias.clone());
-        match storage::save_hidden_external(&self.paths, &hidden) {
+        match storage::save_external_state(&self.paths, &hidden, true) {
             Ok(()) => {
                 self.refresh_data(None);
                 self.toast(
@@ -999,7 +1010,7 @@ impl App {
             return;
         }
         let count = self.hidden_external.len();
-        match storage::save_hidden_external(&self.paths, &BTreeSet::new()) {
+        match storage::save_external_state(&self.paths, &BTreeSet::new(), true) {
             Ok(()) => {
                 self.manual_external_scan = true;
                 self.refresh_data(None);
@@ -4656,13 +4667,32 @@ mod tests {
         app.selected = ext_idx;
         app.hide_selected_external();
         assert!(!app.rows.iter().any(|r| !r.managed && r.alias == ext_alias));
-        let hidden = crate::storage::load_hidden_external(&app.paths).unwrap();
+        let hidden = crate::storage::load_external_state(&app.paths).unwrap().0;
         assert!(hidden.contains(&ext_alias));
         app.restore_hidden_external();
-        assert!(crate::storage::load_hidden_external(&app.paths)
+        assert!(crate::storage::load_external_state(&app.paths)
             .unwrap()
+            .0
             .is_empty());
         assert!(app.rows.iter().any(|r| !r.managed && r.alias == ext_alias));
+    }
+
+    #[test]
+    fn scanned_external_hosts_persist_across_reopen() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths.clone());
+        app.scan_external_now();
+        assert!(app.rows.iter().any(|r| !r.managed && r.alias == "legacy"));
+        drop(app);
+        let reopened = test_app(paths);
+        assert!(
+            reopened
+                .rows
+                .iter()
+                .any(|r| !r.managed && r.alias == "legacy"),
+            "scanned external hosts should persist"
+        );
     }
 
     #[test]
