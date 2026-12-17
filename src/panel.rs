@@ -1687,10 +1687,10 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
 
 fn row_action_label(action: RowAction) -> String {
     match action {
-        RowAction::Edit => icons::EDIT.to_string(),
-        RowAction::Delete => icons::DELETE.to_string(),
-        RowAction::Copy => t!("panel.row.action_copy").to_string(),
-        RowAction::Hide => t!("panel.row.action_hide").to_string(),
+        RowAction::Edit => format!("[{}]", icons::EDIT),
+        RowAction::Delete => format!("[{}]", icons::DELETE),
+        RowAction::Copy => format!("[{}]", t!("panel.row.action_copy")),
+        RowAction::Hide => format!("[{}]", t!("panel.row.action_hide")),
     }
 }
 
@@ -1707,7 +1707,6 @@ fn row_line(
     selected: bool,
     hovered: bool,
     width: usize,
-    mouse_x: Option<usize>,
 ) -> (Line<'static>, Vec<(usize, usize, RowAction)>) {
     let actions = if selected || hovered {
         row_actions(row)
@@ -1771,11 +1770,7 @@ fn row_line(
         for (action, label) in actions.iter().zip(labels.iter()) {
             let w = UnicodeWidthStr::width(label.as_str());
             action_hits.push((offset, w, *action));
-            let action_hovered = mouse_x.is_some_and(|mx| mx >= offset && mx < offset + w);
-            spans.push(Span::styled(
-                label.clone(),
-                theme::row_action(hovered && !selected, action_hovered),
-            ));
+            spans.push(Span::styled(label.clone(), theme::secondary()));
             offset += w;
         }
     }
@@ -2295,11 +2290,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         let hovered = app.mouse_pos.is_some_and(|(c, r)| {
             c >= rect.x && c < rect.x + rect.width && r >= rect.y && r < rect.y + rect.height
         });
-        let mouse_x = app
-            .mouse_pos
-            .filter(|(_, r)| *r == rect.y)
-            .map(|(c, _)| c.saturating_sub(rect.x) as usize);
-        let (line, action_hits) = row_line(&row, selected, hovered, width, mouse_x);
+        let (line, action_hits) = row_line(&row, selected, hovered, width);
         f.render_widget(Paragraph::new(Text::from(vec![line])), rect);
         for (offset, len, action) in action_hits {
             let ax = rect.x.saturating_add(offset as u16);
@@ -4499,13 +4490,13 @@ mod tests {
             .find(|r| r.alias == "prod")
             .cloned()
             .unwrap();
-        let (line, _) = row_line(&row, false, false, 80, None);
+        let (line, _) = row_line(&row, false, false, 80);
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(text.contains("prod"), "{text}");
         assert!(!text.contains("10.0.0.1"), "{text}");
         assert!(!text.contains("web"), "{text}");
         assert!(text.contains(icons::HOST), "{text}");
-        let (selected_only, _) = row_line(&row, true, false, 80, None);
+        let (selected_only, _) = row_line(&row, true, false, 80);
         let selected_text: String = selected_only
             .spans
             .iter()
@@ -4531,27 +4522,18 @@ mod tests {
         let edit = icons::EDIT;
         let delete = icons::DELETE;
         let copy = t!("panel.row.action_copy");
-        let (hovered, actions) = row_line(&row, true, true, 100, None);
+        let (hovered, actions) = row_line(&row, true, true, 100);
         let hovered_text: String = hovered.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(hovered_text.contains(edit), "{hovered_text}");
         assert!(hovered_text.contains(delete), "{hovered_text}");
         assert!(!hovered_text.contains(copy.as_ref()), "{hovered_text}");
         assert_eq!(actions.len(), 2);
-        let edit_hit = actions[0].0;
-        let (action_hovered, _) = row_line(&row, true, true, 100, Some(edit_hit));
-        assert!(action_hovered.spans.iter().any(|span| {
-            span.content.contains(edit)
-                && span
-                    .style
-                    .add_modifier
-                    .contains(ratatui::style::Modifier::UNDERLINED)
-        }));
 
         // Leftover external rows expose import/hide actions instead of edit/delete.
         app.manual_external_scan = true;
         app.refresh_data(None);
         let ext = app.rows.iter().find(|r| !r.managed).cloned().unwrap();
-        let (ext_line, ext_actions) = row_line(&ext, true, true, 100, None);
+        let (ext_line, ext_actions) = row_line(&ext, true, true, 100);
         let ext_text: String = ext_line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(ext_text.contains(copy.as_ref()), "{ext_text}");
         let hide = t!("panel.row.action_hide");
