@@ -2098,12 +2098,17 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         None
     };
-    let top_h = 2u16.min(inner.height);
+    let show_filters = app.group_filter.is_some() || app.source_filter != SourceFilter::All;
+    let top_h = if show_filters {
+        2u16.min(inner.height)
+    } else {
+        1u16.min(inner.height)
+    };
     let bottom_h =
         if warning.is_some() { 2u16 } else { 1u16 }.min(inner.height.saturating_sub(top_h));
     let right_x = inner.x + inner.width;
 
-    // Row 1: title, search control, view tabs, and right-side icon buttons.
+    // Row 1: search control, view tabs, and right-side icon buttons.
     if top_h > 0 {
         let y = inner.y;
         let mut icons_left = right_x;
@@ -2129,11 +2134,9 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             icons_left = right_x;
         }
 
-        let title = "rex-ssh";
-        let title_w = UnicodeWidthStr::width(title) as u16;
         let search_x = if inner.width >= 18 && icons_left > inner.x {
             if app.search_mode {
-                (inner.x + title_w + 1).min(icons_left)
+                inner.x
             } else {
                 let search_w = search_control_width(app);
                 icons_left.saturating_sub(search_w).max(inner.x)
@@ -2142,13 +2145,6 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             icons_left
         };
         let mut x = inner.x;
-        if x + title_w < search_x {
-            f.render_widget(
-                Paragraph::new(title).style(theme::title()),
-                Rect::new(x, y, title_w, 1),
-            );
-            x += title_w + 1;
-        }
         if !app.search_mode {
             let tabs_right = search_x.saturating_sub(1);
             for (btn, label, active) in [
@@ -2189,54 +2185,49 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         draw_search_control(f, app, search_x, y, icons_left);
     }
 
-    // Row 2: compact group/source filters.
+    // Row 2: compact group/source filters, shown only when a filter is active.
     if top_h > 1 {
         let y = inner.y + 1;
         let mut x = inner.x;
-        let group_label = match &app.group_filter {
-            Some(g) => format!("{}: {}", t!("panel.detail.group"), truncate_width(g, 16)),
-            None => format!("{}: {}", t!("panel.detail.group"), t!("panel.source.all")),
-        };
-        let group_active = app.group_filter.is_some();
-        x = draw_compact_text(
-            f,
-            app,
-            x,
-            y,
-            right_x,
-            &group_label,
-            if group_active {
-                theme::active_filter()
-            } else {
-                theme::muted()
-            },
-            if app.groups.is_empty() {
-                None
-            } else {
-                Some(HitAction::Button(Btn::GroupCycle))
-            },
-        );
-        x = draw_compact_text(f, app, x, y, right_x, " · ", theme::muted(), None);
-        let source_active = app.source_filter != SourceFilter::All;
-        let source_label = format!(
-            "{}: {}",
-            t!("panel.detail.source"),
-            app.source_filter.label()
-        );
-        draw_compact_text(
-            f,
-            app,
-            x,
-            y,
-            right_x,
-            &source_label,
-            if source_active {
-                theme::active_filter()
-            } else {
-                theme::muted()
-            },
-            Some(HitAction::Button(Btn::SourceCycle)),
-        );
+        let mut has_filter = false;
+        if let Some(g) = &app.group_filter {
+            let label = format!("{}: {}", t!("panel.detail.group"), truncate_width(g, 16));
+            x = draw_compact_text(
+                f,
+                app,
+                x,
+                y,
+                right_x,
+                &label,
+                theme::active_filter(),
+                if app.groups.is_empty() {
+                    None
+                } else {
+                    Some(HitAction::Button(Btn::GroupCycle))
+                },
+            );
+            has_filter = true;
+        }
+        if app.source_filter != SourceFilter::All {
+            if has_filter {
+                x = draw_compact_text(f, app, x, y, right_x, " · ", theme::muted(), None);
+            }
+            let label = format!(
+                "{}: {}",
+                t!("panel.detail.source"),
+                app.source_filter.label()
+            );
+            draw_compact_text(
+                f,
+                app,
+                x,
+                y,
+                right_x,
+                &label,
+                theme::active_filter(),
+                Some(HitAction::Button(Btn::SourceCycle)),
+            );
+        }
     }
 
     let content_top = inner.y + top_h;
@@ -4045,7 +4036,7 @@ mod tests {
         assert!(text.contains("prod"), "missing prod: {text}");
         assert!(text.contains("staging"));
         assert!(!text.contains("legacy"));
-        assert!(text.contains("rex-ssh"));
+        assert!(!text.contains("rex-ssh"));
 
         // Auto-import is off by default; `i` performs a one-time scan.
         press_key(
@@ -4123,14 +4114,15 @@ mod tests {
         app.search_mode = true;
         app.rebuild_rows(None);
         let text = render_text(&mut app, 100, 30);
-        let header = text
-            .lines()
-            .find(|line| line.contains("rex-ssh"))
+        let lines: Vec<&str> = text.lines().collect();
+        let header_idx = lines
+            .iter()
+            .position(|line| line.contains('[') && line.contains('⌕'))
             .expect("header row");
-        assert!(header.contains('['), "{header}");
-        assert!(header.contains('⌕'), "{header}");
+        let header = lines[header_idx];
         assert!(header.contains('×'), "{header}");
         assert!(header.contains(']'), "{header}");
+        assert!(!header.contains("rex-ssh"), "{header}");
         assert!(
             !header.contains(&recent),
             "tabs hidden while searching: {header}"
@@ -4143,10 +4135,10 @@ mod tests {
             .lines()
             .find(|line| line.contains("production"))
             .expect("header search input");
-        assert!(header.contains("rex-ssh"), "{header}");
+        assert!(!header.contains("rex-ssh"), "{header}");
         assert!(header.contains("production▏"), "{header}");
         let search_col = header.find('⌕').expect("search input");
-        assert!(search_col > header.find("rex-ssh").unwrap(), "{header}");
+        assert!(search_col < 8, "{header}");
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
         let header = text
