@@ -2187,55 +2187,69 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         };
         let mut left_x = inner.x.saturating_add(1).min(right_limit);
         if inner.width >= 18 {
-            let actions = [
-                (Btn::New, icons::NEW, t!("panel.main.new").to_string()),
-                (
-                    Btn::Layout,
-                    layout_icon,
-                    t!("panel.main.layout").to_string(),
-                ),
-            ];
-            for (btn, icon, label) in actions {
-                let text = if show_labels {
-                    format!("{icon}{label} ")
-                } else {
-                    format!("{icon} ")
-                };
-                let w = UnicodeWidthStr::width(text.as_str()) as u16;
-                if left_x.saturating_add(w) <= right_limit {
-                    let rect = Rect::new(left_x, y, w, 1);
-                    f.render_widget(Paragraph::new(text).style(theme::accent()), rect);
-                    app.hits.push((rect, HitAction::Button(btn)));
-                    left_x = left_x.saturating_add(w);
-                }
+            let text = if show_labels {
+                format!("{}{} ", icons::NEW, t!("panel.main.new"))
+            } else {
+                format!("{} ", icons::NEW)
+            };
+            let w = UnicodeWidthStr::width(text.as_str()) as u16;
+            if left_x.saturating_add(w) <= right_limit {
+                let rect = Rect::new(left_x, y, w, 1);
+                f.render_widget(Paragraph::new(text).style(theme::accent()), rect);
+                app.hits.push((rect, HitAction::Button(Btn::New)));
+                left_x = left_x.saturating_add(w);
             }
         }
         let search_label = show_labels.then(|| t!("panel.main.search_label").to_string());
+        let layout_text = if show_labels {
+            format!("{layout_icon}{} ", t!("panel.main.layout"))
+        } else {
+            format!("{layout_icon} ")
+        };
+        let layout_w = UnicodeWidthStr::width(layout_text.as_str()) as u16;
         let settings_text = if show_labels {
             format!("{} {} ", icons::SETTINGS, t!("panel.main.settings"))
         } else {
             format!("{} ", icons::SETTINGS)
         };
         let settings_w = UnicodeWidthStr::width(settings_text.as_str()) as u16;
-        if app.search_mode {
-            let settings_x = right_limit.saturating_sub(settings_w);
-            let search_max = if settings_x > left_x {
-                settings_x - 1
+        if inner.width >= 18 && app.search_mode {
+            let trailing_w = layout_w.saturating_add(settings_w);
+            let layout_x = right_limit.saturating_sub(trailing_w);
+            let search_max = if layout_x > left_x {
+                layout_x - 1
             } else {
                 right_limit
             };
             draw_search_control(f, app, left_x, y, search_max, None);
             if left_x < right_limit
-                && settings_x >= left_x
-                && settings_x + settings_w <= right_limit
+                && layout_x >= left_x
+                && layout_x.saturating_add(trailing_w) <= right_limit
             {
-                let rect = Rect::new(settings_x, y, settings_w, 1);
-                f.render_widget(Paragraph::new(settings_text).style(theme::accent()), rect);
-                app.hits.push((rect, HitAction::Button(Btn::Settings)));
+                let layout_rect = Rect::new(layout_x, y, layout_w, 1);
+                f.render_widget(
+                    Paragraph::new(layout_text).style(theme::accent()),
+                    layout_rect,
+                );
+                app.hits.push((layout_rect, HitAction::Button(Btn::Layout)));
+                let settings_x = layout_x + layout_w;
+                let settings_rect = Rect::new(settings_x, y, settings_w, 1);
+                f.render_widget(
+                    Paragraph::new(settings_text).style(theme::accent()),
+                    settings_rect,
+                );
+                app.hits
+                    .push((settings_rect, HitAction::Button(Btn::Settings)));
             }
         } else {
-            let after_search =
+            let mut after_search =
                 draw_search_control(f, app, left_x, y, right_limit, search_label.as_deref());
+            if inner.width >= 18 && after_search.saturating_add(layout_w) <= right_limit {
+                let rect = Rect::new(after_search, y, layout_w, 1);
+                f.render_widget(Paragraph::new(layout_text).style(theme::accent()), rect);
+                app.hits.push((rect, HitAction::Button(Btn::Layout)));
+                after_search = after_search.saturating_add(layout_w);
+            }
             if inner.width >= 18 && after_search.saturating_add(settings_w) <= right_limit {
                 let rect = Rect::new(after_search, y, settings_w, 1);
                 f.render_widget(Paragraph::new(settings_text).style(theme::accent()), rect);
