@@ -597,6 +597,7 @@ struct App {
     source_filter: SourceFilter,
     search: String,
     search_mode: bool,
+    search_cursor_visible: bool,
     selected: usize,
     list_scroll: usize,
     modal: Option<Modal>,
@@ -637,6 +638,7 @@ impl App {
             source_filter: SourceFilter::All,
             search: String::new(),
             search_mode: false,
+            search_cursor_visible: true,
             selected: 0,
             list_scroll: 0,
             modal: None,
@@ -1979,11 +1981,23 @@ fn draw_search_bar(f: &mut Frame, app: &mut App, area: Rect) {
         Rect::new(inner_x, y, 3u16.min(inner_w), 1),
     );
     if text_max > 0 {
+        let cursor = if app.search_cursor_visible {
+            "▏"
+        } else {
+            " "
+        };
         if app.search.is_empty() {
             let placeholder = t!("panel.main.search_placeholder").to_string();
-            let shown = truncate_width(&placeholder, text_max);
+            let shown = truncate_width(&placeholder, text_max.saturating_sub(2));
+            let mut spans = vec![
+                Span::styled(cursor, theme::accent()),
+                Span::styled(" ", theme::text()),
+            ];
+            if !shown.is_empty() {
+                spans.push(Span::styled(shown, theme::muted()));
+            }
             f.render_widget(
-                Paragraph::new(shown).style(theme::muted()),
+                Paragraph::new(Line::from(spans)),
                 Rect::new(text_x, y, text_max as u16, 1),
             );
         } else {
@@ -1992,7 +2006,12 @@ fn draw_search_bar(f: &mut Frame, app: &mut App, area: Rect) {
             let query_w = (UnicodeWidthStr::width(query.as_str()) as u16).min(query_max as u16);
             let mut spans = vec![Span::styled(query, theme::text())];
             if query_w < text_max as u16 {
-                spans.push(Span::styled("▏", theme::accent()));
+                let style = if app.search_cursor_visible {
+                    theme::accent()
+                } else {
+                    theme::text()
+                };
+                spans.push(Span::styled(cursor, style));
             }
             f.render_widget(
                 Paragraph::new(Line::from(spans)),
@@ -3826,11 +3845,25 @@ pub fn run_panel(socket: &str, label: &str) -> i32 {
     let _ = terminal.hide_cursor();
     let mut app = App::new(paths, socket, label);
     let mut last_tick = Instant::now();
+    let mut search_cursor_visible = true;
+    let mut search_cursor_tick = Instant::now();
+    let mut was_search_mode = false;
     loop {
         if STOP_FLAG.load(Ordering::SeqCst) || app.quit {
             break;
         }
         drain_test_result(&mut app);
+        if app.search_mode && !was_search_mode {
+            search_cursor_visible = true;
+            search_cursor_tick = Instant::now();
+        } else if app.search_mode && search_cursor_tick.elapsed() >= Duration::from_millis(500) {
+            search_cursor_visible = !search_cursor_visible;
+            search_cursor_tick = Instant::now();
+        } else if !app.search_mode {
+            search_cursor_visible = true;
+        }
+        was_search_mode = app.search_mode;
+        app.search_cursor_visible = search_cursor_visible;
         if let Some(toast) = &app.toast {
             if Instant::now() >= toast.expires {
                 app.toast = None;
@@ -3857,6 +3890,10 @@ pub fn run_panel(socket: &str, label: &str) -> i32 {
                                 app.modal = handle_modal_key(&mut app, modal, key);
                             } else {
                                 handle_main_key(&mut app, key);
+                            }
+                            if app.search_mode {
+                                search_cursor_visible = true;
+                                search_cursor_tick = Instant::now();
                             }
                         }
                         Event::Mouse(mouse) => {
@@ -3941,6 +3978,7 @@ mod tests {
             source_filter: SourceFilter::All,
             search: String::new(),
             search_mode: false,
+            search_cursor_visible: true,
             selected: 0,
             list_scroll: 0,
             modal: None,
@@ -4123,12 +4161,18 @@ mod tests {
         );
         app.search = "production".into();
         app.rebuild_rows(None);
+        app.search_cursor_visible = true;
         let text = render_text(&mut app, 100, 30);
         let search_bar = text.lines().nth(3).expect("dedicated search bar");
         assert!(search_bar.contains("production▏"), "{search_bar}");
         assert!(search_bar.contains("Enter"), "{search_bar}");
         let search_col = search_bar.find('⌕').expect("search input");
         assert!(search_col < 6, "{search_bar}");
+        app.search_cursor_visible = false;
+        let text = render_text(&mut app, 100, 30);
+        let search_bar = text.lines().nth(3).expect("dedicated search bar");
+        assert!(!search_bar.contains('▏'), "{search_bar}");
+        assert!(search_bar.contains("production"), "{search_bar}");
     }
 
     #[test]
