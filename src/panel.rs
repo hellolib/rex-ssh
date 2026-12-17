@@ -1,7 +1,7 @@
 use crate::external::ExternalHost;
 use crate::icons;
 use crate::keyring_store::{self, CredentialKind, KeyringStatus};
-use crate::model::{CredentialsState, HostRecord, RecentEntry, RecentFile, SettingsPatch};
+use crate::model::{CredentialsState, HostRecord, SettingsPatch};
 use crate::paths::Paths;
 use crate::service::{self, SaveError};
 use crate::settings::{self, ResolvedSettings};
@@ -25,7 +25,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 use rust_i18n::t;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -207,23 +207,6 @@ fn localize_bridge_warning(code: &str, params: &serde_json::Value) -> String {
 /* ------------------------------------------------------------------ */
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ViewKind {
-    All,
-    Favorites,
-    Recent,
-}
-
-impl ViewKind {
-    fn next(self) -> Self {
-        match self {
-            ViewKind::All => ViewKind::Favorites,
-            ViewKind::Favorites => ViewKind::Recent,
-            ViewKind::Recent => ViewKind::All,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SourceFilter {
     All,
     Managed,
@@ -256,20 +239,15 @@ struct RowItem {
     port: Option<u16>,
     group: Option<String>,
     tags: Vec<String>,
-    favorite: bool,
     notes: String,
     managed: bool,
     source_label: String,
     credentials: CredentialsState,
     target: String,
-    recent: Option<RecentEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Btn {
-    ViewAll,
-    ViewFav,
-    ViewRecent,
     GroupCycle,
     SourceCycle,
     Search,
@@ -341,7 +319,6 @@ struct FormState {
     tags: String,
     notes: String,
     extra_options: String,
-    favorite: bool,
     password: String,
     passphrase: String,
     clear_password: bool,
@@ -365,20 +342,19 @@ const F_GROUP: usize = 6;
 const F_TAGS: usize = 7;
 const F_NOTES: usize = 8;
 const F_EXTRA: usize = 9;
-const F_FAVORITE: usize = 10;
-const F_PASSWORD: usize = 11;
-const F_PASSPHRASE: usize = 12;
-const F_CLEAR_PWD: usize = 13;
-const F_CLEAR_PASS: usize = 14;
-const FIELD_COUNT: usize = 15;
-const BTN_SAVE: usize = 15;
-const BTN_TEST: usize = 16;
-const BTN_CANCEL: usize = 17;
-const FORM_ITEMS: usize = 18;
+const F_PASSWORD: usize = 10;
+const F_PASSPHRASE: usize = 11;
+const F_CLEAR_PWD: usize = 12;
+const F_CLEAR_PASS: usize = 13;
+const FIELD_COUNT: usize = 14;
+const BTN_SAVE: usize = 14;
+const BTN_TEST: usize = 15;
+const BTN_CANCEL: usize = 16;
+const FORM_ITEMS: usize = 17;
 
 fn form_snapshot(f: &FormState) -> String {
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         f.alias,
         f.hostname,
         f.user,
@@ -389,7 +365,6 @@ fn form_snapshot(f: &FormState) -> String {
         f.tags,
         f.notes,
         f.extra_options,
-        f.favorite,
         f.password.len(),
         f.passphrase.len(),
         f.clear_password,
@@ -412,7 +387,6 @@ impl FormState {
             tags: String::new(),
             notes: String::new(),
             extra_options: String::new(),
-            favorite: false,
             password: String::new(),
             passphrase: String::new(),
             clear_password: false,
@@ -442,7 +416,6 @@ impl FormState {
             tags: host.tags.join(", "),
             notes: host.notes.clone(),
             extra_options: host.extra_options.join("; "),
-            favorite: host.favorite,
             password: String::new(),
             passphrase: String::new(),
             clear_password: false,
@@ -475,7 +448,6 @@ impl FormState {
             F_TAGS => t!("panel.form.tags").to_string(),
             F_NOTES => t!("panel.form.notes").to_string(),
             F_EXTRA => t!("panel.form.extra_options").to_string(),
-            F_FAVORITE => t!("panel.form.favorite").to_string(),
             F_PASSWORD => t!("panel.form.password").to_string(),
             F_PASSPHRASE => t!("panel.form.passphrase").to_string(),
             F_CLEAR_PWD => t!("panel.form.clear_password").to_string(),
@@ -599,11 +571,9 @@ struct App {
     hosts_map: BTreeMap<String, HostRecord>,
     external_map: BTreeMap<String, ExternalHost>,
     hidden_external: BTreeSet<String>,
-    recent: RecentFile,
     manual_external_scan: bool,
     rows: Vec<RowItem>,
     groups: Vec<String>,
-    view: ViewKind,
     group_filter: Option<String>,
     source_filter: SourceFilter,
     search: String,
@@ -641,11 +611,9 @@ impl App {
             hosts_map: BTreeMap::new(),
             external_map: BTreeMap::new(),
             hidden_external: BTreeSet::new(),
-            recent: RecentFile::default(),
             manual_external_scan: false,
             rows: Vec::new(),
             groups: Vec::new(),
-            view: ViewKind::All,
             group_filter: None,
             source_filter: SourceFilter::All,
             search: String::new(),
@@ -704,7 +672,6 @@ impl App {
             };
         external_map.retain(|alias, _| !self.hidden_external.contains(alias));
         self.external_map = external_map;
-        self.recent = storage::load_recent(&self.paths).unwrap_or_default();
         self.include_active = crate::ssh_config::include_is_active(&self.paths);
         let mut groups: Vec<String> = self
             .hosts_map
@@ -748,14 +715,6 @@ impl App {
 
     fn build_all_rows(&self) -> Vec<RowItem> {
         let mut rows = Vec::new();
-        let latest_recent: BTreeMap<String, RecentEntry> =
-            self.recent
-                .recent
-                .iter()
-                .fold(BTreeMap::new(), |mut acc, e| {
-                    acc.entry(e.host_id.clone()).or_insert_with(|| e.clone());
-                    acc
-                });
         for h in self.hosts_map.values() {
             let row = RowItem {
                 id: h.id.clone(),
@@ -765,13 +724,11 @@ impl App {
                 port: h.port,
                 group: h.group.clone().filter(|g| !g.trim().is_empty()),
                 tags: h.tags.clone(),
-                favorite: h.favorite,
                 notes: h.notes.clone(),
                 managed: true,
                 source_label: "managed".into(),
                 credentials: h.credentials.clone(),
                 target: h.display_target(),
-                recent: latest_recent.get(&h.id).cloned(),
             };
             rows.push(row);
         }
@@ -779,22 +736,19 @@ impl App {
             if self.hosts_map.values().any(|m| m.alias == h.alias) {
                 continue;
             }
-            let id = format!("external:{}", h.alias);
             rows.push(RowItem {
-                id: id.clone(),
+                id: format!("external:{}", h.alias),
                 alias: h.alias.clone(),
                 hostname: h.hostname_or_alias().to_string(),
                 user: h.user.clone(),
                 port: h.port,
                 group: None,
                 tags: Vec::new(),
-                favorite: false,
                 notes: String::new(),
                 managed: false,
                 source_label: h.source_file.clone(),
                 credentials: CredentialsState::default(),
                 target: h.display_target(),
-                recent: latest_recent.get(&id).cloned(),
             });
         }
         rows
@@ -830,45 +784,18 @@ impl App {
     }
 
     fn rebuild_rows(&mut self, select_id: Option<&str>) {
-        let all = self.build_all_rows();
-        let mut rows: Vec<RowItem> = Vec::new();
-        match self.view {
-            ViewKind::All | ViewKind::Favorites => {
-                rows = all
-                    .into_iter()
-                    .filter(|r| self.matches_filters(r))
-                    .filter(|r| self.view != ViewKind::Favorites || (r.managed && r.favorite))
-                    .collect();
-                rows.sort_by(|a, b| {
-                    b.favorite
-                        .cmp(&a.favorite)
-                        .then_with(|| {
-                            let ag = a.group.as_deref().unwrap_or("").to_lowercase();
-                            let bg = b.group.as_deref().unwrap_or("").to_lowercase();
-                            ag.cmp(&bg)
-                        })
-                        .then_with(|| a.alias.to_lowercase().cmp(&b.alias.to_lowercase()))
-                        .then_with(|| a.alias.cmp(&b.alias))
-                });
-            }
-            ViewKind::Recent => {
-                let mut seen = HashSet::new();
-                for entry in &self.recent.recent {
-                    if !seen.insert(entry.host_id.clone()) {
-                        continue;
-                    }
-                    let found = all.iter().find(|r| r.id == entry.host_id).cloned();
-                    let Some(mut row) = found else { continue };
-                    row.recent = Some(entry.clone());
-                    if self.matches_filters(&row) {
-                        rows.push(row);
-                    }
-                    if rows.len() >= 20 {
-                        break;
-                    }
-                }
-            }
-        }
+        let mut rows: Vec<RowItem> = self
+            .build_all_rows()
+            .into_iter()
+            .filter(|r| self.matches_filters(r))
+            .collect();
+        rows.sort_by(|a, b| {
+            let ag = a.group.as_deref().unwrap_or("").to_lowercase();
+            let bg = b.group.as_deref().unwrap_or("").to_lowercase();
+            ag.cmp(&bg)
+                .then_with(|| a.alias.to_lowercase().cmp(&b.alias.to_lowercase()))
+                .then_with(|| a.alias.cmp(&b.alias))
+        });
         self.rows = rows;
         if let Some(id) = select_id {
             if let Some(idx) = self.rows.iter().position(|r| r.id == id) {
@@ -941,11 +868,6 @@ impl App {
 
     fn cycle_source(&mut self) {
         self.source_filter = self.source_filter.next();
-        self.rebuild_rows(None);
-    }
-
-    fn cycle_view(&mut self) {
-        self.view = self.view.next();
         self.rebuild_rows(None);
     }
 
@@ -1118,11 +1040,6 @@ impl App {
                     .and_then(|x| x.as_str())
                     .unwrap_or("")
                     .to_string();
-                let endpoint = v
-                    .get("endpoint")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string();
                 let warning = if let Some(code) = v.get("warning_code").and_then(|x| x.as_str()) {
                     let params = v
                         .get("warning_params")
@@ -1136,16 +1053,6 @@ impl App {
                         .to_string()
                 };
                 let jumped = v.get("jumped").and_then(|x| x.as_bool()).unwrap_or(true);
-                if !session_id.is_empty() && !window_id.is_empty() {
-                    let _ = service::record_connection(
-                        &self.paths,
-                        &host_id,
-                        &alias,
-                        &endpoint,
-                        &session_id,
-                        &window_id,
-                    );
-                }
                 self.refresh_data(Some(&host_id));
                 if warning.is_empty() {
                     if jumped {
@@ -1284,7 +1191,6 @@ fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
         extra_options: parse_extra_options(&form.extra_options),
         group: Some(form.group.trim().to_string()).filter(|s| !s.is_empty()),
         tags: parse_tags(&form.tags),
-        favorite: form.favorite,
         notes: form.notes.trim().to_string(),
         credentials: existing
             .as_ref()
@@ -1745,13 +1651,6 @@ fn row_line(
         },
     ));
     let mut used = UnicodeWidthStr::width(mark.as_str());
-    if row.favorite {
-        spans.push(Span::styled(
-            format!("{} ", icons::FAVORITE),
-            theme::favorite(),
-        ));
-        used += 2;
-    }
     spans.push(Span::styled(
         if row.managed {
             format!("{} ", icons::MANAGED)
@@ -1858,14 +1757,6 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
             row.tags.join(", ")
         }),
     ]));
-    lines.push(Line::from(vec![
-        Span::styled(format!("{}: ", t!("panel.detail.favorite")), label_style),
-        Span::raw(if row.favorite {
-            t!("panel.detail.yes").to_string()
-        } else {
-            t!("panel.detail.no").to_string()
-        }),
-    ]));
     if row.managed {
         if let Some(h) = app.hosts_map.get(&row.id) {
             lines.push(Line::from(vec![
@@ -1926,25 +1817,6 @@ fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
                 },
             ),
         ]));
-    }
-    match &row.recent {
-        Some(rec) => {
-            lines.push(Line::from(Span::styled(
-                t!("panel.detail.recent").to_string(),
-                label_style,
-            )));
-            lines.push(Line::from(format!(
-                "  {}: {}",
-                t!("panel.detail.time"),
-                rec.connected_at
-            )));
-        }
-        None => {
-            lines.push(Line::from(Span::styled(
-                format!("{}: —", t!("panel.detail.recent")),
-                label_style,
-            )));
-        }
     }
     lines.push(Line::from(Span::styled(
         t!("panel.detail.footer").to_string(),
@@ -2196,44 +2068,6 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             icons_left
         };
-        let mut x = inner.x;
-        if !app.search_mode {
-            let tabs_right = search_x.saturating_sub(1);
-            for (btn, label, active) in [
-                (
-                    Btn::ViewAll,
-                    t!("panel.view.all").to_string(),
-                    app.view == ViewKind::All,
-                ),
-                (
-                    Btn::ViewFav,
-                    t!("panel.view.favorites").to_string(),
-                    app.view == ViewKind::Favorites,
-                ),
-                (
-                    Btn::ViewRecent,
-                    t!("panel.view.recent").to_string(),
-                    app.view == ViewKind::Recent,
-                ),
-            ] {
-                let style = if active {
-                    theme::accent()
-                } else {
-                    theme::secondary()
-                };
-                let shown = format!("{label} ");
-                x = draw_compact_text(
-                    f,
-                    app,
-                    x,
-                    y,
-                    tabs_right,
-                    &shown,
-                    style,
-                    Some(HitAction::Button(btn)),
-                );
-            }
-        }
         draw_search_control(f, app, search_x, y, icons_left);
     }
 
@@ -2690,15 +2524,6 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             theme::secondary(),
         ));
         let content = match idx {
-            F_FAVORITE => format!(
-                "[{}] {}",
-                if form.favorite { "x" } else { " " },
-                if form.favorite {
-                    t!("panel.form.favorite_yes")
-                } else {
-                    t!("panel.form.favorite_no")
-                }
-            ),
             F_CLEAR_PWD => format!(
                 "[{}] {} ({})",
                 if form.clear_password { "x" } else { " " },
@@ -3058,10 +2883,6 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
             return Some(Modal::Form(form));
         }
         (KeyCode::Enter, _) => match form.focus {
-            F_FAVORITE => {
-                form.favorite = !form.favorite;
-                return Some(Modal::Form(form));
-            }
             F_CLEAR_PWD => {
                 form.clear_password = !form.clear_password;
                 return Some(Modal::Form(form));
@@ -3088,7 +2909,6 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
         },
         (KeyCode::Left, _) | (KeyCode::Right, _) => {
             match form.focus {
-                F_FAVORITE => form.favorite = !form.favorite,
                 F_CLEAR_PWD => form.clear_password = !form.clear_password,
                 F_CLEAR_PASS => form.clear_passphrase = !form.clear_passphrase,
                 BTN_SAVE | BTN_TEST | BTN_CANCEL => {
@@ -3462,7 +3282,6 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
                         form.alias = candidate;
                         form.existing_id = None;
                         form.credentials_initial = CredentialsState::default();
-                        form.favorite = false;
                         return submit_form(app, form);
                     }
                     _ => Some(Modal::Conflict { form, alias, focus }),
@@ -3563,7 +3382,6 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
                 form.alias = candidate;
                 form.existing_id = None;
                 form.credentials_initial = CredentialsState::default();
-                form.favorite = false;
                 submit_form(app, form)
             }
             _ => Some(Modal::Conflict {
@@ -3633,7 +3451,6 @@ fn handle_form_field_click(app: &mut App, mut form: FormState, idx: usize) -> Op
     }
     form.focus = idx;
     match idx {
-        F_FAVORITE => form.favorite = !form.favorite,
         F_CLEAR_PWD => form.clear_password = !form.clear_password,
         F_CLEAR_PASS => form.clear_passphrase = !form.clear_passphrase,
         _ => {}
@@ -3676,7 +3493,6 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
                 app.search.clear();
                 app.group_filter = None;
                 app.source_filter = SourceFilter::All;
-                app.view = ViewKind::All;
                 app.rebuild_rows(None);
             }
             KeyCode::Enter => {
@@ -3732,7 +3548,6 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('H') => app.restore_hidden_external(),
         KeyCode::Char('g') => app.cycle_group(),
         KeyCode::Char('x') => app.cycle_source(),
-        KeyCode::Char('v') => app.cycle_view(),
         KeyCode::Char('s') => {
             let eff = &app.settings.effective;
             app.modal = Some(Modal::Settings(SettingsState {
@@ -3753,13 +3568,9 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
             if !app.search.is_empty() {
                 app.search.clear();
                 app.rebuild_rows(None);
-            } else if app.group_filter.is_some()
-                || app.source_filter != SourceFilter::All
-                || app.view != ViewKind::All
-            {
+            } else if app.group_filter.is_some() || app.source_filter != SourceFilter::All {
                 app.group_filter = None;
                 app.source_filter = SourceFilter::All;
-                app.view = ViewKind::All;
                 app.rebuild_rows(None);
             } else {
                 app.request_close();
@@ -3772,18 +3583,6 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
 
 fn handle_button(app: &mut App, btn: Btn) {
     match btn {
-        Btn::ViewAll => {
-            app.view = ViewKind::All;
-            app.rebuild_rows(None);
-        }
-        Btn::ViewFav => {
-            app.view = ViewKind::Favorites;
-            app.rebuild_rows(None);
-        }
-        Btn::ViewRecent => {
-            app.view = ViewKind::Recent;
-            app.rebuild_rows(None);
-        }
         Btn::GroupCycle => app.cycle_group(),
         Btn::SourceCycle => app.cycle_source(),
         Btn::Search => {
@@ -4163,11 +3962,9 @@ mod tests {
             hosts_map: BTreeMap::new(),
             external_map: BTreeMap::new(),
             hidden_external: BTreeSet::new(),
-            recent: RecentFile::default(),
             manual_external_scan: false,
             rows: Vec::new(),
             groups: Vec::new(),
-            view: ViewKind::All,
             group_filter: None,
             source_filter: SourceFilter::All,
             search: String::new(),
@@ -4223,19 +4020,9 @@ mod tests {
         let mut prod = HostRecord::new("prod", "10.0.0.1");
         prod.user = Some("deploy".into());
         prod.group = Some("web".into());
-        prod.favorite = true;
         prod.notes = "production db".into();
         prod.tags = vec!["db".into(), "prod".into()];
-        let saved = service::create_host(paths, &prod).unwrap();
-        service::record_connection(
-            paths,
-            &saved.id,
-            "prod",
-            "unix:///tmp/test.sock",
-            "session:s1",
-            "window:w1",
-        )
-        .unwrap();
+        service::create_host(paths, &prod).unwrap();
         let mut stage = HostRecord::new("staging", "10.0.0.2");
         stage.group = Some("edge".into());
         service::create_host(paths, &stage).unwrap();
@@ -4276,28 +4063,6 @@ mod tests {
         let text = render_text(&mut app, 100, 30);
         assert!(text.contains("legacy"));
 
-        // Favorites view
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE),
-        );
-        assert_eq!(app.view, ViewKind::Favorites);
-        assert_eq!(app.rows.len(), 1);
-        assert_eq!(app.rows[0].alias, "prod");
-
-        // Recent view
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE),
-        );
-        assert_eq!(app.view, ViewKind::Recent);
-        assert_eq!(app.rows.len(), 1);
-
-        // Back to All, search by notes
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE),
-        );
         press_key(
             &mut app,
             KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE),
@@ -4331,15 +4096,16 @@ mod tests {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths);
-        let recent = t!("panel.view.recent").to_string();
         let text = render_text(&mut app, 100, 30);
         let header = text
             .lines()
-            .find(|line| line.contains(&recent))
+            .find(|line| line.contains('⌕'))
             .expect("header row");
         let search_col = header.find('⌕').expect("search icon");
-        let recent_col = header.find(&recent).expect("recent view tab");
-        assert!(search_col > recent_col, "{header}");
+        assert!(
+            search_col > 50,
+            "search icon should sit on the right: {header}"
+        );
         app.search_mode = true;
         app.rebuild_rows(None);
         let text = render_text(&mut app, 100, 30);
@@ -4352,10 +4118,6 @@ mod tests {
         assert!(header.contains('×'), "{header}");
         assert!(header.contains(']'), "{header}");
         assert!(!header.contains("rex-ssh"), "{header}");
-        assert!(
-            !header.contains(&recent),
-            "tabs hidden while searching: {header}"
-        );
         app.search = "production".into();
         app.rebuild_rows(None);
         app.search_cursor_visible = true;
@@ -4367,7 +4129,7 @@ mod tests {
         assert!(!header.contains("rex-ssh"), "{header}");
         assert!(header.contains("production▏"), "{header}");
         let search_col = header.find('⌕').expect("search input");
-        assert!(search_col < 8, "{header}");
+        assert!(search_col < 12, "{header}");
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
         let header = text
@@ -4623,7 +4385,12 @@ mod tests {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths);
-        let row = app.rows[0].clone();
+        let row = app
+            .rows
+            .iter()
+            .find(|r| r.alias == "prod")
+            .cloned()
+            .unwrap();
         let (line, _) = row_line(&row, false, false, 80);
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(text.contains("prod"), "{text}");

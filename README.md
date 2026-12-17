@@ -1,20 +1,20 @@
 # rex-ssh
 
 SSH connection manager plugin for [Rex](https://superlogical.com/rex/). It provides a
-terminal UI panel inside Rex to manage SSH hosts, organize them with groups/tags/favorites,
+terminal UI panel inside Rex to manage SSH hosts, organize them with groups/tags,
 and open connections as tabs or sessions.
 
 ## Features
 
-- Host list with All / Favorites / Recent views, group and source filters, and search
-- Clean host rows that show the alias plus icon (`●` managed, `○` external, `★` favorite)
+- Host list with group and source filters, and search
+- Clean host rows that show the alias plus icon (`●` managed, `○` external)
   and reveal Edit/Delete or Copy actions on the selected or hovered row
   across alias, hostname, user, tags and notes
 - Managed SSH hosts stored in `hosts.json` with a generated OpenSSH config fragment
   (`~/.local/share/rex-ssh/ssh_config`) included from `~/.ssh/config`
 - Imports / read-only view of existing hosts from `~/.ssh/config` (including `Include` files)
   with "copy to managed" support
-- Create/edit/delete hosts with validation; optional group, tags, favorite and notes
+- Create/edit/delete hosts with validation; optional group, tags and notes
 - System keyring integration for saved passwords and key passphrases (Secret Service on Linux,
   Keychain on macOS), with `rex-ssh askpass` helper
 - Test Connection uses the unsaved form values with `ssh -o ...` and never modifies `known_hosts`
@@ -114,7 +114,6 @@ Open the panel with `ctrl+alt+s` (or run the `rex_ssh_open` action).
 | `c` | Copy external host to managed |
 | `g` | Cycle group filter |
 | `x` | Cycle source filter |
-| `v` | Cycle view (All / Favorites / Recent) |
 | `s` | Settings |
 | `l` | Switch panel layout (overlay / sidecar) |
 | `?` | Help |
@@ -156,7 +155,6 @@ Data directory (`~/.local/share/rex-ssh/`):
 
 - `hosts.json`: managed host metadata and credential flags
 - `ssh_config`: generated OpenSSH fragment (single source of truth is `hosts.json`)
-- `recent.json`: recent connections (last 20)
 - `settings.json`: UI settings overrides
 - `backups/`: timestamped config backups
 

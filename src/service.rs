@@ -1,12 +1,11 @@
 use crate::external::{scan_external_hosts, ExternalHost};
 use crate::keyring_store::{self, CredentialKind};
-use crate::model::{now_rfc3339, HostRecord, RecentEntry, SettingsPatch};
+use crate::model::{HostRecord, SettingsPatch};
 use crate::paths::Paths;
 use crate::settings::ResolvedSettings;
 use crate::ssh_config::{ensure_include, remove_include, write_managed_config};
 use crate::storage::{
-    load_hosts, record_recent, remove_recent_for_host, resolve_symlink_target, save_hosts,
-    save_settings_patch, DataLock,
+    load_hosts, resolve_symlink_target, save_hosts, save_settings_patch, DataLock,
 };
 use crate::validation::{normalize_identity_path, validate_host};
 use rust_i18n::t;
@@ -26,7 +25,6 @@ pub struct ListedHost {
     pub port: Option<u16>,
     pub group: Option<String>,
     pub tags: Vec<String>,
-    pub favorite: bool,
     pub notes: String,
     pub source: HostSource,
     pub source_label: String,
@@ -237,7 +235,6 @@ pub fn list_hosts(paths: &Paths) -> Result<HostList, String> {
             port: h.port,
             group: h.group.clone(),
             tags: h.tags.clone(),
-            favorite: h.favorite,
             notes: h.notes.clone(),
             source: HostSource::Managed,
             source_label: "managed".into(),
@@ -258,7 +255,6 @@ pub fn list_hosts(paths: &Paths) -> Result<HostList, String> {
             port: h.port,
             group: None,
             tags: vec![],
-            favorite: false,
             notes: String::new(),
             source: HostSource::External,
             source_label: h.source_file.clone(),
@@ -271,14 +267,10 @@ pub fn list_hosts(paths: &Paths) -> Result<HostList, String> {
 
 fn sort_for_all(hosts: &mut Vec<ListedHost>) {
     hosts.sort_by(|a, b| {
-        b.favorite
-            .cmp(&a.favorite)
-            .then_with(|| {
-                a.group
-                    .as_deref()
-                    .unwrap_or("")
-                    .cmp(b.group.as_deref().unwrap_or(""))
-            })
+        a.group
+            .as_deref()
+            .unwrap_or("")
+            .cmp(b.group.as_deref().unwrap_or(""))
             .then_with(|| a.alias.to_lowercase().cmp(&b.alias.to_lowercase()))
             .then_with(|| a.alias.cmp(&b.alias))
     });
@@ -459,7 +451,6 @@ pub fn delete_host(paths: &Paths, host_id: &str) -> Result<Option<HostRecord>, S
             let _ = save_hosts(paths, &hosts);
         }
     }
-    let _ = remove_recent_for_host(paths, host_id);
     Ok(Some(removed))
 }
 
@@ -558,27 +549,6 @@ pub fn copy_external_to_managed(
         record.hostname = ext.alias.clone();
     }
     create_host(paths, &record)
-}
-
-pub fn record_connection(
-    paths: &Paths,
-    host_id: &str,
-    alias: &str,
-    server_endpoint: &str,
-    session_id: &str,
-    window_id: &str,
-) -> Result<(), String> {
-    record_recent(
-        paths,
-        RecentEntry {
-            host_id: host_id.to_string(),
-            alias: alias.to_string(),
-            connected_at: now_rfc3339(),
-            server_endpoint: server_endpoint.to_string(),
-            session_id: session_id.to_string(),
-            window_id: window_id.to_string(),
-        },
-    )
 }
 
 pub fn save_settings(paths: &Paths, patch: &SettingsPatch) -> Result<(), String> {

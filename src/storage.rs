@@ -1,4 +1,4 @@
-use crate::model::{HostsFile, RecentEntry, RecentFile, SettingsPatch};
+use crate::model::{HostsFile, SettingsPatch};
 use crate::paths::{set_mode, Paths};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -139,56 +139,6 @@ pub fn save_hosts(paths: &Paths, hosts: &HostsFile) -> Result<(), String> {
     json_atomic_write(&paths.hosts_file, hosts)
 }
 
-pub fn load_recent(paths: &Paths) -> Result<RecentFile, String> {
-    let text = read_to_string_if_exists(&paths.recent_file)
-        .map_err(|e| format!("read {} failed: {e}", paths.recent_file.display()))?;
-    match text {
-        Some(t) if !t.trim().is_empty() => {
-            let recent: RecentFile = serde_json::from_str(&t)
-                .map_err(|e| format!("parse {} failed: {e}", paths.recent_file.display()))?;
-            Ok(recent)
-        }
-        _ => Ok(RecentFile::default()),
-    }
-}
-
-pub fn record_recent(paths: &Paths, entry: RecentEntry) -> Result<(), String> {
-    paths
-        .ensure_data_dir()
-        .map_err(|e| format!("create data dir failed: {e}"))?;
-    let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
-    let mut recent = load_recent(paths)?;
-    if let Some(last) = recent.recent.last() {
-        let same_location = last.host_id == entry.host_id
-            && last.session_id == entry.session_id
-            && last.window_id == entry.window_id;
-        let fresh = std::fs::metadata(&paths.recent_file)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|d| d < std::time::Duration::from_secs(2));
-        if same_location && fresh {
-            return Ok(());
-        }
-    }
-    recent.push(entry);
-    json_atomic_write(&paths.recent_file, &recent)
-}
-
-pub fn remove_recent_for_host(paths: &Paths, host_id: &str) -> Result<(), String> {
-    paths
-        .ensure_data_dir()
-        .map_err(|e| format!("create data dir failed: {e}"))?;
-    let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
-    let mut recent = load_recent(paths)?;
-    let before = recent.recent.len();
-    recent.recent.retain(|e| e.host_id != host_id);
-    if recent.recent.len() != before {
-        json_atomic_write(&paths.recent_file, &recent)?;
-    }
-    Ok(())
-}
-
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct ExternalStateFile {
     #[serde(default)]
@@ -313,27 +263,5 @@ mod tests {
         assert_eq!(meta.permissions().mode() & 0o777, 0o600);
         let content = std::fs::read_to_string(&paths.hosts_file).unwrap();
         assert!(!content.contains(".tmp-"));
-    }
-
-    #[test]
-    fn recent_deduplicates_and_caps() {
-        let (_dir, paths) = temp_paths();
-        for i in 0..25 {
-            record_recent(
-                &paths,
-                RecentEntry {
-                    host_id: format!("h{i}"),
-                    alias: format!("a{i}"),
-                    connected_at: "2026-01-01T00:00:00Z".into(),
-                    server_endpoint: String::new(),
-                    session_id: String::new(),
-                    window_id: String::new(),
-                },
-            )
-            .unwrap();
-        }
-        let recent = load_recent(&paths).unwrap();
-        assert_eq!(recent.recent.len(), 20);
-        assert_eq!(recent.recent[0].host_id, "h24");
     }
 }

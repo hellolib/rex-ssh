@@ -36,10 +36,6 @@ pub fn active_filter() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-pub fn favorite() -> Style {
-    Style::default().fg(Color::Yellow)
-}
-
 pub fn managed_icon() -> Style {
     Style::default().fg(Color::Green)
 }

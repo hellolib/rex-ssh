@@ -6,7 +6,6 @@
 pub const SELECTED: &str = "❯";
 pub const MANAGED: &str = "●";
 pub const EXTERNAL: &str = "○";
-pub const FAVORITE: &str = "★";
 pub const NEW: &str = "+";
 pub const LAYOUT: &str = "▤";
 pub const SETTINGS: &str = "⚙";

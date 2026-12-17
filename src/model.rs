@@ -30,8 +30,6 @@ pub struct HostRecord {
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
-    pub favorite: bool,
-    #[serde(default)]
     pub notes: String,
     #[serde(default)]
     pub credentials: CredentialsState,
@@ -50,7 +48,6 @@ impl HostRecord {
             extra_options: Vec::new(),
             group: None,
             tags: Vec::new(),
-            favorite: false,
             notes: String::new(),
             credentials: CredentialsState::default(),
         }
@@ -90,49 +87,6 @@ impl Default for HostsFile {
 
 pub fn default_version() -> u32 {
     1
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RecentEntry {
-    pub host_id: String,
-    pub alias: String,
-    pub connected_at: String,
-    #[serde(default)]
-    pub server_endpoint: String,
-    #[serde(default)]
-    pub session_id: String,
-    #[serde(default)]
-    pub window_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RecentFile {
-    #[serde(default = "default_version")]
-    pub version: u32,
-    #[serde(default)]
-    pub recent: Vec<RecentEntry>,
-}
-
-impl Default for RecentFile {
-    fn default() -> Self {
-        Self {
-            version: 1,
-            recent: Vec::new(),
-        }
-    }
-}
-
-impl RecentFile {
-    pub fn push(&mut self, entry: RecentEntry) {
-        self.recent
-            .retain(|e| e.host_id != entry.host_id || e.window_id != entry.window_id);
-        self.recent.insert(0, entry);
-        self.recent.truncate(20);
-    }
-
-    pub fn latest_for_host(&self, host_id: &str) -> Option<&RecentEntry> {
-        self.recent.iter().find(|e| e.host_id == host_id)
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -249,10 +203,4 @@ impl EffectiveSettings {
 
 pub fn normalize_lower(s: &str) -> String {
     s.trim().to_ascii_lowercase()
-}
-
-pub fn now_rfc3339() -> String {
-    let now = time::OffsetDateTime::now_utc();
-    now.format(&time::format_description::well_known::Rfc3339)
-        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string())
 }
