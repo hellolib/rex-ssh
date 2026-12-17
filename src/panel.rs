@@ -2747,10 +2747,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         lines.push(Line::from(spans));
     }
     let fields_rect = Rect::new(inner.x, inner.y, inner.width, fields_h);
-    f.render_widget(
-        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false }),
-        fields_rect,
-    );
+    f.render_widget(Paragraph::new(Text::from(lines)), fields_rect);
     let mut y = inner.y + fields_h;
     if let Some(err) = &form.error {
         f.render_widget(
@@ -2944,7 +2941,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     )));
     let fields_h = inner.height.saturating_sub(3);
     f.render_widget(
-        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false }),
+        Paragraph::new(Text::from(lines)),
         Rect::new(inner.x, inner.y, inner.width, fields_h),
     );
     let mut y = inner.y + inner.height.saturating_sub(3);
