@@ -2158,7 +2158,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
 
         let close_text = format!(" {} ", icons::CLOSE);
         let close_w = UnicodeWidthStr::width(close_text.as_str()) as u16;
-        if inner.width >= close_w && right_limit >= inner.x + close_w {
+        if !app.search_mode && inner.width >= close_w && right_limit >= inner.x + close_w {
             right_limit -= close_w;
             let rect = Rect::new(right_limit, y, close_w, 1);
             f.render_widget(Paragraph::new(close_text).style(theme::error()), rect);
@@ -4296,6 +4296,7 @@ mod tests {
             .expect("header row");
         let header = lines[header_idx];
         assert!(!header.contains('×'), "{header}");
+        assert!(!header.contains(icons::CLOSE), "{header}");
         assert!(header.contains(']'), "{header}");
         assert!(!header.contains("rex-ssh"), "{header}");
         app.search = "production".into();
