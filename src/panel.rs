@@ -1938,10 +1938,12 @@ fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16)
 }
 
 fn draw_search_bar(f: &mut Frame, app: &mut App, area: Rect) {
-    if area.height == 0 || area.width < 8 {
+    if area.height < 3 || area.width < 8 {
         return;
     }
-    let y = area.y;
+    let top_y = area.y;
+    let y = area.y + 1;
+    let bottom_y = area.y + 2;
     let inner_x = area.x + 1;
     let inner_w = area.width.saturating_sub(2);
     let clear_w = 3u16.min(inner_w);
@@ -1950,18 +1952,31 @@ fn draw_search_bar(f: &mut Frame, app: &mut App, area: Rect) {
     let hint_w = UnicodeWidthStr::width(hint.as_str()) as u16;
     let show_hint = inner_w >= hint_w.saturating_add(clear_w).saturating_add(24);
     let input_end = if show_hint {
-        clear_x.saturating_sub(hint_w.saturating_add(2))
+        clear_x.saturating_sub(hint_w.saturating_add(3))
     } else {
         clear_x.saturating_sub(1)
     };
     let text_x = inner_x + 3;
     let text_max = input_end.saturating_sub(text_x) as usize;
 
-    let input_rect = Rect::new(area.x, y, input_end.saturating_sub(area.x), 1);
+    let horizontal = "─".repeat(area.width.saturating_sub(2) as usize);
+    f.render_widget(
+        Paragraph::new(format!("┌{horizontal}┐")).style(theme::border()),
+        Rect::new(area.x, top_y, area.width, 1),
+    );
+    f.render_widget(
+        Paragraph::new("│").style(theme::border()),
+        Rect::new(area.x, y, 1, 1),
+    );
+    f.render_widget(
+        Paragraph::new("│").style(theme::border()),
+        Rect::new(area.x + area.width - 1, y, 1, 1),
+    );
+    let input_rect = Rect::new(area.x + 1, y, input_end.saturating_sub(area.x + 1), 1);
     app.hits.push((input_rect, HitAction::Button(Btn::Search)));
     f.render_widget(
         Paragraph::new(" ⌕ ").style(theme::accent()),
-        Rect::new(area.x, y, 3u16.min(area.width), 1),
+        Rect::new(inner_x, y, 3u16.min(inner_w), 1),
     );
     if text_max > 0 {
         if app.search.is_empty() {
@@ -1986,7 +2001,7 @@ fn draw_search_bar(f: &mut Frame, app: &mut App, area: Rect) {
         }
     }
     if show_hint && input_end < clear_x {
-        let hint_x = clear_x.saturating_sub(hint_w.saturating_add(2));
+        let hint_x = clear_x.saturating_sub(hint_w.saturating_add(1));
         let shown = truncate_width(
             &hint,
             clear_x.saturating_sub(hint_x).saturating_sub(1) as usize,
@@ -2004,13 +2019,10 @@ fn draw_search_bar(f: &mut Frame, app: &mut App, area: Rect) {
         Rect::new(clear_x, y, clear_w, 1),
         HitAction::Button(Btn::SearchClear),
     ));
-    if area.height > 1 {
-        let border = "─".repeat(area.width as usize);
-        f.render_widget(
-            Paragraph::new(border).style(theme::border()),
-            Rect::new(area.x, area.y + 1, area.width, 1),
-        );
-    }
+    f.render_widget(
+        Paragraph::new(format!("└{horizontal}┘")).style(theme::border()),
+        Rect::new(area.x, bottom_y, area.width, 1),
+    );
 }
 
 fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
@@ -2090,8 +2102,8 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     let bottom_h =
         if warning.is_some() { 2u16 } else { 1u16 }.min(inner.height.saturating_sub(top_h));
     let search_h =
-        if app.search_mode && inner.height >= top_h.saturating_add(bottom_h).saturating_add(4) {
-            2u16
+        if app.search_mode && inner.height >= top_h.saturating_add(bottom_h).saturating_add(5) {
+            3u16
         } else {
             0u16
         };
@@ -4096,17 +4108,27 @@ mod tests {
         app.search_mode = true;
         app.rebuild_rows(None);
         let text = render_text(&mut app, 100, 30);
-        let search_bar = text.lines().nth(2).expect("dedicated search bar");
+        let top_border = text.lines().nth(2).expect("search top border");
+        let search_bar = text.lines().nth(3).expect("dedicated search bar");
+        let bottom_border = text.lines().nth(4).expect("search bottom border");
+        assert!(
+            top_border.starts_with('┌') && top_border.ends_with('┐'),
+            "{top_border}"
+        );
         assert!(search_bar.contains('⌕'), "{search_bar}");
         assert!(search_bar.contains("×"), "{search_bar}");
+        assert!(
+            bottom_border.starts_with('└') && bottom_border.ends_with('┘'),
+            "{bottom_border}"
+        );
         app.search = "production".into();
         app.rebuild_rows(None);
         let text = render_text(&mut app, 100, 30);
-        let search_bar = text.lines().nth(2).expect("dedicated search bar");
+        let search_bar = text.lines().nth(3).expect("dedicated search bar");
         assert!(search_bar.contains("production▏"), "{search_bar}");
         assert!(search_bar.contains("Enter"), "{search_bar}");
         let search_col = search_bar.find('⌕').expect("search input");
-        assert!(search_col < 5, "{search_bar}");
+        assert!(search_col < 6, "{search_bar}");
     }
 
     #[test]
