@@ -41,7 +41,7 @@ pub fn selected() -> Style {
 }
 
 pub fn hovered() -> Style {
-    Style::default().add_modifier(Modifier::UNDERLINED)
+    Style::default().fg(Color::Cyan)
 }
 
 pub fn border() -> Style {
@@ -64,7 +64,7 @@ pub fn button(focused: bool, disabled: bool) -> Style {
 
 pub fn row_action(hovered: bool) -> Style {
     if hovered {
-        accent().add_modifier(Modifier::UNDERLINED)
+        Style::default().fg(Color::Cyan)
     } else {
         secondary()
     }
