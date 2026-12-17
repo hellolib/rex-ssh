@@ -48,6 +48,10 @@ pub fn border() -> Style {
     Style::default().fg(Color::DarkGray)
 }
 
+pub fn input_bg() -> Style {
+    Style::default().bg(Color::Indexed(236))
+}
+
 pub fn form_focus() -> Style {
     Style::default().add_modifier(Modifier::REVERSED)
 }
