@@ -1688,7 +1688,7 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
 fn row_action_label(action: RowAction) -> String {
     match action {
         RowAction::Edit => icons::EDIT.to_string(),
-        RowAction::Delete => icons::DELETE.to_string(),
+        RowAction::Delete => format!("{} ", icons::DELETE),
         RowAction::Copy => t!("panel.row.action_copy").to_string(),
         RowAction::Hide => t!("panel.row.action_hide").to_string(),
     }
@@ -2129,7 +2129,6 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             (Btn::Close, icons::CLOSE, theme::error()),
             (Btn::Help, icons::HELP, theme::accent()),
             (Btn::Settings, icons::SETTINGS, theme::accent()),
-            (Btn::Layout, layout_icon, theme::accent()),
         ];
         if inner.width >= 18 {
             for (btn, icon, style) in icon_items {
@@ -2158,6 +2157,17 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             );
             app.hits.push((new_rect, HitAction::Button(Btn::New)));
             left_x = left_x.saturating_add(new_w.saturating_add(1));
+
+            let layout_w = (UnicodeWidthStr::width(layout_icon) as u16).saturating_add(2);
+            if left_x.saturating_add(layout_w) <= icons_left {
+                let layout_rect = Rect::new(left_x, y, layout_w, 1);
+                f.render_widget(
+                    Paragraph::new(format!(" {layout_icon} ")).style(theme::accent()),
+                    layout_rect,
+                );
+                app.hits.push((layout_rect, HitAction::Button(Btn::Layout)));
+                left_x = left_x.saturating_add(layout_w.saturating_add(1));
+            }
         }
         let search_x = if inner.width >= 18 && icons_left > inner.x {
             if app.search_mode {
@@ -4238,7 +4248,7 @@ mod tests {
         assert!(!header.contains("rex-ssh"), "{header}");
         assert!(header.contains("production▏"), "{header}");
         let search_col = header.find('⌕').expect("search input");
-        assert!(search_col < 12, "{header}");
+        assert!(search_col < 30, "{header}");
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
         let header = text
