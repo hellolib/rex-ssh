@@ -1737,7 +1737,7 @@ fn row_line(
     spans.push(Span::styled(
         mark.clone(),
         if selected {
-            theme::accent()
+            theme::selected()
         } else {
             theme::muted()
         },
@@ -1745,7 +1745,14 @@ fn row_line(
     let mut used = UnicodeWidthStr::width(mark.as_str());
     let host_icon = format!("{} ", icons::HOST);
     used += UnicodeWidthStr::width(host_icon.as_str());
-    spans.push(Span::styled(host_icon, theme::text()));
+    spans.push(Span::styled(
+        host_icon,
+        if selected {
+            theme::selected()
+        } else {
+            theme::text()
+        },
+    ));
 
     let alias_style = if selected {
         theme::selected()
@@ -1770,7 +1777,14 @@ fn row_line(
         for (action, label) in actions.iter().zip(labels.iter()) {
             let w = UnicodeWidthStr::width(label.as_str());
             action_hits.push((offset, w, *action));
-            spans.push(Span::styled(label.clone(), theme::secondary()));
+            spans.push(Span::styled(
+                label.clone(),
+                if selected {
+                    theme::selected()
+                } else {
+                    theme::secondary()
+                },
+            ));
             offset += w;
         }
     }
@@ -2392,7 +2406,12 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
             c >= rect.x && c < rect.x + rect.width && r >= rect.y && r < rect.y + rect.height
         });
         let (line, action_hits) = row_line(&row, selected, hovered, width);
-        f.render_widget(Paragraph::new(Text::from(vec![line])), rect);
+        let paragraph = if selected {
+            Paragraph::new(Text::from(vec![line])).style(theme::selected_row())
+        } else {
+            Paragraph::new(Text::from(vec![line]))
+        };
+        f.render_widget(paragraph, rect);
         for (offset, len, action) in action_hits {
             let ax = rect.x.saturating_add(offset as u16);
             let aw = (len as u16).min(rect.x.saturating_add(rect.width).saturating_sub(ax));
@@ -4648,6 +4667,10 @@ mod tests {
             selected_text.starts_with(&format!("{} ", icons::SELECTED)),
             "{selected_text}"
         );
+        assert!(selected_only
+            .spans
+            .iter()
+            .any(|span| span.style.bg == Some(Color::Rgb(129, 162, 190))));
         assert_eq!(
             selected_text
                 .find(icons::HOST)
