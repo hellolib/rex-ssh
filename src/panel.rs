@@ -2066,16 +2066,32 @@ fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16)
     cx + clear_w
 }
 
-fn draw_bottom_bar(f: &mut Frame, area: Rect) {
+fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
     if area.height == 0 || area.width == 0 {
         return;
     }
     let hint = t!("panel.main.bottom_hint").to_string();
-    let shown = truncate_width(&hint, area.width as usize);
-    f.render_widget(
-        Paragraph::new(shown).style(theme::muted()),
-        Rect::new(area.x, area.y, area.width, 1),
-    );
+    let help_w = (UnicodeWidthStr::width(icons::HELP) as u16).saturating_add(2);
+    if area.width >= help_w {
+        let hint_w = area.width.saturating_sub(help_w);
+        let shown = truncate_width(&hint, hint_w as usize);
+        f.render_widget(
+            Paragraph::new(shown).style(theme::muted()),
+            Rect::new(area.x, area.y, hint_w, 1),
+        );
+        let help_rect = Rect::new(area.x + hint_w, area.y, help_w, 1);
+        f.render_widget(
+            Paragraph::new(format!(" {} ", icons::HELP)).style(theme::accent()),
+            help_rect,
+        );
+        app.hits.push((help_rect, HitAction::Button(Btn::Help)));
+    } else {
+        let shown = truncate_width(&hint, area.width as usize);
+        f.render_widget(
+            Paragraph::new(shown).style(theme::muted()),
+            Rect::new(area.x, area.y, area.width, 1),
+        );
+    }
 }
 
 fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
@@ -2125,10 +2141,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             icons::LAYOUT_SIDECAR
         };
-        let icon_items = [
-            (Btn::Close, icons::CLOSE, theme::error()),
-            (Btn::Help, icons::HELP, theme::accent()),
-        ];
+        let icon_items = [(Btn::Close, icons::CLOSE, theme::error())];
         if inner.width >= 18 {
             for (btn, icon, style) in icon_items {
                 let w = (UnicodeWidthStr::width(icon) as u16) + 2;
@@ -2283,7 +2296,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     if toast_active && extra_y < bottom_bar_y {
         draw_toast(f, app, Rect::new(inner.x, extra_y, inner.width, 1));
     }
-    draw_bottom_bar(f, Rect::new(inner.x, bottom_bar_y, inner.width, 1));
+    draw_bottom_bar(f, app, Rect::new(inner.x, bottom_bar_y, inner.width, 1));
 }
 
 fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
