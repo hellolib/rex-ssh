@@ -22,7 +22,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 use rust_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
@@ -2420,6 +2420,7 @@ fn draw_toast(f: &mut Frame, app: &App, inner: Rect) {
 fn modal_block(title: &str, area: Rect) -> (Block<'static>, Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .border_style(theme::border())
         .title(Span::styled(format!(" {title} "), theme::title()));
     let inner = block.inner(area);
