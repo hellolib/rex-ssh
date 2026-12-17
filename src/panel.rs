@@ -289,6 +289,8 @@ enum HitAction {
     Row(usize),
     RowAction(usize, RowAction),
     Button(Btn),
+    SelectField(usize),
+    SelectOption(usize),
 }
 
 #[derive(Debug, Default)]
@@ -571,6 +573,14 @@ impl Modal {
     }
 }
 
+#[derive(Debug, Clone)]
+struct SelectState {
+    field: usize,
+    options: Vec<(String, String)>,
+    current: usize,
+    cursor: usize,
+}
+
 struct App {
     paths: Paths,
     settings: ResolvedSettings,
@@ -590,6 +600,7 @@ struct App {
     selected: usize,
     list_scroll: usize,
     modal: Option<Modal>,
+    select: Option<SelectState>,
     toast: Option<Toast>,
     hits: Vec<(Rect, HitAction)>,
     bridge: BridgeClient,
@@ -631,6 +642,7 @@ impl App {
             selected: 0,
             list_scroll: 0,
             modal: None,
+            select: None,
             toast: None,
             hits: Vec::new(),
             bridge: BridgeClient::new(socket),
@@ -2470,6 +2482,210 @@ fn modal_block(title: &str, area: Rect) -> (Block<'static>, Rect) {
     (block, inner)
 }
 
+fn select_bool_options() -> Vec<(String, String)> {
+    vec![
+        ("off".to_string(), t!("panel.settings.off").to_string()),
+        ("on".to_string(), t!("panel.settings.on").to_string()),
+    ]
+}
+
+fn settings_select_options(
+    state: &SettingsState,
+    field: usize,
+) -> Option<(Vec<(String, String)>, usize)> {
+    match field {
+        S_LAYOUT => {
+            let options = vec![
+                ("sidecar".to_string(), "sidecar".to_string()),
+                ("overlay".to_string(), "overlay".to_string()),
+            ];
+            let current = options
+                .iter()
+                .position(|(v, _)| v == &state.panel_layout)
+                .unwrap_or(0);
+            Some((options, current))
+        }
+        S_OPEN_MODE => {
+            let options = vec![
+                ("tab".to_string(), "tab".to_string()),
+                ("session".to_string(), "session".to_string()),
+            ];
+            let current = options
+                .iter()
+                .position(|(v, _)| v == &state.open_mode)
+                .unwrap_or(0);
+            Some((options, current))
+        }
+        S_AUTO_IMPORT => Some((
+            select_bool_options(),
+            if state.auto_import_external { 1 } else { 0 },
+        )),
+        S_JUMP_ON_OPEN => Some((
+            select_bool_options(),
+            if state.jump_on_open { 1 } else { 0 },
+        )),
+        S_LANGUAGE => {
+            let options = vec![
+                ("auto".to_string(), "auto".to_string()),
+                ("zh-CN".to_string(), "zh-CN".to_string()),
+                ("en-US".to_string(), "en-US".to_string()),
+            ];
+            let current = options
+                .iter()
+                .position(|(v, _)| v == &state.language)
+                .unwrap_or(0);
+            Some((options, current))
+        }
+        _ => None,
+    }
+}
+
+fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
+    match field {
+        S_LAYOUT => state.panel_layout = value.to_string(),
+        S_OPEN_MODE => {
+            state.open_mode = value.to_string();
+            settings_fix_focus(state);
+        }
+        S_AUTO_IMPORT => state.auto_import_external = value == "on",
+        S_JUMP_ON_OPEN => state.jump_on_open = value == "on",
+        S_LANGUAGE => state.language = value.to_string(),
+        _ => {}
+    }
+}
+
+fn form_select_options(form: &FormState, field: usize) -> Option<(Vec<(String, String)>, usize)> {
+    match field {
+        F_CLEAR_PWD => Some((
+            select_bool_options(),
+            if form.clear_password { 1 } else { 0 },
+        )),
+        F_CLEAR_PASS => Some((
+            select_bool_options(),
+            if form.clear_passphrase { 1 } else { 0 },
+        )),
+        _ => None,
+    }
+}
+
+fn form_apply_select(form: &mut FormState, field: usize, value: &str) {
+    match field {
+        F_CLEAR_PWD => form.clear_password = value == "on",
+        F_CLEAR_PASS => form.clear_passphrase = value == "on",
+        _ => {}
+    }
+}
+
+fn open_settings_select(state: &SettingsState, field: usize) -> Option<SelectState> {
+    let (options, current) = settings_select_options(state, field)?;
+    Some(SelectState {
+        field,
+        options,
+        current,
+        cursor: current,
+    })
+}
+
+fn open_form_select(form: &FormState, field: usize) -> Option<SelectState> {
+    let (options, current) = form_select_options(form, field)?;
+    Some(SelectState {
+        field,
+        options,
+        current,
+        cursor: current,
+    })
+}
+
+fn draw_select_box(
+    f: &mut Frame,
+    app: &mut App,
+    x: u16,
+    y: u16,
+    max_x: u16,
+    label: &str,
+    field: usize,
+    open: bool,
+) -> Rect {
+    let text = format!("[ {label} ▾ ]");
+    let max_w = max_x.saturating_sub(x);
+    let w = (UnicodeWidthStr::width(text.as_str()) as u16).min(max_w);
+    let rect = Rect::new(x, y, w, 1);
+    if w == 0 {
+        return rect;
+    }
+    let style = if open {
+        theme::form_focus()
+    } else {
+        theme::text()
+    };
+    f.render_widget(
+        Paragraph::new(truncate_width(&text, w as usize)).style(style),
+        rect,
+    );
+    app.hits.push((rect, HitAction::SelectField(field)));
+    rect
+}
+
+fn draw_select_dropdown(
+    f: &mut Frame,
+    app: &mut App,
+    bounds: Rect,
+    anchor: Rect,
+    select: &SelectState,
+) {
+    if select.options.is_empty() {
+        return;
+    }
+    let label_w = select
+        .options
+        .iter()
+        .map(|(_, label)| UnicodeWidthStr::width(label.as_str()))
+        .max()
+        .unwrap_or(0) as u16;
+    let w = (label_w + 5).min(bounds.width);
+    if w < 5 {
+        return;
+    }
+    let need_h = select.options.len() as u16 + 2;
+    let bottom = bounds.y + bounds.height;
+    let mut y = anchor.y + anchor.height;
+    if bottom.saturating_sub(y) < need_h && anchor.y > bounds.y {
+        y = anchor.y.saturating_sub(need_h).max(bounds.y);
+    }
+    let h = need_h.min(bottom.saturating_sub(y));
+    if h < 3 {
+        return;
+    }
+    let x = anchor.x.min(bounds.x + bounds.width - w).max(bounds.x);
+    let rect = Rect::new(x, y, w, h);
+    f.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(theme::border());
+    let list = block.inner(rect);
+    f.render_widget(block, rect);
+    for (i, (_, label)) in select.options.iter().enumerate().take(list.height as usize) {
+        let row = Rect::new(list.x, list.y + i as u16, list.width, 1);
+        let marker = if i == select.current {
+            icons::BULLET
+        } else {
+            " "
+        };
+        let text = format!("{marker} {label}");
+        let style = if i == select.cursor {
+            theme::form_focus()
+        } else {
+            theme::text()
+        };
+        f.render_widget(
+            Paragraph::new(truncate_width(&text, list.width as usize)).style(style),
+            row,
+        );
+        app.hits.push((row, HitAction::SelectOption(i)));
+    }
+}
+
 fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     app.hits.clear();
     let Some(modal) = app.modal.clone() else {
@@ -2759,6 +2975,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     };
     let value_w = (inner.width as usize).saturating_sub(3 + label_w).max(4);
     let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut clear_rows: Vec<(usize, String, String)> = Vec::new();
     for idx in 0..FIELD_COUNT {
         let focused = form.focus == idx;
         let mut spans: Vec<Span<'static>> = Vec::new();
@@ -2775,26 +2992,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             theme::secondary(),
         ));
         let content = match idx {
-            F_CLEAR_PWD => format!(
-                "[{}] {} ({})",
-                if form.clear_password { "x" } else { " " },
-                t!("panel.form.clear_password"),
-                if form.credentials_initial.password_saved {
-                    t!("panel.form.saved")
-                } else {
-                    t!("panel.form.not_saved")
-                }
-            ),
-            F_CLEAR_PASS => format!(
-                "[{}] {} ({})",
-                if form.clear_passphrase { "x" } else { " " },
-                t!("panel.form.clear_passphrase"),
-                if form.credentials_initial.passphrase_saved {
-                    t!("panel.form.saved")
-                } else {
-                    t!("panel.form.not_saved")
-                }
-            ),
+            F_CLEAR_PWD | F_CLEAR_PASS => String::new(),
             F_PASSWORD => {
                 let saved = if form.credentials_initial.password_saved {
                     t!("panel.form.saved")
@@ -2837,6 +3035,32 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
                 }
             }
         };
+        if matches!(idx, F_CLEAR_PWD | F_CLEAR_PASS) {
+            let checked = if idx == F_CLEAR_PWD {
+                form.clear_password
+            } else {
+                form.clear_passphrase
+            };
+            let label = if checked {
+                t!("panel.settings.on").to_string()
+            } else {
+                t!("panel.settings.off").to_string()
+            };
+            let saved = if idx == F_CLEAR_PWD {
+                form.credentials_initial.password_saved
+            } else {
+                form.credentials_initial.passphrase_saved
+            };
+            let saved_label = if saved {
+                t!("panel.form.saved").to_string()
+            } else {
+                t!("panel.form.not_saved").to_string()
+            };
+            clear_rows.push((idx, label, saved_label));
+            spans.push(Span::styled(" ".repeat(value_w), theme::text()));
+            lines.push(Line::from(spans));
+            continue;
+        }
         spans.push(Span::styled(
             pad_display(&content, value_w),
             if focused {
@@ -2849,6 +3073,44 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     }
     let fields_rect = Rect::new(inner.x, inner.y, inner.width, fields_h);
     f.render_widget(Paragraph::new(Text::from(lines)), fields_rect);
+    for (idx, label, saved) in &clear_rows {
+        if (*idx as u16) >= fields_h {
+            continue;
+        }
+        let y = inner.y + *idx as u16;
+        let open = app
+            .select
+            .as_ref()
+            .map(|sel| sel.field == *idx)
+            .unwrap_or(false);
+        let rect = draw_select_box(
+            f,
+            app,
+            inner.x + label_w as u16 + 3,
+            y,
+            inner.x + inner.width,
+            label,
+            *idx,
+            open,
+        );
+        let suffix = format!(" ({saved})");
+        let sx = rect.x + rect.width + 2;
+        if sx < inner.x + inner.width {
+            f.render_widget(
+                Paragraph::new(truncate_width(
+                    &suffix,
+                    (inner.x + inner.width - sx) as usize,
+                ))
+                .style(theme::muted()),
+                Rect::new(sx, y, inner.x + inner.width - sx, 1),
+            );
+        }
+        if open {
+            if let Some(sel) = app.select.clone() {
+                draw_select_dropdown(f, app, inner, rect, &sel);
+            }
+        }
+    }
     let mut y = inner.y + fields_h;
     if let Some(err) = &form.error {
         f.render_widget(
@@ -2970,51 +3232,25 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     }
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut field_rows: Vec<(usize, u16)> = Vec::new();
-    let toggle_hint = t!("panel.settings.toggle_hint").to_string();
+    let on_off = |b: bool| {
+        if b {
+            t!("panel.settings.on").to_string()
+        } else {
+            t!("panel.settings.off").to_string()
+        }
+    };
     let fields = [
-        (
-            S_LAYOUT,
-            "panel_layout",
-            format!("[{}]  {}", state.panel_layout, toggle_hint),
-        ),
+        (S_LAYOUT, "panel_layout", state.panel_layout.clone()),
         (S_RATIO, "panel_ratio", state.panel_ratio.clone()),
-        (
-            S_OPEN_MODE,
-            "open_mode",
-            format!("[{}]  {}", state.open_mode, toggle_hint),
-        ),
+        (S_OPEN_MODE, "open_mode", state.open_mode.clone()),
         (S_TAB_SESSION, "tab_session", state.tab_session.clone()),
         (
             S_AUTO_IMPORT,
             "auto_import_external",
-            format!(
-                "[{}]  {}",
-                if state.auto_import_external {
-                    t!("panel.settings.on")
-                } else {
-                    t!("panel.settings.off")
-                },
-                toggle_hint
-            ),
+            on_off(state.auto_import_external),
         ),
-        (
-            S_JUMP_ON_OPEN,
-            "jump_on_open",
-            format!(
-                "[{}]  {}",
-                if state.jump_on_open {
-                    t!("panel.settings.on")
-                } else {
-                    t!("panel.settings.off")
-                },
-                toggle_hint
-            ),
-        ),
-        (
-            S_LANGUAGE,
-            "language",
-            format!("[{}]  {}", state.language, toggle_hint),
-        ),
+        (S_JUMP_ON_OPEN, "jump_on_open", on_off(state.jump_on_open)),
+        (S_LANGUAGE, "language", state.language.clone()),
     ];
     let name_w = if inner.width >= 64 {
         20usize
@@ -3023,6 +3259,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     } else {
         12usize.min((inner.width as usize).saturating_sub(4).max(4))
     };
+    let mut select_rows: Vec<(usize, u16, String)> = Vec::new();
     for (idx, name, shown) in fields {
         if idx == S_TAB_SESSION && state.open_mode != "tab" {
             continue;
@@ -3053,14 +3290,20 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
                 theme::secondary(),
             ),
         ];
-        spans.push(Span::styled(
-            pad_display(&shown, value_w),
-            if focused {
-                theme::form_focus()
-            } else {
-                theme::text()
-            },
-        ));
+        let is_select = settings_select_options(state, idx).is_some();
+        if is_select {
+            spans.push(Span::styled(" ".repeat(value_w), theme::text()));
+            select_rows.push((idx, lines.len() as u16, shown));
+        } else {
+            spans.push(Span::styled(
+                pad_display(&shown, value_w),
+                if focused {
+                    theme::form_focus()
+                } else {
+                    theme::text()
+                },
+            ));
+        }
         if show_source {
             spans.push(Span::styled(
                 truncate_width(&source_text, source_w as usize),
@@ -3086,6 +3329,32 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         Paragraph::new(Text::from(lines)),
         Rect::new(inner.x, inner.y, inner.width, fields_h),
     );
+    for (idx, line_no, label) in &select_rows {
+        if *line_no >= fields_h {
+            continue;
+        }
+        let y = inner.y + *line_no;
+        let open = app
+            .select
+            .as_ref()
+            .map(|sel| sel.field == *idx)
+            .unwrap_or(false);
+        let rect = draw_select_box(
+            f,
+            app,
+            inner.x + name_w as u16 + 3,
+            y,
+            inner.x + inner.width,
+            label,
+            *idx,
+            open,
+        );
+        if open {
+            if let Some(sel) = app.select.clone() {
+                draw_select_dropdown(f, app, inner, rect, &sel);
+            }
+        }
+    }
     let buttons = [
         (
             Btn::SettingsCancel,
@@ -3150,6 +3419,31 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
     if form.testing && app.test_rx.is_some() {
         // Allow navigation/cancel while testing, but not editing? keep simple: allow all except submit.
     }
+    if app.select.is_some() {
+        match key.code {
+            KeyCode::Esc => app.select = None,
+            KeyCode::Up => {
+                if let Some(sel) = app.select.as_mut() {
+                    sel.cursor = sel.cursor.saturating_sub(1);
+                }
+            }
+            KeyCode::Down => {
+                if let Some(sel) = app.select.as_mut() {
+                    sel.cursor = (sel.cursor + 1).min(sel.options.len().saturating_sub(1));
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(sel) = app.select.take() {
+                    if let Some((value, _)) = sel.options.get(sel.cursor) {
+                        form_apply_select(&mut form, sel.field, value);
+                        form.focus = sel.field;
+                    }
+                }
+            }
+            _ => {}
+        }
+        return Some(Modal::Form(form));
+    }
     match (key.code, key.modifiers) {
         (KeyCode::Esc, _) => {
             if form.is_dirty() {
@@ -3174,12 +3468,8 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
             return Some(Modal::Form(form));
         }
         (KeyCode::Enter, _) => match form.focus {
-            F_CLEAR_PWD => {
-                form.clear_password = !form.clear_password;
-                return Some(Modal::Form(form));
-            }
-            F_CLEAR_PASS => {
-                form.clear_passphrase = !form.clear_passphrase;
+            F_CLEAR_PWD | F_CLEAR_PASS => {
+                app.select = open_form_select(&form, form.focus);
                 return Some(Modal::Form(form));
             }
             BTN_SAVE => return submit_form(app, form),
@@ -3233,6 +3523,10 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
         }
         (KeyCode::Char(c), _) => {
             let focus = form.focus;
+            if c == ' ' && matches!(focus, F_CLEAR_PWD | F_CLEAR_PASS) {
+                app.select = open_form_select(&form, focus);
+                return Some(Modal::Form(form));
+            }
             if focus == F_PORT && !c.is_ascii_digit() {
                 return Some(Modal::Form(form));
             }
@@ -3340,6 +3634,31 @@ fn settings_toggle_focus(state: &mut SettingsState) {
 }
 
 fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -> Option<Modal> {
+    if app.select.is_some() {
+        match key.code {
+            KeyCode::Esc => app.select = None,
+            KeyCode::Up | KeyCode::Char('k') => {
+                if let Some(sel) = app.select.as_mut() {
+                    sel.cursor = sel.cursor.saturating_sub(1);
+                }
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if let Some(sel) = app.select.as_mut() {
+                    sel.cursor = (sel.cursor + 1).min(sel.options.len().saturating_sub(1));
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(sel) = app.select.take() {
+                    if let Some((value, _)) = sel.options.get(sel.cursor) {
+                        settings_apply_select(&mut state, sel.field, value);
+                        state.focus = sel.field;
+                    }
+                }
+            }
+            _ => {}
+        }
+        return Some(Modal::Settings(state));
+    }
     match key.code {
         KeyCode::Esc => return None,
         KeyCode::Tab | KeyCode::Down => {
@@ -3355,10 +3674,9 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
             return Some(Modal::Settings(state));
         }
         KeyCode::Char(' ') => {
-            if matches!(state.focus, S_RATIO | S_TAB_SESSION) {
-                return Some(Modal::Settings(state));
+            if !matches!(state.focus, S_RATIO | S_TAB_SESSION) {
+                app.select = open_settings_select(&state, state.focus);
             }
-            settings_toggle_focus(&mut state);
             return Some(Modal::Settings(state));
         }
         KeyCode::Enter => {
@@ -3367,7 +3685,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                 S_BTN_RESET => reset_settings_modal(app, &state),
                 S_BTN_CANCEL => None,
                 S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_LANGUAGE => {
-                    settings_toggle_focus(&mut state);
+                    app.select = open_settings_select(&state, state.focus);
                     Some(Modal::Settings(state))
                 }
                 _ => {
@@ -3765,12 +4083,7 @@ fn handle_form_field_click(app: &mut App, mut form: FormState, idx: usize) -> Op
         return Some(Modal::Form(form));
     }
     form.focus = idx;
-    match idx {
-        F_CLEAR_PWD => form.clear_password = !form.clear_password,
-        F_CLEAR_PASS => form.clear_passphrase = !form.clear_passphrase,
-        _ => {}
-    }
-    let _ = app;
+    app.select = open_form_select(&form, idx);
     Some(Modal::Form(form))
 }
 
@@ -3782,17 +4095,9 @@ fn handle_settings_field_click(
     if !settings_visible_items(&state.open_mode).contains(&idx) {
         return Some(Modal::Settings(state));
     }
-    if state.focus == idx {
-        match idx {
-            S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_LANGUAGE => {
-                settings_toggle_focus(&mut state)
-            }
-            _ => {}
-        }
-    }
     state.focus = idx;
     settings_fix_focus(&mut state);
-    let _ = app;
+    app.select = open_settings_select(&state, idx);
     Some(Modal::Settings(state))
 }
 
@@ -3953,6 +4258,48 @@ fn hit_at(app: &App, col: u16, row: u16) -> Option<HitAction> {
     None
 }
 
+fn apply_select_choice(app: &mut App, modal: Modal, option_idx: usize) -> Option<Modal> {
+    let sel = app.select.take();
+    match (modal, sel) {
+        (Modal::Settings(mut state), Some(sel)) => {
+            if let Some((value, _)) = sel.options.get(option_idx) {
+                settings_apply_select(&mut state, sel.field, value);
+                state.focus = sel.field;
+            }
+            Some(Modal::Settings(state))
+        }
+        (Modal::Form(mut form), Some(sel)) => {
+            if let Some((value, _)) = sel.options.get(option_idx) {
+                form_apply_select(&mut form, sel.field, value);
+                form.focus = sel.field;
+            }
+            Some(Modal::Form(form))
+        }
+        (other, _) => Some(other),
+    }
+}
+
+fn open_select_field(app: &mut App, modal: Modal, field: usize) -> Option<Modal> {
+    match modal {
+        Modal::Settings(mut state) => {
+            if settings_visible_items(&state.open_mode).contains(&field) {
+                state.focus = field;
+                settings_fix_focus(&mut state);
+                app.select = open_settings_select(&state, field);
+            }
+            Some(Modal::Settings(state))
+        }
+        Modal::Form(mut form) => {
+            if field < FIELD_COUNT {
+                form.focus = field;
+                app.select = open_form_select(&form, field);
+            }
+            Some(Modal::Form(form))
+        }
+        other => Some(other),
+    }
+}
+
 fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
     app.mouse_pos = Some((col, row));
     match kind {
@@ -3984,7 +4331,25 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                 return;
             };
             if let Some(modal) = app.modal.take() {
+                if app.select.is_some() {
+                    app.modal = match hit {
+                        HitAction::SelectOption(i) => apply_select_choice(app, modal, i),
+                        HitAction::SelectField(field) => open_select_field(app, modal, field),
+                        _ => {
+                            // Clicking outside the dropdown closes it and is swallowed.
+                            app.select = None;
+                            Some(modal)
+                        }
+                    };
+                    return;
+                }
                 match hit {
+                    HitAction::SelectField(field) => {
+                        app.modal = open_select_field(app, modal, field);
+                    }
+                    HitAction::SelectOption(_) => {
+                        app.modal = Some(modal);
+                    }
                     HitAction::Button(btn) => {
                         app.modal = handle_modal_button(app, modal, btn);
                     }
@@ -4018,6 +4383,7 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                 return;
             }
             match hit {
+                HitAction::SelectField(_) | HitAction::SelectOption(_) => {}
                 HitAction::Button(btn) => handle_button(app, btn),
                 HitAction::RowAction(idx, action) => {
                     if idx < app.rows.len() {
@@ -4305,6 +4671,7 @@ mod tests {
             selected: 0,
             list_scroll: 0,
             modal: None,
+            select: None,
             toast: None,
             hits: Vec::new(),
             bridge: BridgeClient::new("/tmp/rex-ssh-panel-nonexistent-test.sock"),
@@ -4510,7 +4877,7 @@ mod tests {
         handle_button(&mut app, Btn::Settings);
         let text = render_text(&mut app, 100, 30);
         assert!(text.contains("language"), "{text}");
-        assert!(text.contains("[auto]"), "{text}");
+        assert!(text.contains("[ auto ▾ ]"), "{text}");
         let Some(Modal::Settings(mut state)) = app.modal.clone() else {
             panic!("settings modal should be open");
         };
@@ -4521,7 +4888,7 @@ mod tests {
         assert_eq!(state.language, "en-US");
         settings_toggle_focus(&mut state);
         assert_eq!(state.language, "auto");
-        // Clicking the language row focuses, then toggles on the next click.
+        // Clicking the language row opens the select box on the current value.
         let state = match app.modal.take().unwrap() {
             Modal::Settings(state) => state,
             _ => unreachable!(),
@@ -4532,10 +4899,29 @@ mod tests {
         };
         assert_eq!(state.focus, S_LANGUAGE);
         assert_eq!(state.language, "auto");
-        let modal = handle_settings_field_click(&mut app, state, S_LANGUAGE).unwrap();
+        let sel = app.select.clone().expect("select box should open");
+        assert_eq!(sel.field, S_LANGUAGE);
+        assert_eq!(sel.options[sel.current].0, "auto");
+        // Down highlights the next option, Enter applies it and closes the box.
+        let modal = handle_settings_key(
+            &mut app,
+            state,
+            KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+        )
+        .unwrap();
         let Modal::Settings(state) = modal else {
             panic!("settings modal should remain open");
         };
+        let modal = handle_settings_key(
+            &mut app,
+            state,
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        )
+        .unwrap();
+        let Modal::Settings(state) = modal else {
+            panic!("settings modal should remain open");
+        };
+        assert!(app.select.is_none());
         assert_eq!(state.language, "zh-CN");
     }
 
@@ -4635,6 +5021,9 @@ mod tests {
         } else {
             panic!("settings modal not open");
         }
+        // Enter opens the select box, Down picks "on", Enter applies.
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         match &app.modal {
@@ -4644,6 +5033,9 @@ mod tests {
             }
             _ => panic!("settings modal missing"),
         }
+        // jump_on_open is on: Up selects "off".
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         if let Some(Modal::Settings(state)) = &mut app.modal {
             state.focus = S_BTN_SAVE;
@@ -4670,6 +5062,8 @@ mod tests {
         if let Some(Modal::Settings(state)) = &mut app.modal {
             state.focus = S_AUTO_IMPORT;
         }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         if let Some(Modal::Settings(state)) = &mut app.modal {
             state.focus = S_BTN_SAVE;
@@ -4708,6 +5102,9 @@ mod tests {
         if let Some(Modal::Settings(state)) = &mut app.modal {
             state.focus = S_OPEN_MODE;
         }
+        // Enter opens the select box, Down picks "session", Enter applies.
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         match &app.modal {
             Some(Modal::Settings(state)) => assert_eq!(state.open_mode, "session"),
@@ -4999,5 +5396,69 @@ mod tests {
         assert!(body.contains(icons::HELP), "{body}");
         assert!(body.contains(icons::DELETE), "{body}");
         assert!(body.contains(icons::LAYOUT_OVERLAY), "{body}");
+    }
+
+    #[test]
+    fn select_boxes_open_and_choose_with_mouse() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        handle_button(&mut app, Btn::Settings);
+        render_text(&mut app, 100, 30);
+        // Click the language select box.
+        let (col, row) = app
+            .hits
+            .iter()
+            .find_map(|(rect, action)| match action {
+                HitAction::SelectField(S_LANGUAGE) => Some((rect.x, rect.y)),
+                _ => None,
+            })
+            .expect("language select box hit");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), col, row);
+        let sel = app.select.clone().expect("select should open on click");
+        assert_eq!(sel.field, S_LANGUAGE);
+        // Re-render so option hits are registered, then click "zh-CN".
+        render_text(&mut app, 100, 30);
+        let (col, row) = app
+            .hits
+            .iter()
+            .find_map(|(rect, action)| match action {
+                HitAction::SelectOption(1) => Some((rect.x, rect.y)),
+                _ => None,
+            })
+            .expect("option hit");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), col, row);
+        assert!(app.select.is_none());
+        match &app.modal {
+            Some(Modal::Settings(state)) => assert_eq!(state.language, "zh-CN"),
+            _ => panic!("settings modal missing"),
+        }
+
+        // Form clear-password toggle is a select box as well.
+        app.modal = Some(Modal::Form(FormState::new_blank(None, true)));
+        render_text(&mut app, 100, 30);
+        let (col, row) = app
+            .hits
+            .iter()
+            .find_map(|(rect, action)| match action {
+                HitAction::SelectField(F_CLEAR_PWD) => Some((rect.x, rect.y)),
+                _ => None,
+            })
+            .expect("clear password select box hit");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), col, row);
+        render_text(&mut app, 100, 30);
+        let (col, row) = app
+            .hits
+            .iter()
+            .find_map(|(rect, action)| match action {
+                HitAction::SelectOption(1) => Some((rect.x, rect.y)),
+                _ => None,
+            })
+            .expect("on option hit");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), col, row);
+        assert!(app.select.is_none());
+        match &app.modal {
+            Some(Modal::Form(form)) => assert!(form.clear_password),
+            _ => panic!("form modal missing"),
+        }
     }
 }
