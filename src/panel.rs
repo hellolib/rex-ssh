@@ -2137,11 +2137,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         let show_labels = !app.search_mode;
         let mut right_limit = right_x;
 
-        let close_text = if show_labels {
-            format!(" {} {} ", icons::CLOSE, t!("panel.main.close"))
-        } else {
-            format!(" {} ", icons::CLOSE)
-        };
+        let close_text = format!(" {} ", icons::CLOSE);
         let close_w = UnicodeWidthStr::width(close_text.as_str()) as u16;
         if inner.width >= close_w && right_limit >= inner.x + close_w {
             right_limit -= close_w;
@@ -4247,17 +4243,17 @@ mod tests {
             "panel.main.new",
             "panel.main.layout",
             "panel.main.settings",
-            "panel.main.close",
         ] {
             let label = match key {
                 "panel.main.search_label" => t!("panel.main.search_label").to_string(),
                 "panel.main.new" => t!("panel.main.new").to_string(),
                 "panel.main.layout" => t!("panel.main.layout").to_string(),
-                "panel.main.settings" => t!("panel.main.settings").to_string(),
-                _ => t!("panel.main.close").to_string(),
+                _ => t!("panel.main.settings").to_string(),
             };
             assert!(header.contains(&label), "missing {key}: {header}");
         }
+        let close_label = t!("panel.main.close").to_string();
+        assert!(!header.contains(&close_label), "{header}");
         app.search_mode = true;
         app.rebuild_rows(None);
         let text = render_text(&mut app, 100, 30);
