@@ -4480,6 +4480,29 @@ mod tests {
     }
 
     #[test]
+    fn import_external_host_becomes_managed_with_edit_delete_actions() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        app.scan_external_now();
+        let ext_idx = app
+            .rows
+            .iter()
+            .position(|r| !r.managed)
+            .expect("external row after scan");
+        let ext_alias = app.rows[ext_idx].alias.clone();
+        app.selected = ext_idx;
+        app.copy_selected_external();
+        let row = app
+            .rows
+            .iter()
+            .find(|r| r.alias == ext_alias)
+            .expect("imported row");
+        assert!(row.managed, "imported host should be managed");
+        assert_eq!(row_actions(row), vec![RowAction::Edit, RowAction::Delete]);
+    }
+
+    #[test]
     fn row_action_click_exits_search_and_opens_modal() {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);

@@ -232,7 +232,7 @@ panel:
   row:
     action_edit: "Edit"
     action_delete: "Delete"
-    action_copy: "Copy"
+    action_copy: "Import"
     action_hide: "Hide"
   main:
     bottom_hint: "Enter connect  / search  n new  i scan"
@@ -283,13 +283,13 @@ panel:
     settings_reset: "Reset"
     settings_cancel: "Cancel"
     help_title: "Help"
-    help_body: "Shortcuts\n  j/k or ↑/↓    select host\n  Enter         connect\n  / or ⌕        search (Esc clears, Enter keeps filter)\n  n             new host\n  i             manually scan external ~/.ssh/config\n  e             edit\n  d             delete\n  c             copy external host\n  h / H         hide selected external / restore hidden\n  g / x         group / source filter\n  s             settings\n  l             switch panel layout\n  ?             help\n  Esc           clear filters / close\n\nMouse\n  Click a host to select it; double-click to connect.\n  Click the row-tail actions to edit, delete, copy, or hide.\n  Scroll to move the selection; click buttons to act.\n\nIcons\n  ○ host   ❯ selection\n  + new   ▤ layout   ⚙ settings   ? help   × close\n\nNotes\n  Enter creates a new tab every time.\n  External ssh config hosts are not auto-imported by default.\n"
+    help_body: "Shortcuts\n  j/k or ↑/↓    select host\n  Enter         connect\n  / or ⌕        search (Esc clears, Enter keeps filter)\n  n             new host\n  i             manually scan external ~/.ssh/config\n  e             edit\n  d             delete\n  c             import external host as managed\n  h / H         hide selected external / restore hidden\n  g / x         group / source filter\n  s             settings\n  l             switch panel layout\n  ?             help\n  Esc           clear filters / close\n\nMouse\n  Click a host to select it; double-click to connect.\n  Click the row-tail actions to edit, delete, copy, or hide.\n  Scroll to move the selection; click buttons to act.\n\nIcons\n  ○ host   ❯ selection\n  + new   ▤ layout   ⚙ settings   ? help   × close\n\nNotes\n  Enter creates a new tab every time.\n  External ssh config hosts are not auto-imported by default.\n"
     help_close: "Close"
   toast:
-    copied_managed: "Copied as managed host: %{alias}"
-    copy_failed: "Copy failed: %{error}"
+    copied_managed: "Imported as managed host: %{alias}"
+    copy_failed: "Import failed: %{error}"
     external_missing: "External host no longer exists"
-    external_readonly_copy: "External hosts are read-only; press c to copy as a managed host"
+    external_readonly_copy: "External hosts are read-only; press c to import as a managed host"
     external_hidden: "Hidden external host: %{alias} (press H to restore hidden)"
     external_hide_failed: "Hide failed: %{error}"
     external_hidden_none: "No hidden external hosts"

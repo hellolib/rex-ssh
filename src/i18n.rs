@@ -133,8 +133,8 @@ mod tests {
         assert_eq!(zh, " 主机 (3) ");
         let en = rust_i18n::t!("panel.toast.copied_managed", locale = EN_US, alias = "prod");
         let zh = rust_i18n::t!("panel.toast.copied_managed", locale = ZH_CN, alias = "prod");
-        assert_eq!(en, "Copied as managed host: prod");
-        assert_eq!(zh, "已复制为受管主机：prod");
+        assert_eq!(en, "Imported as managed host: prod");
+        assert_eq!(zh, "已导入为受管主机：prod");
     }
 
     fn collect_yaml_keys(content: &str) -> BTreeSet<String> {

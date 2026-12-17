@@ -353,12 +353,20 @@ pub fn normalize_host_for_save(paths: &Paths, input: &HostRecord) -> HostRecord 
 }
 
 pub fn create_host(paths: &Paths, input: &HostRecord) -> Result<HostRecord, SaveError> {
+    create_host_internal(paths, input, false)
+}
+
+fn create_host_internal(
+    paths: &Paths,
+    input: &HostRecord,
+    allow_external_alias: bool,
+) -> Result<HostRecord, SaveError> {
     let mut record = normalize_host_for_save(paths, input);
     if record.id.trim().is_empty() || record.id.starts_with("new:") {
         record.id = uuid::Uuid::new_v4().to_string();
     }
     record.credentials = Default::default();
-    upsert_host(paths, record, true)
+    upsert_host(paths, record, true, allow_external_alias)
 }
 
 pub fn update_host(paths: &Paths, input: &HostRecord) -> Result<HostRecord, SaveError> {
@@ -368,13 +376,14 @@ pub fn update_host(paths: &Paths, input: &HostRecord) -> Result<HostRecord, Save
             t!("service.missing_host_id").to_string(),
         ));
     }
-    upsert_host(paths, record, false)
+    upsert_host(paths, record, false, false)
 }
 
 fn upsert_host(
     paths: &Paths,
     record: HostRecord,
     is_create: bool,
+    allow_external_alias: bool,
 ) -> Result<HostRecord, SaveError> {
     validate_host(&record).map_err(SaveError::Validation)?;
     paths
@@ -403,9 +412,11 @@ fn upsert_host(
             return Err(SaveError::AliasConflictManaged(record.alias.clone()));
         }
     }
-    let external = scan_external_hosts(paths);
-    if external.hosts.contains_key(&record.alias) {
-        return Err(SaveError::AliasConflictExternal(record.alias.clone()));
+    if !allow_external_alias {
+        let external = scan_external_hosts(paths);
+        if external.hosts.contains_key(&record.alias) {
+            return Err(SaveError::AliasConflictExternal(record.alias.clone()));
+        }
     }
     let mut candidate = old.clone();
     candidate.hosts.insert(record.id.clone(), record.clone());
@@ -548,7 +559,7 @@ pub fn copy_external_to_managed(
     if record.hostname.is_empty() {
         record.hostname = ext.alias.clone();
     }
-    create_host(paths, &record)
+    create_host_internal(paths, &record, true)
 }
 
 pub fn save_settings(paths: &Paths, patch: &SettingsPatch) -> Result<(), String> {
