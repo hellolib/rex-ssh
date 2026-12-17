@@ -1961,8 +1961,6 @@ fn draw_search_control(
         let right_border_x = x + width - 1;
         let inner_x = x + 1;
         let inner_right = right_border_x;
-        let clear_w = 3u16.min(inner_right.saturating_sub(inner_x));
-        let clear_x = inner_right.saturating_sub(clear_w);
         f.render_widget(
             Paragraph::new("[").style(theme::border()),
             Rect::new(x, y, 1, 1),
@@ -1977,11 +1975,11 @@ fn draw_search_control(
             Rect::new(inner_x, y, prefix_w, 1),
         );
         app.hits.push((
-            Rect::new(x, y, clear_x.saturating_sub(x), 1),
+            Rect::new(x, y, inner_right.saturating_sub(x), 1),
             HitAction::Button(Btn::Search),
         ));
         let text_x = inner_x + prefix_w;
-        let text_max = clear_x.saturating_sub(text_x) as usize;
+        let text_max = inner_right.saturating_sub(text_x) as usize;
         if text_max > 0 {
             let cursor = if app.search_cursor_visible {
                 "▏"
@@ -2018,21 +2016,11 @@ fn draw_search_control(
                 );
             }
         }
-        if clear_w > 0 {
-            f.render_widget(
-                Paragraph::new(" × ").style(theme::secondary()),
-                Rect::new(clear_x, y, clear_w, 1),
-            );
-            app.hits.push((
-                Rect::new(clear_x, y, clear_w, 1),
-                HitAction::Button(Btn::SearchClear),
-            ));
-        }
         return max_x;
     }
     if app.search.is_empty() {
         let text = match label {
-            Some(label) => format!("{}{} ", icons::SEARCH, label),
+            Some(label) => format!("{} {}  ", icons::SEARCH, label),
             None => format!("{} ", icons::SEARCH),
         };
         return draw_compact_text(
@@ -2188,7 +2176,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         let mut left_x = inner.x.saturating_add(1).min(right_limit);
         if inner.width >= 18 && !app.search_mode {
             let text = if show_labels {
-                format!("{}{} ", icons::NEW, t!("panel.main.new"))
+                format!("{} {}  ", icons::NEW, t!("panel.main.new"))
             } else {
                 format!("{} ", icons::NEW)
             };
@@ -2202,13 +2190,13 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         }
         let search_label = show_labels.then(|| t!("panel.main.search_label").to_string());
         let layout_text = if show_labels {
-            format!("{layout_icon}{} ", t!("panel.main.layout"))
+            format!("{layout_icon} {}  ", t!("panel.main.layout"))
         } else {
             format!("{layout_icon} ")
         };
         let layout_w = UnicodeWidthStr::width(layout_text.as_str()) as u16;
         let settings_text = if show_labels {
-            format!("{} {} ", icons::SETTINGS, t!("panel.main.settings"))
+            format!("{} {}  ", icons::SETTINGS, t!("panel.main.settings"))
         } else {
             format!("{} ", icons::SETTINGS)
         };
@@ -4307,7 +4295,7 @@ mod tests {
             .position(|line| line.contains('[') && line.contains(icons::SEARCH))
             .expect("header row");
         let header = lines[header_idx];
-        assert!(header.contains('×'), "{header}");
+        assert!(!header.contains('×'), "{header}");
         assert!(header.contains(']'), "{header}");
         assert!(!header.contains("rex-ssh"), "{header}");
         app.search = "production".into();
