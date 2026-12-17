@@ -2214,33 +2214,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         };
         let settings_w = UnicodeWidthStr::width(settings_text.as_str()) as u16;
         if inner.width >= 18 && app.search_mode {
-            let trailing_w = layout_w.saturating_add(settings_w);
-            let layout_x = right_limit.saturating_sub(trailing_w);
-            let search_max = if layout_x > left_x {
-                layout_x - 1
-            } else {
-                right_limit
-            };
-            draw_search_control(f, app, left_x, y, search_max, None);
-            if left_x < right_limit
-                && layout_x >= left_x
-                && layout_x.saturating_add(trailing_w) <= right_limit
-            {
-                let layout_rect = Rect::new(layout_x, y, layout_w, 1);
-                f.render_widget(
-                    Paragraph::new(layout_text).style(theme::accent()),
-                    layout_rect,
-                );
-                app.hits.push((layout_rect, HitAction::Button(Btn::Layout)));
-                let settings_x = layout_x + layout_w;
-                let settings_rect = Rect::new(settings_x, y, settings_w, 1);
-                f.render_widget(
-                    Paragraph::new(settings_text).style(theme::accent()),
-                    settings_rect,
-                );
-                app.hits
-                    .push((settings_rect, HitAction::Button(Btn::Settings)));
-            }
+            draw_search_control(f, app, left_x, y, right_limit, None);
         } else {
             let mut after_search =
                 draw_search_control(f, app, left_x, y, right_limit, search_label.as_deref());
