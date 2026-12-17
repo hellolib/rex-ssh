@@ -2902,22 +2902,22 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             Rect::new(inner.x, y, inner.width, 1),
         );
     }
+    let test_button = (
+        Btn::FormTest,
+        if form.testing {
+            t!("panel.modal.form_testing").to_string()
+        } else {
+            t!("panel.modal.form_test").to_string()
+        },
+        form.focus == BTN_TEST,
+        form.testing || app.test_rx.is_some(),
+    );
     let buttons = [
         (
             Btn::FormCancel,
             t!("panel.modal.form_cancel").to_string(),
             form.focus == BTN_CANCEL,
             false,
-        ),
-        (
-            Btn::FormTest,
-            if form.testing {
-                t!("panel.modal.form_testing").to_string()
-            } else {
-                t!("panel.modal.form_test").to_string()
-            },
-            form.focus == BTN_TEST,
-            form.testing || app.test_rx.is_some(),
         ),
         (
             Btn::FormSave,
@@ -2929,7 +2929,25 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     // Bottom-align the button rows: one blank row stays between them and the border.
     let btn_rows = button_rows_needed(inner.width, &buttons);
     let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
-    draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
+    let test_w = UnicodeWidthStr::width(test_button.1.as_str()) as u16 + 2;
+    if test_w + 1 + buttons_row_width(&buttons) <= inner.width {
+        // Test Connection sits on its own at the left, the rest stays right-aligned.
+        draw_button(
+            f,
+            app,
+            inner.x,
+            btn_y,
+            inner.x + inner.width,
+            &test_button.1,
+            test_button.0,
+            test_button.2,
+            test_button.3,
+        );
+        draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
+    } else {
+        let all = [buttons[0].clone(), test_button.clone(), buttons[1].clone()];
+        draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &all);
+    }
 
     // Clickable field rows
     let clickable = fields_h.min(FIELD_COUNT as u16);
