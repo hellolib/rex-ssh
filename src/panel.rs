@@ -2121,9 +2121,9 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         let y = inner.y;
         let mut icons_left = right_x;
         let layout_icon = if app.settings.effective.panel_layout == "sidecar" {
-            icons::LAYOUT_SIDECAR
-        } else {
             icons::LAYOUT_OVERLAY
+        } else {
+            icons::LAYOUT_SIDECAR
         };
         let icon_items = [
             (Btn::Close, icons::CLOSE, theme::error()),
