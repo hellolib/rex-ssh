@@ -1934,20 +1934,31 @@ fn draw_compact_text(
 }
 
 fn draw_search_row(f: &mut Frame, app: &mut App, area: Rect) {
-    if area.height == 0 || area.width < 8 {
+    if area.height < 2 || area.width < 8 {
         return;
     }
-    let inner = if area.width > 2 {
-        Rect::new(area.x + 1, area.y, area.width - 2, 1)
-    } else {
-        area
-    };
-    let underline = Style::default().add_modifier(Modifier::UNDERLINED);
+    let top_y = area.y;
+    let y = area.y + 1;
+    let bottom_style = Style::default().add_modifier(Modifier::UNDERLINED);
+    let horizontal = "─".repeat(area.width.saturating_sub(2) as usize);
     f.render_widget(
-        Paragraph::new(" ".repeat(inner.width as usize)).style(underline),
+        Paragraph::new(format!("╭{horizontal}╮")).style(theme::border()),
+        Rect::new(area.x, top_y, area.width, 1),
+    );
+    f.render_widget(
+        Paragraph::new("│").style(theme::border()),
+        Rect::new(area.x, y, 1, 1),
+    );
+    f.render_widget(
+        Paragraph::new("│").style(theme::border()),
+        Rect::new(area.x + area.width - 1, y, 1, 1),
+    );
+    let inner = Rect::new(area.x + 1, y, area.width.saturating_sub(2), 1);
+    f.render_widget(
+        Paragraph::new(" ".repeat(inner.width as usize)).style(bottom_style),
         inner,
     );
-    let y = inner.y;
+
     let has_clear = !app.search.is_empty();
     let clear_w = if has_clear { 3u16.min(inner.width) } else { 0 };
     let clear_x = inner.x + inner.width - clear_w;
@@ -2111,9 +2122,9 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let show_filters = app.group_filter.is_some() || app.source_filter != SourceFilter::All;
     let top_h = if show_filters {
-        3u16.min(inner.height)
+        4u16.min(inner.height)
     } else {
-        2u16.min(inner.height)
+        3u16.min(inner.height)
     };
     let toast_active = app
         .toast
@@ -2178,14 +2189,14 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         }
     }
 
-    // Row 2: single-line search input with an underline border.
-    if top_h > 1 {
-        draw_search_row(f, app, Rect::new(inner.x, inner.y + 1, inner.width, 1));
+    // Row 2: two-row compact search input with top border + underline edge.
+    if top_h >= 3 {
+        draw_search_row(f, app, Rect::new(inner.x, inner.y + 1, inner.width, 2));
     }
 
     // Row 3: compact group/source filters, shown only when a filter is active.
-    if top_h > 2 {
-        let y = inner.y + 2;
+    if top_h > 3 {
+        let y = inner.y + 3;
         let mut x = inner.x;
         let mut has_filter = false;
         if let Some(g) = &app.group_filter {
@@ -4254,10 +4265,14 @@ mod tests {
             .iter()
             .position(|line| line.contains('⌕'))
             .expect("search row");
-        assert_eq!(search_idx, header_idx + 1, "{text}");
+        assert_eq!(search_idx, header_idx + 2, "{text}");
+        let top_border = lines[search_idx - 1];
         let search_row = lines[search_idx];
-        assert!(!search_row.contains('╭'), "{search_row}");
-        assert!(search_row.contains('⌕'), "{search_row}");
+        assert!(
+            top_border.contains('╭') && top_border.contains('╮'),
+            "{top_border}"
+        );
+        assert!(search_row.contains('│'), "{search_row}");
         assert!(!search_row.contains('×'), "{search_row}");
 
         app.search_mode = true;
