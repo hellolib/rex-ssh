@@ -6,7 +6,7 @@
 pub const SELECTED: &str = "❯";
 pub const HOST: &str = "○";
 pub const BULLET: &str = "●";
-pub const EDIT: &str = "🖉\u{fe0e}";
+pub const EDIT: &str = "✎";
 pub const DELETE: &str = "🗑\u{fe0e}";
 pub const NEW: &str = "+";
 pub const LAYOUT: &str = "▤";
