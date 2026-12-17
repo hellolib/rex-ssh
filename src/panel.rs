@@ -1687,10 +1687,10 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
 
 fn row_action_label(action: RowAction) -> String {
     match action {
-        RowAction::Edit => format!("[{}]", icons::EDIT),
-        RowAction::Delete => format!("[{}]", icons::DELETE),
-        RowAction::Copy => format!("[{}]", t!("panel.row.action_copy")),
-        RowAction::Hide => format!("[{}]", t!("panel.row.action_hide")),
+        RowAction::Edit => icons::EDIT.to_string(),
+        RowAction::Delete => icons::DELETE.to_string(),
+        RowAction::Copy => t!("panel.row.action_copy").to_string(),
+        RowAction::Hide => t!("panel.row.action_hide").to_string(),
     }
 }
 
