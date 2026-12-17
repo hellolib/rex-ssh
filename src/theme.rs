@@ -58,9 +58,11 @@ pub fn button(focused: bool, disabled: bool) -> Style {
     if disabled {
         muted()
     } else if focused {
-        Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
     } else {
-        Style::default().fg(Color::Cyan)
+        Style::default().fg(Color::Gray)
     }
 }
 

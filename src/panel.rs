@@ -20,7 +20,7 @@ use crossterm::terminal::{
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
@@ -1601,6 +1601,13 @@ fn pad_display(s: &str, width: usize) -> String {
     out
 }
 
+fn truncate_multiline(s: &str, width: usize) -> String {
+    s.lines()
+        .map(|line| truncate_width(line, width))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn draw_button(
     f: &mut Frame,
     app: &mut App,
@@ -2499,9 +2506,7 @@ fn draw_confirm_modal(
     let msg_h = inner.height.saturating_sub(2);
     let msg_rect = Rect::new(inner.x, inner.y, inner.width, msg_h);
     f.render_widget(
-        Paragraph::new(message.to_string())
-            .wrap(Wrap { trim: false })
-            .style(theme::text()),
+        Paragraph::new(truncate_multiline(message, inner.width as usize)).style(theme::text()),
         msg_rect,
     );
     let mut x = inner.x;
@@ -2528,9 +2533,7 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
     f.render_widget(block, area);
     let msg_h = inner.height.saturating_sub(2);
     f.render_widget(
-        Paragraph::new(message.to_string())
-            .wrap(Wrap { trim: false })
-            .style(theme::text()),
+        Paragraph::new(truncate_multiline(message, inner.width as usize)).style(theme::text()),
         Rect::new(inner.x, inner.y, inner.width, msg_h),
     );
     let y = inner.y + inner.height.saturating_sub(1);
@@ -2652,7 +2655,7 @@ fn draw_host_key_confirm(
     )));
     let text_h = inner.height.saturating_sub(2);
     f.render_widget(
-        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false }),
+        Paragraph::new(Text::from(lines)),
         Rect::new(inner.x, inner.y, inner.width, text_h),
     );
     let y = inner.y + inner.height.saturating_sub(1);
@@ -3023,7 +3026,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
                 &t!("panel.settings.error", error = err),
                 inner.width as usize,
             ))
-            .style(Style::default().fg(Color::White).bg(Color::Red)),
+            .style(theme::error()),
             Rect::new(inner.x, y, inner.width, 1),
         );
         y += 1;
