@@ -2149,20 +2149,20 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
 
         let mut left_x = inner.x;
         if inner.width >= 18 {
-            let new_w = (UnicodeWidthStr::width(icons::NEW) as u16).saturating_add(2);
+            let new_w = (UnicodeWidthStr::width(icons::NEW) as u16).saturating_add(1);
             let new_rect = Rect::new(left_x, y, new_w, 1);
             f.render_widget(
-                Paragraph::new(format!(" {} ", icons::NEW)).style(theme::success()),
+                Paragraph::new(format!(" {}", icons::NEW)).style(theme::success()),
                 new_rect,
             );
             app.hits.push((new_rect, HitAction::Button(Btn::New)));
-            left_x = left_x.saturating_add(new_w.saturating_add(1));
+            left_x = left_x.saturating_add(new_w);
 
-            let layout_w = (UnicodeWidthStr::width(layout_icon) as u16).saturating_add(2);
+            let layout_w = (UnicodeWidthStr::width(layout_icon) as u16).saturating_add(1);
             if left_x.saturating_add(layout_w) <= icons_left {
                 let layout_rect = Rect::new(left_x, y, layout_w, 1);
                 f.render_widget(
-                    Paragraph::new(format!(" {layout_icon} ")).style(theme::accent()),
+                    Paragraph::new(format!(" {layout_icon}")).style(theme::accent()),
                     layout_rect,
                 );
                 app.hits.push((layout_rect, HitAction::Button(Btn::Layout)));
