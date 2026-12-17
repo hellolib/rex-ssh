@@ -1933,136 +1933,83 @@ fn draw_compact_text(
     x + w
 }
 
-fn draw_search_control(
-    f: &mut Frame,
-    app: &mut App,
-    x: u16,
-    y: u16,
-    max_x: u16,
-    label: Option<&str>,
-) -> u16 {
-    if x >= max_x {
-        return x;
+fn draw_search_row(f: &mut Frame, app: &mut App, area: Rect) {
+    if area.height == 0 || area.width < 8 {
+        return;
     }
-    let width = max_x - x;
-    if app.search_mode {
-        if width < 8 {
-            return draw_compact_text(
-                f,
-                app,
-                x,
-                y,
-                max_x,
-                &format!(" {} ", icons::SEARCH),
-                theme::accent(),
-                Some(HitAction::Button(Btn::Search)),
+    let y = area.y;
+    let right_border_x = area.x + area.width - 1;
+    let inner_x = area.x + 1;
+    let inner_right = right_border_x;
+    let clear_w = 3u16.min(inner_right.saturating_sub(inner_x));
+    let clear_x = inner_right.saturating_sub(clear_w);
+    f.render_widget(
+        Paragraph::new("[").style(theme::border()),
+        Rect::new(area.x, y, 1, 1),
+    );
+    f.render_widget(
+        Paragraph::new("]").style(theme::border()),
+        Rect::new(right_border_x, y, 1, 1),
+    );
+    let prefix_w = 3u16.min(inner_right.saturating_sub(inner_x));
+    f.render_widget(
+        Paragraph::new(format!(" {} ", icons::SEARCH)).style(theme::accent()),
+        Rect::new(inner_x, y, prefix_w, 1),
+    );
+    app.hits.push((
+        Rect::new(area.x, y, clear_x.saturating_sub(area.x), 1),
+        HitAction::Button(Btn::Search),
+    ));
+    let text_x = inner_x + prefix_w;
+    let text_max = clear_x.saturating_sub(text_x) as usize;
+    if text_max > 0 {
+        let cursor = if app.search_mode && app.search_cursor_visible {
+            icons::CURSOR
+        } else {
+            " "
+        };
+        if app.search.is_empty() {
+            let placeholder = t!("panel.main.search_placeholder").to_string();
+            let spans = vec![
+                Span::styled(cursor, theme::accent()),
+                Span::styled(
+                    truncate_width(&placeholder, text_max.saturating_sub(1)),
+                    theme::muted(),
+                ),
+            ];
+            f.render_widget(
+                Paragraph::new(Line::from(spans)),
+                Rect::new(text_x, y, text_max as u16, 1),
+            );
+        } else {
+            let query_max = text_max.saturating_sub(1);
+            let query = truncate_width(&app.search, query_max);
+            let query_w = (UnicodeWidthStr::width(query.as_str()) as u16).min(query_max as u16);
+            let mut spans = vec![Span::styled(query, theme::text())];
+            if query_w < text_max as u16 {
+                let style = if app.search_mode {
+                    theme::accent()
+                } else {
+                    theme::text()
+                };
+                spans.push(Span::styled(cursor, style));
+            }
+            f.render_widget(
+                Paragraph::new(Line::from(spans)),
+                Rect::new(text_x, y, text_max as u16, 1),
             );
         }
-        let right_border_x = x + width - 1;
-        let inner_x = x + 1;
-        let inner_right = right_border_x;
-        let clear_w = 3u16.min(inner_right.saturating_sub(inner_x));
-        let clear_x = inner_right.saturating_sub(clear_w);
+    }
+    if clear_w > 0 {
         f.render_widget(
-            Paragraph::new("[").style(theme::border()),
-            Rect::new(x, y, 1, 1),
-        );
-        f.render_widget(
-            Paragraph::new("]").style(theme::border()),
-            Rect::new(right_border_x, y, 1, 1),
-        );
-        let prefix_w = 3u16.min(inner_right.saturating_sub(inner_x));
-        f.render_widget(
-            Paragraph::new(format!(" {} ", icons::SEARCH)).style(theme::accent()),
-            Rect::new(inner_x, y, prefix_w, 1),
+            Paragraph::new(" × ").style(theme::secondary()),
+            Rect::new(clear_x, y, clear_w, 1),
         );
         app.hits.push((
-            Rect::new(x, y, clear_x.saturating_sub(x), 1),
-            HitAction::Button(Btn::Search),
+            Rect::new(clear_x, y, clear_w, 1),
+            HitAction::Button(Btn::SearchClear),
         ));
-        let text_x = inner_x + prefix_w;
-        let text_max = clear_x.saturating_sub(text_x) as usize;
-        if text_max > 0 {
-            let cursor = if app.search_cursor_visible {
-                "▏"
-            } else {
-                " "
-            };
-            if app.search.is_empty() {
-                let placeholder = t!("panel.main.search_placeholder").to_string();
-                let shown = truncate_width(&placeholder, text_max.saturating_sub(1));
-                let mut spans = vec![Span::styled(cursor, theme::accent())];
-                if !shown.is_empty() {
-                    spans.push(Span::styled(shown, theme::muted()));
-                }
-                f.render_widget(
-                    Paragraph::new(Line::from(spans)),
-                    Rect::new(text_x, y, text_max as u16, 1),
-                );
-            } else {
-                let query_max = text_max.saturating_sub(1);
-                let query = truncate_width(&app.search, query_max);
-                let query_w = (UnicodeWidthStr::width(query.as_str()) as u16).min(query_max as u16);
-                let mut spans = vec![Span::styled(query, theme::text())];
-                if query_w < text_max as u16 {
-                    let style = if app.search_cursor_visible {
-                        theme::accent()
-                    } else {
-                        theme::text()
-                    };
-                    spans.push(Span::styled(cursor, style));
-                }
-                f.render_widget(
-                    Paragraph::new(Line::from(spans)),
-                    Rect::new(text_x, y, text_max as u16, 1),
-                );
-            }
-        }
-        if clear_w > 0 {
-            f.render_widget(
-                Paragraph::new(" × ").style(theme::secondary()),
-                Rect::new(clear_x, y, clear_w, 1),
-            );
-            app.hits.push((
-                Rect::new(clear_x, y, clear_w, 1),
-                HitAction::Button(Btn::SearchClear),
-            ));
-        }
-        return max_x;
     }
-    if app.search.is_empty() {
-        let text = match label {
-            Some(label) => format!("{}{} ", icons::SEARCH, label),
-            None => format!("{} ", icons::SEARCH),
-        };
-        return draw_compact_text(
-            f,
-            app,
-            x,
-            y,
-            max_x,
-            &text,
-            theme::accent(),
-            Some(HitAction::Button(Btn::Search)),
-        );
-    }
-    let clear_w = 3u16.min(max_x - x);
-    let text_max = max_x.saturating_sub(x + clear_w);
-    let chip = format!("{} {} ", icons::SEARCH, app.search);
-    let shown = truncate_width(&chip, text_max as usize);
-    let w = (UnicodeWidthStr::width(shown.as_str()) as u16).min(text_max);
-    if w > 0 {
-        let rect = Rect::new(x, y, w, 1);
-        f.render_widget(Paragraph::new(shown).style(theme::active_filter()), rect);
-        app.hits.push((rect, HitAction::Button(Btn::Search)));
-    }
-    let cx = x + w;
-    if clear_w > 0 {
-        let rect = Rect::new(cx, y, clear_w, 1);
-        f.render_widget(Paragraph::new(" × ").style(theme::secondary()), rect);
-        app.hits.push((rect, HitAction::Button(Btn::SearchClear)));
-    }
-    cx + clear_w
 }
 
 fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
@@ -2150,9 +2097,9 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let show_filters = app.group_filter.is_some() || app.source_filter != SourceFilter::All;
     let top_h = if show_filters {
-        2u16.min(inner.height)
+        3u16.min(inner.height)
     } else {
-        1u16.min(inner.height)
+        2u16.min(inner.height)
     };
     let toast_active = app
         .toast
@@ -2215,13 +2162,16 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                 }
             }
         }
-        let search_label = show_labels.then(|| t!("panel.main.search_label").to_string());
-        draw_search_control(f, app, left_x, y, right_limit, search_label.as_deref());
     }
 
-    // Row 2: compact group/source filters, shown only when a filter is active.
+    // Row 2: dedicated full-width search input.
     if top_h > 1 {
-        let y = inner.y + 1;
+        draw_search_row(f, app, Rect::new(inner.x, inner.y + 1, inner.width, 1));
+    }
+
+    // Row 3: compact group/source filters, shown only when a filter is active.
+    if top_h > 2 {
+        let y = inner.y + 2;
         let mut x = inner.x;
         let mut has_filter = false;
         if let Some(g) = &app.group_filter {
@@ -4260,62 +4210,67 @@ mod tests {
     }
 
     #[test]
-    fn search_control_sits_on_right_side_of_header() {
+    fn search_has_its_own_row_below_labeled_header() {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths);
         let text = render_text(&mut app, 100, 30);
-        let header = text
-            .lines()
-            .find(|line| line.contains('⌕'))
+        let lines: Vec<&str> = text.lines().collect();
+        let header_idx = lines
+            .iter()
+            .position(|line| line.contains(icons::NEW))
             .expect("header row");
-        for key in [
-            "panel.main.search_label",
-            "panel.main.new",
-            "panel.main.layout",
-            "panel.main.settings",
-        ] {
+        let header = lines[header_idx];
+        for key in ["panel.main.new", "panel.main.layout", "panel.main.settings"] {
             let label = match key {
-                "panel.main.search_label" => t!("panel.main.search_label").to_string(),
                 "panel.main.new" => t!("panel.main.new").to_string(),
                 "panel.main.layout" => t!("panel.main.layout").to_string(),
                 _ => t!("panel.main.settings").to_string(),
             };
             assert!(header.contains(&label), "missing {key}: {header}");
         }
+        assert!(
+            !header.contains('⌕'),
+            "search should leave header: {header}"
+        );
         let close_label = t!("panel.main.close").to_string();
         assert!(!header.contains(&close_label), "{header}");
-        app.search_mode = true;
-        app.rebuild_rows(None);
-        let text = render_text(&mut app, 100, 30);
-        let lines: Vec<&str> = text.lines().collect();
-        let header_idx = lines
+
+        let search_idx = lines
             .iter()
-            .position(|line| line.contains('[') && line.contains('⌕'))
-            .expect("header row");
-        let header = lines[header_idx];
-        assert!(header.contains('×'), "{header}");
-        assert!(header.contains(']'), "{header}");
-        assert!(!header.contains("rex-ssh"), "{header}");
+            .position(|line| line.contains('⌕'))
+            .expect("search row");
+        assert_eq!(search_idx, header_idx + 1, "{text}");
+        let search_row = lines[search_idx];
+        assert!(search_row.contains('['), "{search_row}");
+        assert!(search_row.contains(']'), "{search_row}");
+        assert!(search_row.contains('×'), "{search_row}");
+
+        app.search_mode = true;
         app.search = "production".into();
         app.rebuild_rows(None);
         app.search_cursor_visible = true;
         let text = render_text(&mut app, 100, 30);
-        let header = text
-            .lines()
+        let lines: Vec<&str> = text.lines().collect();
+        let header = lines
+            .iter()
+            .find(|line| line.contains(icons::NEW))
+            .expect("header row");
+        assert!(!header.contains('⌕'), "{header}");
+        let search_row = lines
+            .iter()
             .find(|line| line.contains("production"))
-            .expect("header search input");
-        assert!(!header.contains("rex-ssh"), "{header}");
-        assert!(header.contains("production▏"), "{header}");
-        assert!(header.contains('⌕'), "{header}");
+            .expect("search row");
+        assert!(search_row.contains("production▏"), "{search_row}");
+        assert!(search_row.contains('⌕'), "{search_row}");
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
-        let header = text
+        let search_row = text
             .lines()
             .find(|line| line.contains("production"))
-            .expect("header search input");
-        assert!(!header.contains('▏'), "{header}");
-        assert!(header.contains("production"), "{header}");
+            .expect("search row");
+        assert!(!search_row.contains('▏'), "{search_row}");
+        assert!(search_row.contains("production"), "{search_row}");
     }
 
     #[test]
