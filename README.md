@@ -73,7 +73,7 @@ require("rex-ssh").setup{
   panel_ratio = 0.30,         -- sidecar width ratio when panel_layout = "sidecar"
   open_mode = "tab",          -- or "session"
   tab_session = "current",    -- "current", "ssh", or a session label
-  auto_import_external = false, -- show unmanaged ~/.ssh/config hosts
+  auto_import_external = false, -- import unmanaged ~/.ssh/config hosts on open
   jump_on_open = true,        -- false: create in background, keep focus
   language = "auto",          -- "auto", "zh-CN", or "en-US"
   -- bin = "/custom/path/rex-ssh",
@@ -107,11 +107,11 @@ Open the panel with `ctrl+alt+s` (or run the `rex_ssh_open` action).
 | `j` / `k` / arrows | Move selection |
 | `Enter` | Connect selected host (always opens a new tab/session) |
 | `/` | Open search (`Enter` keeps the query filter, `Esc` clears it) |
-| `i` | Scan unmanaged `~/.ssh/config` hosts once (when auto-import is off) |
+| `i` | Scan and import unmanaged `~/.ssh/config` hosts as managed |
 | `n` | New host |
 | `e` | Edit selected managed host |
 | `d` | Delete selected managed host |
-| `c` | Copy external host to managed |
+| `c` | Import selected leftover external host as managed |
 | `g` | Cycle group filter |
 | `x` | Cycle source filter |
 | `s` | Settings |
@@ -134,8 +134,9 @@ double-click a host to connect; scroll lists. The `⌕` button opens search and 
 Enter never reuses an existing connection. With `jump_on_open = true` (default), the
 new tab/session is focused (switching sessions still needs Remote Control). With
 `jump_on_open = false`, the connection is created in the background without focusing
-or switching. Auto-import of unmanaged `~/.ssh/config` hosts is off by default; use the
-`i` key for a one-time scan or enable `auto_import_external` in Settings.
+or switching. Auto-import of unmanaged `~/.ssh/config` hosts is off by default; press `i` to scan
+and import them as managed hosts, or enable `auto_import_external` in Settings to
+import automatically when the panel opens.
 
 ### Remote Control note
 

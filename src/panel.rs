@@ -291,6 +291,14 @@ enum HitAction {
     Button(Btn),
 }
 
+#[derive(Debug, Default)]
+struct ExternalImportSummary {
+    imported: usize,
+    hidden: usize,
+    remaining: usize,
+    failed: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 struct Toast {
     message: String,
@@ -633,6 +641,13 @@ impl App {
             quit: false,
         };
         app.refresh_data(None);
+        if app.settings.effective.auto_import_external || app.manual_external_scan {
+            let summary = app.import_external_hosts();
+            let persist_scanned = summary.remaining > 0;
+            let _ = storage::save_external_state(&app.paths, &app.hidden_external, persist_scanned);
+            app.manual_external_scan = persist_scanned;
+            app.refresh_data(None);
+        }
         // Check whether the bridge is alive; if not, keep the UI usable but short-lived.
         match app.bridge.call("ping", serde_json::json!({})) {
             Ok(_) => {}
@@ -690,38 +705,94 @@ impl App {
         self.rebuild_rows(prev_id.as_deref());
     }
 
-    fn scan_external_now(&mut self) {
-        if self.settings.effective.auto_import_external {
-            self.toast(
-                ToastLevel::Info,
-                t!("panel.toast.auto_import_prompt").to_string(),
-            );
-            return;
+    fn import_external_hosts(&self) -> ExternalImportSummary {
+        let scanned = crate::external::scan_external_hosts(&self.paths).hosts;
+        let managed_aliases: BTreeSet<String> = storage::load_hosts(&self.paths)
+            .map(|h| h.hosts.values().map(|r| r.alias.clone()).collect())
+            .unwrap_or_default();
+        let mut summary = ExternalImportSummary::default();
+        let mut imported_aliases: BTreeSet<String> = BTreeSet::new();
+        for (alias, ext) in &scanned {
+            if self.hidden_external.contains(alias) {
+                summary.hidden += 1;
+                continue;
+            }
+            if managed_aliases.contains(alias) {
+                continue;
+            }
+            match service::copy_external_to_managed(&self.paths, ext, None) {
+                Ok(rec) => {
+                    imported_aliases.insert(rec.alias);
+                    summary.imported += 1;
+                }
+                Err(e) => summary.failed.push(format!("{alias}: {e}")),
+            }
         }
-        self.manual_external_scan = true;
-        if let Err(e) = storage::save_external_state(&self.paths, &self.hidden_external, true) {
+        summary.remaining = scanned
+            .keys()
+            .filter(|alias| {
+                !self.hidden_external.contains(*alias)
+                    && !managed_aliases.contains(*alias)
+                    && !imported_aliases.contains(*alias)
+            })
+            .count();
+        summary
+    }
+
+    fn scan_external_now(&mut self) {
+        let summary = self.import_external_hosts();
+        let persist_scanned = summary.remaining > 0;
+        if let Err(e) =
+            storage::save_external_state(&self.paths, &self.hidden_external, persist_scanned)
+        {
             self.toast(
                 ToastLevel::Error,
                 t!("panel.toast.external_hide_failed", error = e).to_string(),
             );
         }
+        self.manual_external_scan = persist_scanned;
         self.refresh_data(None);
-        let count = self.external_map.len();
-        let hidden = self.hidden_external.len();
-        if hidden > 0 {
+        if !summary.failed.is_empty() {
+            self.toast(
+                ToastLevel::Error,
+                t!(
+                    "panel.toast.import_external_failed",
+                    count = summary.imported,
+                    failed = summary.failed.join("; ")
+                )
+                .to_string(),
+            );
+        } else if summary.imported > 0 {
+            if summary.hidden > 0 {
+                self.toast(
+                    ToastLevel::Ok,
+                    t!(
+                        "panel.toast.imported_external_hidden",
+                        count = summary.imported,
+                        hidden = summary.hidden
+                    )
+                    .to_string(),
+                );
+            } else {
+                self.toast(
+                    ToastLevel::Ok,
+                    t!("panel.toast.imported_external", count = summary.imported).to_string(),
+                );
+            }
+        } else if summary.hidden > 0 {
             self.toast(
                 ToastLevel::Info,
                 t!(
                     "panel.toast.scanned_external_hidden",
-                    count = count,
-                    hidden = hidden
+                    count = 0,
+                    hidden = summary.hidden
                 )
                 .to_string(),
             );
         } else {
             self.toast(
                 ToastLevel::Info,
-                t!("panel.toast.scanned_external", count = count).to_string(),
+                t!("panel.toast.scanned_external_none").to_string(),
             );
         }
     }
@@ -948,7 +1019,12 @@ impl App {
         let count = self.hidden_external.len();
         match storage::save_external_state(&self.paths, &BTreeSet::new(), true) {
             Ok(()) => {
-                self.manual_external_scan = true;
+                self.hidden_external = BTreeSet::new();
+                let summary = self.import_external_hosts();
+                let persist_scanned = summary.remaining > 0;
+                let _ =
+                    storage::save_external_state(&self.paths, &BTreeSet::new(), persist_scanned);
+                self.manual_external_scan = persist_scanned;
                 self.refresh_data(None);
                 self.toast(
                     ToastLevel::Ok,
@@ -1382,6 +1458,9 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         return Some(Modal::Settings(s));
     }
     crate::i18n::apply_configured_language(&app.settings.effective.language);
+    if app.settings.effective.auto_import_external {
+        let _ = app.import_external_hosts();
+    }
     app.refresh_data(None);
     let new_layout = app.settings.effective.panel_layout.clone();
     let layout_changed = old_layout != new_layout
@@ -3334,6 +3413,15 @@ fn alias_exists(app: &App, alias: &str) -> bool {
 fn delete_confirmed(app: &mut App, host_id: &str, alias: &str) {
     match service::delete_host(&app.paths, host_id) {
         Ok(Some(_)) => {
+            // If this host came from ~/.ssh/config, remember to skip it on the
+            // next external import so Delete actually removes it from the list.
+            let external = crate::external::scan_external_hosts(&app.paths);
+            if external.hosts.contains_key(alias) {
+                let (mut hidden, scanned) =
+                    storage::load_external_state(&app.paths).unwrap_or_default();
+                hidden.insert(alias.to_string());
+                let _ = storage::save_external_state(&app.paths, &hidden, scanned);
+            }
             app.refresh_data(None);
             app.toast(
                 ToastLevel::Ok,
@@ -4300,6 +4388,10 @@ mod tests {
         assert!(app.settings.effective.auto_import_external);
         assert!(!app.settings.effective.jump_on_open);
         assert_eq!(app.rows.len(), 3);
+        assert!(
+            app.rows.iter().any(|r| r.managed && r.alias == "legacy"),
+            "auto-import should import external host as managed"
+        );
         let saved = storage::load_settings_patch(&app.paths).unwrap();
         assert_eq!(saved.auto_import_external, Some(true));
         assert_eq!(saved.jump_on_open, Some(false));
@@ -4319,7 +4411,8 @@ mod tests {
         }
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(!app.settings.effective.auto_import_external);
-        assert_eq!(app.rows.len(), 2);
+        // Imported hosts stay managed after auto-import is disabled.
+        assert_eq!(app.rows.len(), 3);
     }
 
     #[test]
@@ -4439,8 +4532,9 @@ mod tests {
         assert!(!hovered_text.contains(copy.as_ref()), "{hovered_text}");
         assert_eq!(actions.len(), 2);
 
-        // External rows expose a copy action instead of edit/delete.
-        app.scan_external_now();
+        // Leftover external rows expose import/hide actions instead of edit/delete.
+        app.manual_external_scan = true;
+        app.refresh_data(None);
         let ext = app.rows.iter().find(|r| !r.managed).cloned().unwrap();
         let (ext_line, ext_actions) = row_line(&ext, true, true, 100);
         let ext_text: String = ext_line.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -4457,12 +4551,13 @@ mod tests {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths);
-        app.scan_external_now();
+        app.manual_external_scan = true;
+        app.refresh_data(None);
         let ext_idx = app
             .rows
             .iter()
             .position(|r| !r.managed)
-            .expect("external row after scan");
+            .expect("external row");
         let ext_alias = app.rows[ext_idx].alias.clone();
         app.selected = ext_idx;
         app.hide_selected_external();
@@ -4474,7 +4569,12 @@ mod tests {
             .unwrap()
             .0
             .is_empty());
-        assert!(app.rows.iter().any(|r| !r.managed && r.alias == ext_alias));
+        let restored = app
+            .rows
+            .iter()
+            .find(|r| r.alias == ext_alias)
+            .expect("restored host");
+        assert!(restored.managed);
     }
 
     #[test]
@@ -4483,15 +4583,18 @@ mod tests {
         seed_hosts(&paths);
         let mut app = test_app(paths.clone());
         app.scan_external_now();
-        assert!(app.rows.iter().any(|r| !r.managed && r.alias == "legacy"));
+        assert!(
+            app.rows.iter().any(|r| r.managed && r.alias == "legacy"),
+            "scan should import external hosts as managed"
+        );
         drop(app);
         let reopened = test_app(paths);
         assert!(
             reopened
                 .rows
                 .iter()
-                .any(|r| !r.managed && r.alias == "legacy"),
-            "scanned external hosts should persist"
+                .any(|r| r.managed && r.alias == "legacy"),
+            "imported hosts should persist across reopen"
         );
     }
 
@@ -4500,12 +4603,13 @@ mod tests {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths);
-        app.scan_external_now();
+        app.manual_external_scan = true;
+        app.refresh_data(None);
         let ext_idx = app
             .rows
             .iter()
             .position(|r| !r.managed)
-            .expect("external row after scan");
+            .expect("external row");
         let ext_alias = app.rows[ext_idx].alias.clone();
         app.selected = ext_idx;
         app.copy_selected_external();
