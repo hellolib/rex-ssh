@@ -1622,29 +1622,26 @@ fn draw_button(
     if x >= max_x {
         return x;
     }
-    let full = format!(" {label} ");
+    let label_w = UnicodeWidthStr::width(label) as u16;
     let max_w = max_x.saturating_sub(x);
-    let w = (UnicodeWidthStr::width(full.as_str()) as u16).min(max_w);
+    let w = label_w.min(max_w);
     if w == 0 {
         return x;
     }
     let rect = Rect::new(x, y, w, 1);
-    let style = theme::button(focused, disabled);
-    let label_style = theme::button_label(focused, disabled);
-    let full_w = UnicodeWidthStr::width(full.as_str()) as u16;
-    let shown = if w >= full_w {
+    let shown = if w >= label_w {
         label.to_string()
     } else {
-        truncate_width(label, w.saturating_sub(2) as usize)
+        truncate_width(label, w as usize)
     };
-    // Underline only the caption so each button gets its own underline segment.
-    let line = Line::from(vec![
-        Span::styled(" ".to_string(), style),
-        Span::styled(shown, label_style),
-        Span::styled(" ".to_string(), style),
-    ]);
-    f.render_widget(Paragraph::new(line), rect);
-    if !disabled && w > 0 {
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            shown,
+            theme::button_label(focused, disabled),
+        ))),
+        rect,
+    );
+    if !disabled {
         app.hits.push((rect, HitAction::Button(btn)));
     }
     x + w + 1
@@ -1656,9 +1653,7 @@ fn buttons_row_width(buttons: &[(Btn, String, bool, bool)]) -> u16 {
         if i > 0 {
             total = total.saturating_add(1);
         }
-        total = total
-            .saturating_add(UnicodeWidthStr::width(label.as_str()) as u16)
-            .saturating_add(2);
+        total = total.saturating_add(UnicodeWidthStr::width(label.as_str()) as u16);
     }
     total
 }
@@ -1682,7 +1677,7 @@ fn draw_button_flow(
         if y >= y_limit {
             break;
         }
-        let need_w = (UnicodeWidthStr::width(label.as_str()) as u16) + 2;
+        let need_w = UnicodeWidthStr::width(label.as_str()) as u16;
         if x > inner.x && x + need_w > inner.x + inner.width {
             x = inner.x;
             y += 1;
@@ -1714,7 +1709,7 @@ fn button_rows_needed(width: u16, buttons: &[(Btn, String, bool, bool)]) -> u16 
     let mut rows: u16 = 1;
     let mut x: u16 = 0;
     for (_, label, _, _) in buttons {
-        let need_w = (UnicodeWidthStr::width(label.as_str()) as u16) + 2;
+        let need_w = UnicodeWidthStr::width(label.as_str()) as u16;
         if x > 0 && x + need_w > width {
             rows += 1;
             x = 0;
@@ -2643,7 +2638,7 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
             occupied_from = inner.x + w + 1;
         }
     }
-    let close_w = UnicodeWidthStr::width(t!("panel.modal.help_close").as_ref()) as u16 + 2;
+    let close_w = UnicodeWidthStr::width(t!("panel.modal.help_close").as_ref()) as u16;
     let close_x = (inner.x + inner.width).saturating_sub(close_w);
     if close_x > occupied_from || max_scroll == 0 {
         draw_button_flow(
@@ -2936,7 +2931,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     // Bottom-align the button rows: one blank row stays between them and the border.
     let btn_rows = button_rows_needed(inner.width, &buttons);
     let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
-    let test_w = UnicodeWidthStr::width(test_button.1.as_str()) as u16 + 2;
+    let test_w = UnicodeWidthStr::width(test_button.1.as_str()) as u16;
     if test_w + 1 + buttons_row_width(&buttons) <= inner.width {
         // Test Connection sits on its own at the left, the rest stays right-aligned.
         draw_button(
