@@ -64,7 +64,9 @@ pub fn button(focused: bool, disabled: bool) -> Style {
 
 pub fn row_action(hovered: bool, action_hovered: bool) -> Style {
     if action_hovered {
-        Style::default().fg(Color::Cyan).bg(Color::DarkGray)
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::UNDERLINED)
     } else if hovered {
         Style::default().fg(Color::Cyan)
     } else {

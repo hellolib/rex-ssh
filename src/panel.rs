@@ -4539,10 +4539,13 @@ mod tests {
         assert_eq!(actions.len(), 2);
         let edit_hit = actions[0].0;
         let (action_hovered, _) = row_line(&row, true, true, 100, Some(edit_hit));
-        assert!(action_hovered
-            .spans
-            .iter()
-            .any(|span| span.content.contains(edit) && span.style.bg == Some(Color::DarkGray)));
+        assert!(action_hovered.spans.iter().any(|span| {
+            span.content.contains(edit)
+                && span
+                    .style
+                    .add_modifier
+                    .contains(ratatui::style::Modifier::UNDERLINED)
+        }));
 
         // Leftover external rows expose import/hide actions instead of edit/delete.
         app.manual_external_scan = true;
