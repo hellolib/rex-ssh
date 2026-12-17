@@ -2423,6 +2423,12 @@ fn modal_block(title: &str, area: Rect) -> (Block<'static>, Rect) {
         .border_style(theme::border())
         .title(Span::styled(format!(" {title} "), theme::title()));
     let inner = block.inner(area);
+    // Keep one blank row between the top border and modal content.
+    let inner = if inner.height > 0 {
+        Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 1)
+    } else {
+        inner
+    };
     (block, inner)
 }
 
