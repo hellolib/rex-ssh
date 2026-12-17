@@ -2186,7 +2186,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             icons::LAYOUT_SIDECAR
         };
         let mut left_x = inner.x.saturating_add(1).min(right_limit);
-        if inner.width >= 18 {
+        if inner.width >= 18 && !app.search_mode {
             let text = if show_labels {
                 format!("{}{} ", icons::NEW, t!("panel.main.new"))
             } else {
