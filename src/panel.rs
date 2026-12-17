@@ -2032,7 +2032,7 @@ fn draw_search_control(
     }
     if app.search.is_empty() {
         let text = match label {
-            Some(label) => format!("{} {} ", icons::SEARCH, label),
+            Some(label) => format!("{}{} ", icons::SEARCH, label),
             None => format!("{} ", icons::SEARCH),
         };
         return draw_compact_text(
@@ -2171,7 +2171,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             ];
             for (btn, icon, label) in actions {
                 let text = if show_labels {
-                    format!("{icon} {label} ")
+                    format!("{icon}{label} ")
                 } else {
                     format!("{icon} ")
                 };
