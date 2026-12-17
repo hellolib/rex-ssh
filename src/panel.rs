@@ -2069,8 +2069,21 @@ fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
     if area.height == 0 || area.width == 0 {
         return;
     }
-    let hint = t!("panel.main.bottom_hint").to_string();
+    let base_hint = t!("panel.main.bottom_hint").to_string();
     let help_w = (UnicodeWidthStr::width(icons::HELP) as u16).saturating_add(2);
+    let compact_header = app.search_mode || area.width < HEADER_LABEL_MIN_WIDTH;
+    let help_hovered = area.width >= help_w
+        && app.mouse_pos.is_some_and(|(c, r)| {
+            let hx = area.x + area.width.saturating_sub(help_w);
+            r == area.y && c >= hx && c < hx + help_w
+        });
+    let hint = if help_hovered {
+        t!("panel.main.hover_help").to_string()
+    } else if compact_header {
+        hovered_header_hint(app).unwrap_or(base_hint)
+    } else {
+        base_hint
+    };
     if area.width >= help_w {
         let hint_w = area.width.saturating_sub(help_w);
         let shown = truncate_width(&hint, hint_w as usize);
@@ -2090,6 +2103,24 @@ fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
             Paragraph::new(shown).style(theme::muted()),
             Rect::new(area.x, area.y, area.width, 1),
         );
+    }
+}
+
+const HEADER_LABEL_MIN_WIDTH: u16 = 72;
+
+fn hovered_header_hint(app: &App) -> Option<String> {
+    let (col, row) = app.mouse_pos?;
+    match hit_at(app, col, row)? {
+        HitAction::Button(btn) => match btn {
+            Btn::New => Some(t!("panel.main.hover_new").to_string()),
+            Btn::Layout => Some(t!("panel.main.hover_layout").to_string()),
+            Btn::Settings => Some(t!("panel.main.hover_settings").to_string()),
+            Btn::Search => Some(t!("panel.main.hover_search").to_string()),
+            Btn::Close => Some(t!("panel.main.hover_close").to_string()),
+            Btn::Help => Some(t!("panel.main.hover_help").to_string()),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -2134,7 +2165,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     // Row 1: labeled left actions, left search, and close on the right.
     if top_h > 0 {
         let y = inner.y;
-        let show_labels = !app.search_mode;
+        let show_labels = !app.search_mode && inner.width >= HEADER_LABEL_MIN_WIDTH;
         let mut right_limit = right_x;
 
         let close_text = format!(" {} ", icons::CLOSE);
@@ -4689,6 +4720,34 @@ mod tests {
             .expect("imported row");
         assert!(row.managed, "imported host should be managed");
         assert_eq!(row_actions(row), vec![RowAction::Edit, RowAction::Delete]);
+    }
+
+    #[test]
+    fn narrow_header_hides_labels_and_shows_hover_hint() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        let text = render_text(&mut app, 44, 20);
+        let header = text.lines().nth(1).expect("header row");
+        assert!(header.contains(icons::NEW), "{header}");
+        assert!(
+            !header.contains(&t!("panel.main.new").to_string()),
+            "labels should collapse on narrow panel: {header}"
+        );
+        let new_rect = app
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                HitAction::Button(Btn::New) => Some(*rect),
+                _ => None,
+            })
+            .expect("new button hit");
+        handle_mouse(&mut app, MouseEventKind::Moved, new_rect.x + 1, new_rect.y);
+        let text = render_text(&mut app, 44, 20);
+        assert!(
+            text.contains(&t!("panel.main.hover_new").to_string()),
+            "{text}"
+        );
     }
 
     #[test]

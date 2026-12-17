@@ -234,6 +234,12 @@ panel:
     action_hide: "隐藏"
   main:
     bottom_hint: "Enter 连接  / 搜索  n 新建  i 扫描"
+    hover_new: "新建主机 (n)"
+    hover_layout: "切换布局 (l)"
+    hover_settings: "设置 (s)"
+    hover_search: "搜索 (/)"
+    hover_close: "关闭面板 (Esc/q)"
+    hover_help: "帮助 (?)"
     search_label: "搜索"
     search_placeholder: "搜索主机：alias / 主机名 / 标签 / 备注"
     include_warning: " ⚠ ~/.ssh/config Include 未生效，受管主机连接已禁用"

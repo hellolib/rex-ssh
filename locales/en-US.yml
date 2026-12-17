@@ -234,6 +234,12 @@ panel:
     action_hide: "Hide"
   main:
     bottom_hint: "Enter connect  / search  n new  i scan"
+    hover_new: "New host (n)"
+    hover_layout: "Switch layout (l)"
+    hover_settings: "Settings (s)"
+    hover_search: "Search (/)"
+    hover_close: "Close panel (Esc/q)"
+    hover_help: "Help (?)"
     search_label: "Search"
     search_placeholder: "Search hosts: alias / hostname / tag / notes"
     include_warning: " ⚠ ~/.ssh/config Include is not active; managed host connections are disabled"
