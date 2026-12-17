@@ -4,8 +4,8 @@
 //! one place without pulling in a font or icon dependency.
 
 pub const SELECTED: &str = "❯";
-pub const MANAGED: &str = "●";
-pub const EXTERNAL: &str = "○";
+pub const MANAGED: &str = "🖥";
+pub const EXTERNAL: &str = "🖳";
 pub const NEW: &str = "+";
 pub const LAYOUT: &str = "▤";
 pub const SETTINGS: &str = "⚙";
