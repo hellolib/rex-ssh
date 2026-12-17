@@ -313,6 +313,7 @@ panel:
     delete_failed: "Delete failed: %{error}"
     auto_import_prompt: "Auto-import is enabled; external hosts are now shown"
     scanned_external: "Scanned %{count} external hosts"
+    scanned_external_hidden: "Scanned %{count} external hosts; %{hidden} hidden (press H to restore)"
     keyring_unsupported: "This environment does not support saving passwords (keyring unavailable); use ssh-agent or a private key"
     password_save_failed: "Failed to save password: %{error}"
     password_clear_failed: "Failed to clear password: %{error}"

@@ -313,6 +313,7 @@ panel:
     delete_failed: "删除失败：%{error}"
     auto_import_prompt: "自动导入已开启，外部主机已显示"
     scanned_external: "已扫描外部主机 %{count} 台"
+    scanned_external_hidden: "已扫描外部主机 %{count} 台（另有 %{hidden} 台已隐藏，按 H 恢复）"
     keyring_unsupported: "此环境不支持保存密码（keyring 不可用）；请使用 ssh-agent 或私钥"
     password_save_failed: "密码保存失败：%{error}"
     password_clear_failed: "清除密码失败：%{error}"

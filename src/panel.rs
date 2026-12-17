@@ -707,10 +707,23 @@ impl App {
         }
         self.refresh_data(None);
         let count = self.external_map.len();
-        self.toast(
-            ToastLevel::Info,
-            t!("panel.toast.scanned_external", count = count).to_string(),
-        );
+        let hidden = self.hidden_external.len();
+        if hidden > 0 {
+            self.toast(
+                ToastLevel::Info,
+                t!(
+                    "panel.toast.scanned_external_hidden",
+                    count = count,
+                    hidden = hidden
+                )
+                .to_string(),
+            );
+        } else {
+            self.toast(
+                ToastLevel::Info,
+                t!("panel.toast.scanned_external", count = count).to_string(),
+            );
+        }
     }
 
     fn build_all_rows(&self) -> Vec<RowItem> {
