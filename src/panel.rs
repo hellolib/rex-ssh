@@ -1933,19 +1933,14 @@ fn draw_compact_text(
     x + w
 }
 
-fn search_control_width(app: &App) -> u16 {
-    if app.search_mode || app.search.is_empty() {
-        return 3;
-    }
-    let query_width = UnicodeWidthStr::width(app.search.as_str()) as u16;
-    (UnicodeWidthStr::width(format!(" {} ", icons::SEARCH).as_str()) as u16)
-        .saturating_add(query_width)
-        .saturating_add(1)
-        .saturating_add(3)
-        .min(30)
-}
-
-fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16) -> u16 {
+fn draw_search_control(
+    f: &mut Frame,
+    app: &mut App,
+    x: u16,
+    y: u16,
+    max_x: u16,
+    label: Option<&str>,
+) -> u16 {
     if x >= max_x {
         return x;
     }
@@ -2036,20 +2031,24 @@ fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16)
         return max_x;
     }
     if app.search.is_empty() {
+        let text = match label {
+            Some(label) => format!("{} {} ", icons::SEARCH, label),
+            None => format!("{} ", icons::SEARCH),
+        };
         return draw_compact_text(
             f,
             app,
             x,
             y,
             max_x,
-            &format!(" {} ", icons::SEARCH),
+            &text,
             theme::accent(),
             Some(HitAction::Button(Btn::Search)),
         );
     }
     let clear_w = 3u16.min(max_x - x);
     let text_max = max_x.saturating_sub(x + clear_w);
-    let chip = format!(" {} {} ", icons::SEARCH, app.search);
+    let chip = format!("{} {} ", icons::SEARCH, app.search);
     let shown = truncate_width(&chip, text_max as usize);
     let w = (UnicodeWidthStr::width(shown.as_str()) as u16).min(text_max);
     if w > 0 {
@@ -2132,79 +2131,65 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     let bottom_h = (1 + extra_rows).min(inner.height.saturating_sub(top_h));
     let right_x = inner.x + inner.width;
 
-    // Row 1: search control, view tabs, and right-side icon buttons.
+    // Row 1: labeled left actions, left search, and close on the right.
     if top_h > 0 {
         let y = inner.y;
-        let mut icons_left = right_x;
+        let show_labels = !app.search_mode;
+        let mut right_limit = right_x;
+
+        let close_text = if show_labels {
+            format!(" {} {} ", icons::CLOSE, t!("panel.main.close"))
+        } else {
+            format!(" {} ", icons::CLOSE)
+        };
+        let close_w = UnicodeWidthStr::width(close_text.as_str()) as u16;
+        if inner.width >= close_w && right_limit >= inner.x + close_w {
+            right_limit -= close_w;
+            let rect = Rect::new(right_limit, y, close_w, 1);
+            f.render_widget(Paragraph::new(close_text).style(theme::error()), rect);
+            app.hits.push((rect, HitAction::Button(Btn::Close)));
+            if right_limit > inner.x {
+                right_limit -= 1;
+            }
+        }
+
         let layout_icon = if app.settings.effective.panel_layout == "sidecar" {
             icons::LAYOUT_OVERLAY
         } else {
             icons::LAYOUT_SIDECAR
         };
-        let icon_items = [(Btn::Close, icons::CLOSE, theme::error())];
+        let mut left_x = inner.x.saturating_add(1).min(right_limit);
         if inner.width >= 18 {
-            for (btn, icon, style) in icon_items {
-                let w = (UnicodeWidthStr::width(icon) as u16) + 2;
-                if icons_left >= inner.x + w {
-                    icons_left -= w;
-                    let rect = Rect::new(icons_left, y, w, 1);
-                    f.render_widget(Paragraph::new(format!(" {icon} ")).style(style), rect);
+            let actions = [
+                (Btn::New, icons::NEW, t!("panel.main.new").to_string()),
+                (
+                    Btn::Layout,
+                    layout_icon,
+                    t!("panel.main.layout").to_string(),
+                ),
+                (
+                    Btn::Settings,
+                    icons::SETTINGS,
+                    t!("panel.main.settings").to_string(),
+                ),
+            ];
+            for (btn, icon, label) in actions {
+                let text = if show_labels {
+                    format!("{icon} {label} ")
+                } else {
+                    format!("{icon} ")
+                };
+                let w = UnicodeWidthStr::width(text.as_str()) as u16;
+                if left_x.saturating_add(w) <= right_limit {
+                    let rect = Rect::new(left_x, y, w, 1);
+                    f.render_widget(Paragraph::new(text).style(theme::accent()), rect);
                     app.hits.push((rect, HitAction::Button(btn)));
+                    left_x = left_x.saturating_add(w);
                 }
             }
-            if icons_left > inner.x {
-                icons_left -= 1;
-            }
-        } else {
-            icons_left = right_x;
         }
-
-        let mut left_x = inner.x;
-        if inner.width >= 18 {
-            let new_w = (UnicodeWidthStr::width(icons::NEW) as u16).saturating_add(1);
-            let new_rect = Rect::new(left_x, y, new_w, 1);
-            f.render_widget(
-                Paragraph::new(format!(" {}", icons::NEW)).style(theme::accent()),
-                new_rect,
-            );
-            app.hits.push((new_rect, HitAction::Button(Btn::New)));
-            left_x = left_x.saturating_add(new_w);
-
-            let layout_w = (UnicodeWidthStr::width(layout_icon) as u16).saturating_add(1);
-            if left_x.saturating_add(layout_w) <= icons_left {
-                let layout_rect = Rect::new(left_x, y, layout_w, 1);
-                f.render_widget(
-                    Paragraph::new(format!(" {layout_icon}")).style(theme::accent()),
-                    layout_rect,
-                );
-                app.hits.push((layout_rect, HitAction::Button(Btn::Layout)));
-                left_x = left_x.saturating_add(layout_w);
-            }
-
-            let settings_w = (UnicodeWidthStr::width(icons::SETTINGS) as u16).saturating_add(1);
-            if left_x.saturating_add(settings_w) <= icons_left {
-                let settings_rect = Rect::new(left_x, y, settings_w, 1);
-                f.render_widget(
-                    Paragraph::new(format!(" {}", icons::SETTINGS)).style(theme::accent()),
-                    settings_rect,
-                );
-                app.hits
-                    .push((settings_rect, HitAction::Button(Btn::Settings)));
-                left_x = left_x.saturating_add(settings_w);
-            }
-            left_x = left_x.saturating_add(1);
-        }
-        let search_x = if inner.width >= 18 && icons_left > inner.x {
-            if app.search_mode {
-                left_x.min(icons_left)
-            } else {
-                let search_w = search_control_width(app);
-                icons_left.saturating_sub(search_w).max(left_x)
-            }
-        } else {
-            icons_left
-        };
-        draw_search_control(f, app, search_x, y, icons_left);
+        let search_label = show_labels.then(|| t!("panel.main.search_label").to_string());
+        draw_search_control(f, app, left_x, y, right_limit, search_label.as_deref());
     }
 
     // Row 2: compact group/source filters, shown only when a filter is active.
@@ -4257,11 +4242,22 @@ mod tests {
             .lines()
             .find(|line| line.contains('⌕'))
             .expect("header row");
-        let search_col = header.find('⌕').expect("search icon");
-        assert!(
-            search_col > 50,
-            "search icon should sit on the right: {header}"
-        );
+        for key in [
+            "panel.main.search_label",
+            "panel.main.new",
+            "panel.main.layout",
+            "panel.main.settings",
+            "panel.main.close",
+        ] {
+            let label = match key {
+                "panel.main.search_label" => t!("panel.main.search_label").to_string(),
+                "panel.main.new" => t!("panel.main.new").to_string(),
+                "panel.main.layout" => t!("panel.main.layout").to_string(),
+                "panel.main.settings" => t!("panel.main.settings").to_string(),
+                _ => t!("panel.main.close").to_string(),
+            };
+            assert!(header.contains(&label), "missing {key}: {header}");
+        }
         app.search_mode = true;
         app.rebuild_rows(None);
         let text = render_text(&mut app, 100, 30);
@@ -4284,8 +4280,7 @@ mod tests {
             .expect("header search input");
         assert!(!header.contains("rex-ssh"), "{header}");
         assert!(header.contains("production▏"), "{header}");
-        let search_col = header.find('⌕').expect("search input");
-        assert!(search_col < 30, "{header}");
+        assert!(header.contains('⌕'), "{header}");
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
         let header = text
