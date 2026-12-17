@@ -36,14 +36,6 @@ pub fn active_filter() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-pub fn managed_icon() -> Style {
-    Style::default().fg(Color::Green)
-}
-
-pub fn external_icon() -> Style {
-    Style::default().fg(Color::Magenta)
-}
-
 pub fn selected() -> Style {
     Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
 }

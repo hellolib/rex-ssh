@@ -1651,20 +1651,9 @@ fn row_line(
         },
     ));
     let mut used = UnicodeWidthStr::width(mark.as_str());
-    let host_icon = if row.managed {
-        format!("{} ", icons::MANAGED)
-    } else {
-        format!("{} ", icons::EXTERNAL)
-    };
+    let host_icon = format!("{} ", icons::HOST);
     used += UnicodeWidthStr::width(host_icon.as_str());
-    spans.push(Span::styled(
-        host_icon,
-        if row.managed {
-            theme::managed_icon()
-        } else {
-            theme::external_icon()
-        },
-    ));
+    spans.push(Span::styled(host_icon, theme::text()));
 
     let alias_style = if selected {
         theme::selected()
@@ -2448,7 +2437,7 @@ fn draw_host_key_confirm(
             other => other,
         };
         lines.push(Line::from(vec![
-            Span::styled(format!("  {} ", icons::MANAGED), theme::accent()),
+            Span::styled(format!("  {} ", icons::BULLET), theme::accent()),
             Span::styled(format!("{type_label:<8}"), theme::secondary()),
             Span::styled(entry.fingerprint.clone(), theme::text()),
         ]));
@@ -4397,7 +4386,7 @@ mod tests {
         assert!(text.contains("prod"), "{text}");
         assert!(!text.contains("10.0.0.1"), "{text}");
         assert!(!text.contains("web"), "{text}");
-        assert!(text.contains(icons::MANAGED), "{text}");
+        assert!(text.contains(icons::HOST), "{text}");
         let (selected_only, _) = row_line(&row, true, false, 80);
         let selected_text: String = selected_only
             .spans
@@ -4410,9 +4399,9 @@ mod tests {
         );
         assert_eq!(
             selected_text
-                .find(icons::MANAGED)
+                .find(icons::HOST)
                 .map(|i| selected_text[..i].chars().count()),
-            text.find(icons::MANAGED).map(|i| text[..i].chars().count()),
+            text.find(icons::HOST).map(|i| text[..i].chars().count()),
             "selected={selected_text} unselected={text}"
         );
         assert_eq!(
