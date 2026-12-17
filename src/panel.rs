@@ -1743,7 +1743,7 @@ fn row_line(
         },
     ));
     let mut used = UnicodeWidthStr::width(mark.as_str());
-    let host_icon = format!("{} ", icons::HOST);
+    let host_icon = format!("{} ", if selected { icons::BULLET } else { icons::HOST });
     used += UnicodeWidthStr::width(host_icon.as_str());
     spans.push(Span::styled(host_icon, theme::text()));
 
@@ -4649,9 +4649,12 @@ mod tests {
             "{selected_text}"
         );
 
+        assert!(selected_text.contains(icons::BULLET), "{selected_text}");
+        assert!(text.contains(icons::HOST), "{text}");
+        assert!(!text.contains(icons::BULLET), "{text}");
         assert_eq!(
             selected_text
-                .find(icons::HOST)
+                .find(icons::BULLET)
                 .map(|i| selected_text[..i].chars().count()),
             text.find(icons::HOST).map(|i| text[..i].chars().count()),
             "selected={selected_text} unselected={text}"
