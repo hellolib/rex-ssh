@@ -22,7 +22,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 use rust_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1934,69 +1934,60 @@ fn draw_compact_text(
 }
 
 fn draw_search_row(f: &mut Frame, app: &mut App, area: Rect) {
-    if area.height < 3 || area.width < 8 {
+    if area.height == 0 || area.width < 8 {
         return;
     }
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(theme::border())
-        .style(theme::input_bg());
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    if inner.height == 0 || inner.width < 4 {
-        return;
-    }
+    let y = area.y;
+    let right_border_x = area.x + area.width - 1;
+    let inner_x = area.x + 1;
+    let inner_right = right_border_x;
+    let clear_w = 3u16.min(inner_right.saturating_sub(inner_x));
+    let clear_x = inner_right.saturating_sub(clear_w);
     f.render_widget(
-        Paragraph::new(" ".repeat(inner.width as usize)).style(theme::input_bg()),
-        inner,
+        Paragraph::new("[").style(theme::border()),
+        Rect::new(area.x, y, 1, 1),
     );
-    let y = inner.y;
-    let clear_w = 3u16.min(inner.width);
-    let clear_x = inner.x + inner.width - clear_w;
-    let prefix_w = 3u16.min(clear_x.saturating_sub(inner.x));
+    f.render_widget(
+        Paragraph::new("]").style(theme::border()),
+        Rect::new(right_border_x, y, 1, 1),
+    );
+    let prefix_w = 3u16.min(inner_right.saturating_sub(inner_x));
     f.render_widget(
         Paragraph::new(format!(" {} ", icons::SEARCH)).style(theme::accent()),
-        Rect::new(inner.x, y, prefix_w, 1),
+        Rect::new(inner_x, y, prefix_w, 1),
     );
     app.hits.push((
-        Rect::new(inner.x, y, clear_x.saturating_sub(inner.x), 1),
+        Rect::new(area.x, y, clear_x.saturating_sub(area.x), 1),
         HitAction::Button(Btn::Search),
     ));
-    let text_x = inner.x + prefix_w;
+    let text_x = inner_x + prefix_w;
     let text_max = clear_x.saturating_sub(text_x) as usize;
     if text_max > 0 {
+        let cursor = if app.search_mode && app.search_cursor_visible {
+            icons::CURSOR
+        } else {
+            " "
+        };
         if app.search.is_empty() {
             let placeholder = t!("panel.main.search_placeholder").to_string();
-            let mut spans: Vec<Span<'static>> = Vec::new();
-            if app.search_mode {
-                let cursor = if app.search_cursor_visible {
-                    icons::CURSOR
-                } else {
-                    " "
-                };
-                spans.push(Span::styled(cursor, theme::accent()));
-            }
-            spans.push(Span::styled(
-                truncate_width(&placeholder, text_max.saturating_sub(spans.len() as usize)),
-                theme::muted(),
-            ));
+            let spans = vec![
+                Span::styled(cursor, theme::accent()),
+                Span::styled(
+                    truncate_width(&placeholder, text_max.saturating_sub(1)),
+                    theme::muted(),
+                ),
+            ];
             f.render_widget(
                 Paragraph::new(Line::from(spans)),
                 Rect::new(text_x, y, text_max as u16, 1),
             );
         } else {
-            let query_max = text_max.saturating_sub(usize::from(app.search_mode));
+            let query_max = text_max.saturating_sub(1);
             let query = truncate_width(&app.search, query_max);
             let query_w = (UnicodeWidthStr::width(query.as_str()) as u16).min(query_max as u16);
             let mut spans = vec![Span::styled(query, theme::text())];
-            if app.search_mode && query_w < text_max as u16 {
-                let cursor = if app.search_cursor_visible {
-                    icons::CURSOR
-                } else {
-                    " "
-                };
-                let style = if app.search_cursor_visible {
+            if query_w < text_max as u16 {
+                let style = if app.search_mode {
                     theme::accent()
                 } else {
                     theme::text()
@@ -2106,9 +2097,9 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let show_filters = app.group_filter.is_some() || app.source_filter != SourceFilter::All;
     let top_h = if show_filters {
-        5u16.min(inner.height)
+        3u16.min(inner.height)
     } else {
-        4u16.min(inner.height)
+        2u16.min(inner.height)
     };
     let toast_active = app
         .toast
@@ -2173,14 +2164,14 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         }
     }
 
-    // Row 2: rounded search input box.
-    if top_h >= 4 {
-        draw_search_row(f, app, Rect::new(inner.x, inner.y + 1, inner.width, 3));
+    // Row 2: dedicated full-width search input.
+    if top_h > 1 {
+        draw_search_row(f, app, Rect::new(inner.x, inner.y + 1, inner.width, 1));
     }
 
     // Row 3: compact group/source filters, shown only when a filter is active.
-    if top_h > 4 {
-        let y = inner.y + 4;
+    if top_h > 2 {
+        let y = inner.y + 2;
         let mut x = inner.x;
         let mut has_filter = false;
         if let Some(g) = &app.group_filter {
@@ -4249,18 +4240,10 @@ mod tests {
             .iter()
             .position(|line| line.contains('⌕'))
             .expect("search row");
-        assert_eq!(search_idx, header_idx + 2, "{text}");
-        let top_border = lines[search_idx - 1];
+        assert_eq!(search_idx, header_idx + 1, "{text}");
         let search_row = lines[search_idx];
-        let bottom_border = lines[search_idx + 1];
-        assert!(
-            top_border.contains('╭') && top_border.contains('╮'),
-            "{top_border}"
-        );
-        assert!(
-            bottom_border.contains('╰') && bottom_border.contains('╯'),
-            "{bottom_border}"
-        );
+        assert!(search_row.contains('['), "{search_row}");
+        assert!(search_row.contains(']'), "{search_row}");
         assert!(search_row.contains('×'), "{search_row}");
 
         app.search_mode = true;
