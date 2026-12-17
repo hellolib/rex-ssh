@@ -36,15 +36,8 @@ pub fn active_filter() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
-const SELECTED_BG: Color = Color::Rgb(129, 162, 190);
-const SELECTED_FG: Color = Color::Rgb(8, 22, 36);
-
-pub fn selected_row() -> Style {
-    Style::default().fg(SELECTED_FG).bg(SELECTED_BG)
-}
-
 pub fn selected() -> Style {
-    selected_row().add_modifier(Modifier::BOLD)
+    Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
 }
 
 pub fn hovered() -> Style {
