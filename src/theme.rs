@@ -60,6 +60,14 @@ pub fn border() -> Style {
     Style::default().fg(Color::DarkGray)
 }
 
+pub fn panel_border() -> Style {
+    Style::default().fg(Color::DarkGray)
+}
+
+pub fn shadow() -> Style {
+    Style::default().fg(Color::DarkGray)
+}
+
 pub fn form_focus() -> Style {
     Style::default().add_modifier(Modifier::REVERSED)
 }
