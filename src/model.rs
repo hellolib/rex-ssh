@@ -149,6 +149,8 @@ pub struct SettingsPatch {
     pub auto_import_external: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump_on_open: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 impl Default for SettingsPatch {
@@ -160,6 +162,7 @@ impl Default for SettingsPatch {
             tab_session: None,
             auto_import_external: None,
             jump_on_open: None,
+            language: None,
         }
     }
 }
@@ -172,6 +175,7 @@ pub struct EffectiveSettings {
     pub tab_session: String,
     pub auto_import_external: bool,
     pub jump_on_open: bool,
+    pub language: String,
 }
 
 impl Default for EffectiveSettings {
@@ -183,6 +187,7 @@ impl Default for EffectiveSettings {
             tab_session: "current".to_string(),
             auto_import_external: false,
             jump_on_open: true,
+            language: "auto".to_string(),
         }
     }
 }
@@ -225,6 +230,18 @@ impl EffectiveSettings {
         }
         if let Some(v) = patch.jump_on_open {
             self.jump_on_open = v;
+        }
+        if let Some(v) = &patch.language {
+            let normalized = normalize_lower(v).replace('_', "-");
+            let canonical = match normalized.as_str() {
+                "auto" => "auto",
+                "zh" | "zh-cn" => "zh-CN",
+                "en" | "en-us" => "en-US",
+                _ => {
+                    return Err(t!("model.invalid_language", value = v).to_string());
+                }
+            };
+            self.language = canonical.to_string();
         }
         Ok(())
     }

@@ -11,6 +11,7 @@
 --   tab_session     "current" | "ssh" | "<session label>" (default "current")
 --   auto_import_external  show unmanaged hosts from ~/.ssh/config (default false)
 --   jump_on_open    focus/switch to the opened tab or session (default true)
+--   language        "auto" | "zh-CN" | "en-US" (default "auto")
 --   bin             path to the rex-ssh binary (default: $REX_SSH_BIN or
 --                   ~/.local/bin/rex-ssh)
 
@@ -193,6 +194,7 @@ local function settings_file_patch()
     "tab_session",
     "auto_import_external",
     "jump_on_open",
+    "language",
   }) do
     if data[field] ~= nil then
       patch[field] = data[field]
@@ -210,6 +212,7 @@ local function setup_patch(opts)
     "tab_session",
     "auto_import_external",
     "jump_on_open",
+    "language",
   }) do
     if opts[field] ~= nil then
       patch[field] = opts[field]

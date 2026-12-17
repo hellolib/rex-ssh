@@ -75,6 +75,7 @@ require("rex-ssh").setup{
   tab_session = "current",    -- "current", "ssh", or a session label
   auto_import_external = false, -- show unmanaged ~/.ssh/config hosts
   jump_on_open = true,        -- false: create in background, keep focus
+  language = "auto",          -- "auto", "zh-CN", or "en-US"
   -- bin = "/custom/path/rex-ssh",
 }
 ```
@@ -89,9 +90,11 @@ Environment overrides: `REX_CONFIG`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
 `REX_SSH_REPO`, `REX_SSH_VERSION`, `REX_SSH_FROM_SOURCE`, `REX_SSH_NO_RELOAD`,
 `REX_SSH_LANG`.
 
-Language is chosen from `REX_SSH_LANG`, then `LC_ALL`, `LC_MESSAGES`, or `LANG`.
-`zh_CN*` / `zh-CN*` (and other Chinese variants) use `zh-CN`; other values fall back to
-`en-US`. The panel and CLI messages follow the selected locale.
+With `language = "auto"` (the default), the locale is chosen from `REX_SSH_LANG`, then
+`LC_ALL`, `LC_MESSAGES`, or `LANG`. `zh_CN*` / `zh-CN*` (and other Chinese variants) use
+`zh-CN`; other values fall back to `en-US`. Setting `language` to `zh-CN` or `en-US` in
+Settings (or `setup{}`) pins the locale. The panel and CLI messages follow the selected
+locale.
 
 ## Usage
 

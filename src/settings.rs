@@ -31,6 +31,7 @@ impl ResolvedSettings {
             "tab_session" => self.file.tab_session.is_some(),
             "auto_import_external" => self.file.auto_import_external.is_some(),
             "jump_on_open" => self.file.jump_on_open.is_some(),
+            "language" => self.file.language.is_some(),
             _ => false,
         };
         if file_set {
@@ -43,6 +44,7 @@ impl ResolvedSettings {
             "tab_session" => self.setup.tab_session.is_some(),
             "auto_import_external" => self.setup.auto_import_external.is_some(),
             "jump_on_open" => self.setup.jump_on_open.is_some(),
+            "language" => self.setup.language.is_some(),
             _ => false,
         };
         if setup_set {
@@ -158,6 +160,30 @@ mod tests {
         assert!(e
             .apply(&SettingsPatch {
                 panel_ratio: Some(1.5),
+                ..Default::default()
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn language_setting_normalizes_and_validates() {
+        let mut e = EffectiveSettings::default();
+        assert_eq!(e.language, "auto");
+        e.apply(&SettingsPatch {
+            language: Some("zh_CN".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(e.language, "zh-CN");
+        e.apply(&SettingsPatch {
+            language: Some("en".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(e.language, "en-US");
+        assert!(e
+            .apply(&SettingsPatch {
+                language: Some("fr".into()),
                 ..Default::default()
             })
             .is_err());

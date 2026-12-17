@@ -4,7 +4,17 @@ pub const EN_US: &str = "en-US";
 
 /// Initialize the global rust-i18n locale from the environment.
 pub fn init_locale() {
-    let locale = detect_locale_from(|key| std::env::var(key).ok());
+    apply_configured_language("auto");
+}
+
+/// Apply the persisted language setting. `auto` falls back to environment
+/// detection; explicit `zh-CN` / `en-US` values pin the locale.
+pub fn apply_configured_language(language: &str) {
+    let locale = match language.trim().to_ascii_lowercase().replace('_', "-") {
+        v if v == "zh-cn" || v == "zh" => ZH_CN,
+        v if v == "en-us" || v == "en" => EN_US,
+        _ => detect_locale_from(|key| std::env::var(key).ok()),
+    };
     rust_i18n::set_locale(locale);
 }
 
@@ -103,6 +113,16 @@ mod tests {
             en_keys, zh_keys,
             "en-US and zh-CN locale files must contain the same keys"
         );
+    }
+
+    #[test]
+    fn configured_language_overrides_environment() {
+        let original = rust_i18n::locale().to_string();
+        apply_configured_language("zh_CN");
+        assert_eq!(rust_i18n::locale().to_string(), ZH_CN);
+        apply_configured_language("en-US");
+        assert_eq!(rust_i18n::locale().to_string(), EN_US);
+        rust_i18n::set_locale(&original);
     }
 
     #[test]

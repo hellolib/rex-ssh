@@ -525,6 +525,7 @@ struct SettingsState {
     tab_session: String,
     auto_import_external: bool,
     jump_on_open: bool,
+    language: String,
     focus: usize,
     error: Option<String>,
 }
@@ -535,9 +536,10 @@ const S_OPEN_MODE: usize = 2;
 const S_TAB_SESSION: usize = 3;
 const S_AUTO_IMPORT: usize = 4;
 const S_JUMP_ON_OPEN: usize = 5;
-const S_BTN_SAVE: usize = 6;
-const S_BTN_RESET: usize = 7;
-const S_BTN_CANCEL: usize = 8;
+const S_LANGUAGE: usize = 6;
+const S_BTN_SAVE: usize = 7;
+const S_BTN_RESET: usize = 8;
+const S_BTN_CANCEL: usize = 9;
 
 #[derive(Debug, Clone)]
 enum Modal {
@@ -618,6 +620,7 @@ impl App {
             file: Default::default(),
             effective: Default::default(),
         });
+        crate::i18n::apply_configured_language(&settings.effective.language);
         let mut app = Self {
             paths,
             settings,
@@ -1117,6 +1120,7 @@ impl App {
             tab_session: None,
             auto_import_external: None,
             jump_on_open: None,
+            language: None,
         };
         if let Err(e) = service::save_settings(&self.paths, &patch) {
             self.toast(
@@ -1139,6 +1143,7 @@ impl App {
                     tab_session: None,
                     auto_import_external: None,
                     jump_on_open: None,
+                    language: None,
                 };
                 let _ = service::save_settings(&self.paths, &restore);
                 let _ = self.refresh_settings();
@@ -1366,6 +1371,7 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         auto_import_external: (state.auto_import_external != eff.auto_import_external)
             .then_some(state.auto_import_external),
         jump_on_open: (state.jump_on_open != eff.jump_on_open).then_some(state.jump_on_open),
+        language: (state.language != eff.language).then(|| state.language.clone()),
     };
     if let Err(e) = service::save_settings(&app.paths, &patch) {
         let mut s = state.clone();
@@ -1379,6 +1385,7 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         s.error = Some(e);
         return Some(Modal::Settings(s));
     }
+    crate::i18n::apply_configured_language(&app.settings.effective.language);
     app.refresh_data(None);
     let new_layout = app.settings.effective.panel_layout.clone();
     let layout_changed = old_layout != new_layout
@@ -1417,6 +1424,7 @@ fn reset_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         s.error = Some(e);
         return Some(Modal::Settings(s));
     }
+    crate::i18n::apply_configured_language(&app.settings.effective.language);
     app.manual_external_scan = false;
     app.refresh_data(None);
     let new_layout = app.settings.effective.panel_layout.clone();
@@ -2716,6 +2724,11 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
                 toggle_hint
             ),
         ),
+        (
+            S_LANGUAGE,
+            "language",
+            format!("[{}]  {}", state.language, toggle_hint),
+        ),
     ];
     for (idx, name, shown) in fields {
         if idx == S_TAB_SESSION && state.open_mode != "tab" {
@@ -2946,6 +2959,7 @@ fn settings_visible_items(open_mode: &str) -> Vec<usize> {
     items.extend([
         S_AUTO_IMPORT,
         S_JUMP_ON_OPEN,
+        S_LANGUAGE,
         S_BTN_SAVE,
         S_BTN_RESET,
         S_BTN_CANCEL,
@@ -3002,6 +3016,14 @@ fn settings_toggle_focus(state: &mut SettingsState) {
         }
         S_AUTO_IMPORT => state.auto_import_external = !state.auto_import_external,
         S_JUMP_ON_OPEN => state.jump_on_open = !state.jump_on_open,
+        S_LANGUAGE => {
+            state.language = match state.language.as_str() {
+                "auto" => "zh-CN",
+                "zh-CN" => "en-US",
+                _ => "auto",
+            }
+            .to_string();
+        }
         _ => {}
     }
 }
@@ -3033,7 +3055,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                 S_BTN_SAVE => save_settings_modal(app, &state),
                 S_BTN_RESET => reset_settings_modal(app, &state),
                 S_BTN_CANCEL => None,
-                S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN => {
+                S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_LANGUAGE => {
                     settings_toggle_focus(&mut state);
                     Some(Modal::Settings(state))
                 }
@@ -3446,6 +3468,7 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
                 tab_session: eff.tab_session.clone(),
                 auto_import_external: eff.auto_import_external,
                 jump_on_open: eff.jump_on_open,
+                language: eff.language.clone(),
                 focus: 0,
                 error: None,
             }));
@@ -3515,6 +3538,7 @@ fn handle_button(app: &mut App, btn: Btn) {
                 tab_session: eff.tab_session.clone(),
                 auto_import_external: eff.auto_import_external,
                 jump_on_open: eff.jump_on_open,
+                language: eff.language.clone(),
                 focus: 0,
                 error: None,
             }));
@@ -4017,6 +4041,27 @@ mod tests {
         let recent_col = header.find(&recent).expect("recent view tab");
         assert!(search_col > recent_col, "{header}");
         assert!(header.contains('×'), "{header}");
+    }
+
+    #[test]
+    fn settings_modal_includes_language_control() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        handle_button(&mut app, Btn::Settings);
+        let text = render_text(&mut app, 100, 30);
+        assert!(text.contains("language"), "{text}");
+        assert!(text.contains("[auto]"), "{text}");
+        let Some(Modal::Settings(mut state)) = app.modal.clone() else {
+            panic!("settings modal should be open");
+        };
+        state.focus = S_LANGUAGE;
+        settings_toggle_focus(&mut state);
+        assert_eq!(state.language, "zh-CN");
+        settings_toggle_focus(&mut state);
+        assert_eq!(state.language, "en-US");
+        settings_toggle_focus(&mut state);
+        assert_eq!(state.language, "auto");
     }
 
     #[test]

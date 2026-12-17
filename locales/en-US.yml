@@ -181,6 +181,7 @@ panel:
   settings:
     title: "Settings"
     layout: "Panel layout"
+    language: "Language"
     layout_sidecar: "sidecar"
     layout_overlay: "overlay"
     ratio: "Panel ratio (%{min}–%{max})"
@@ -197,7 +198,7 @@ panel:
     toggle_hint: "Enter/←→ to toggle"
     source: "Source: %{source}"
     layout_hint: "tab mode: current | ssh | <custom label>; panel_ratio range %{min}-%{max}."
-    mode_hint: "Session mode hides the tab session; auto_import_external defaults off, jump_on_open defaults on."
+    mode_hint: "Session mode hides the tab session; language is auto | zh-CN | en-US; auto_import_external defaults off, jump_on_open defaults on."
     save_hint: "Save writes settings.json and takes precedence over setup arguments; Reset clears settings.json."
     error: "Error: %{error}"
   detail:
@@ -336,6 +337,7 @@ model:
   invalid_panel_layout: "invalid panel_layout: %{value}"
   invalid_panel_ratio: "invalid panel_ratio: %{ratio}"
   invalid_open_mode: "invalid open_mode: %{value}"
+  invalid_language: "invalid language: %{value}"
   invalid_tab_session: "invalid tab_session"
 
 settings:
