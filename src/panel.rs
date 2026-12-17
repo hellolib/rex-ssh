@@ -1663,7 +1663,7 @@ fn row_line(
     };
 
     let mut spans: Vec<Span<'static>> = Vec::new();
-    let mark = if selected { "▶ " } else { " " };
+    let mark = if selected { "☞ " } else { "  " };
     spans.push(Span::styled(
         mark.to_string(),
         if selected {
@@ -4540,6 +4540,23 @@ mod tests {
         assert!(!text.contains("10.0.0.1"), "{text}");
         assert!(!text.contains("web"), "{text}");
         assert!(text.contains("●"), "{text}");
+        let (selected_only, _) = row_line(&row, true, false, 80);
+        let selected_text: String = selected_only
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(selected_text.starts_with("☞ "), "{selected_text}");
+        assert_eq!(
+            selected_text.chars().position(|c| c == '●'),
+            text.chars().position(|c| c == '●'),
+            "selected={selected_text} unselected={text}"
+        );
+        assert_eq!(
+            selected_text.chars().position(|c| c == 'p'),
+            text.chars().position(|c| c == 'p'),
+            "selected={selected_text} unselected={text}"
+        );
 
         let edit = t!("panel.row.action_edit");
         let delete = t!("panel.row.action_delete");
