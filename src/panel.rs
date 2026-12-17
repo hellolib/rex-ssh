@@ -2574,6 +2574,16 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
     );
 }
 
+fn help_body_text() -> String {
+    // Map emoji glyphs in the localized help text to the panel's text-presentation icons.
+    let raw = t!("panel.modal.help_body").to_string();
+    raw.replace('🔍', icons::SEARCH)
+        .replace('🗑', icons::DELETE)
+        .replace('🛈', icons::HELP)
+        .replace('🗗', icons::LAYOUT_OVERLAY)
+        .replace('🗖', icons::LAYOUT_SIDECAR)
+}
+
 fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     let area = centered_rect(84, 80, full_area);
     f.render_widget(Clear, area);
@@ -2582,7 +2592,7 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     if inner.height < 4 || inner.width < 12 {
         return;
     }
-    let raw = t!("panel.modal.help_body").to_string();
+    let raw = help_body_text();
     let all_lines: Vec<Line<'static>> = raw
         .lines()
         .map(|line| {
@@ -4949,5 +4959,14 @@ mod tests {
         );
         assert!(warning.contains("Remote Control"), "{warning}");
         assert!(warning.contains("denied"), "{warning}");
+    }
+
+    #[test]
+    fn help_body_uses_panel_icons() {
+        let body = help_body_text();
+        assert!(body.contains(icons::SEARCH), "{body}");
+        assert!(body.contains(icons::HELP), "{body}");
+        assert!(body.contains(icons::DELETE), "{body}");
+        assert!(body.contains(icons::LAYOUT_OVERLAY), "{body}");
     }
 }
