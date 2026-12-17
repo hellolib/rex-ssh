@@ -1,4 +1,5 @@
 use crate::external::ExternalHost;
+use crate::icons;
 use crate::keyring_store::{self, CredentialKind, KeyringStatus};
 use crate::model::{CredentialsState, HostRecord, RecentEntry, RecentFile, SettingsPatch};
 use crate::paths::Paths;
@@ -1730,22 +1731,33 @@ fn row_line(
     };
 
     let mut spans: Vec<Span<'static>> = Vec::new();
-    let mark = if selected { "☞ " } else { "  " };
+    let mark = if selected {
+        format!("{} ", icons::SELECTED)
+    } else {
+        "  ".to_string()
+    };
     spans.push(Span::styled(
-        mark.to_string(),
+        mark.clone(),
         if selected {
             theme::accent()
         } else {
             theme::muted()
         },
     ));
-    let mut used = UnicodeWidthStr::width(mark);
+    let mut used = UnicodeWidthStr::width(mark.as_str());
     if row.favorite {
-        spans.push(Span::styled("★ ", theme::favorite()));
+        spans.push(Span::styled(
+            format!("{} ", icons::FAVORITE),
+            theme::favorite(),
+        ));
         used += 2;
     }
     spans.push(Span::styled(
-        if row.managed { "● " } else { "○ " }.to_string(),
+        if row.managed {
+            format!("{} ", icons::MANAGED)
+        } else {
+            format!("{} ", icons::EXTERNAL)
+        },
         if row.managed {
             theme::managed_icon()
         } else {
@@ -1972,7 +1984,7 @@ fn search_control_width(app: &App) -> u16 {
         return 3;
     }
     let query_width = UnicodeWidthStr::width(app.search.as_str()) as u16;
-    (UnicodeWidthStr::width(" ⌕ ") as u16)
+    (UnicodeWidthStr::width(format!(" {} ", icons::SEARCH).as_str()) as u16)
         .saturating_add(query_width)
         .saturating_add(1)
         .saturating_add(3)
@@ -1992,7 +2004,7 @@ fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16)
                 x,
                 y,
                 max_x,
-                " ⌕ ",
+                &format!(" {} ", icons::SEARCH),
                 theme::accent(),
                 Some(HitAction::Button(Btn::Search)),
             );
@@ -2012,7 +2024,7 @@ fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16)
         );
         let prefix_w = 3u16.min(inner_right.saturating_sub(inner_x));
         f.render_widget(
-            Paragraph::new(" ⌕ ").style(theme::accent()),
+            Paragraph::new(format!(" {} ", icons::SEARCH)).style(theme::accent()),
             Rect::new(inner_x, y, prefix_w, 1),
         );
         app.hits.push((
@@ -2076,14 +2088,14 @@ fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16)
             x,
             y,
             max_x,
-            " ⌕ ",
+            &format!(" {} ", icons::SEARCH),
             theme::accent(),
             Some(HitAction::Button(Btn::Search)),
         );
     }
     let clear_w = 3u16.min(max_x - x);
     let text_max = max_x.saturating_sub(x + clear_w);
-    let chip = format!(" ⌕ {} ", app.search);
+    let chip = format!(" {} {} ", icons::SEARCH, app.search);
     let shown = truncate_width(&chip, text_max as usize);
     let w = (UnicodeWidthStr::width(shown.as_str()) as u16).min(text_max);
     if w > 0 {
@@ -2151,11 +2163,11 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         let y = inner.y;
         let mut icons_left = right_x;
         let icon_items = [
-            (Btn::Close, "×", theme::error()),
-            (Btn::Help, "?", theme::accent()),
-            (Btn::Settings, "⚙", theme::accent()),
-            (Btn::Layout, "▤", theme::accent()),
-            (Btn::New, "+", theme::success()),
+            (Btn::Close, icons::CLOSE, theme::error()),
+            (Btn::Help, icons::HELP, theme::accent()),
+            (Btn::Settings, icons::SETTINGS, theme::accent()),
+            (Btn::Layout, icons::LAYOUT, theme::accent()),
+            (Btn::New, icons::NEW, theme::success()),
         ];
         if inner.width >= 18 {
             for (btn, icon, style) in icon_items {
@@ -2601,7 +2613,7 @@ fn draw_host_key_confirm(
             other => other,
         };
         lines.push(Line::from(vec![
-            Span::styled("  ● ", theme::accent()),
+            Span::styled(format!("  {} ", icons::MANAGED), theme::accent()),
             Span::styled(format!("{type_label:<8}"), theme::secondary()),
             Span::styled(entry.fingerprint.clone(), theme::text()),
         ]));
@@ -2667,7 +2679,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         let mut spans: Vec<Span<'static>> = Vec::new();
         spans.push(Span::styled(
             if focused {
-                "▶ ".to_string()
+                format!("{} ", icons::SELECTED)
             } else {
                 "  ".to_string()
             },
@@ -2784,7 +2796,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         };
         let first = format!(
             "{} {} ({} ms){}",
-            if result.ok { "✓" } else { "✗" },
+            if result.ok { icons::OK } else { icons::FAIL },
             result.summary,
             result.elapsed_ms,
             if result.timed_out {
@@ -2918,7 +2930,14 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         let focused = state.focus == idx;
         let source = app.settings.source_label(name);
         let mut spans = vec![
-            Span::styled(if focused { "▶ " } else { "  " }, theme::active_filter()),
+            Span::styled(
+                if focused {
+                    format!("{} ", icons::SELECTED)
+                } else {
+                    "  ".to_string()
+                },
+                theme::active_filter(),
+            ),
             Span::styled(format!("{:<20}", name), theme::secondary()),
         ];
         spans.push(Span::styled(
@@ -4617,7 +4636,10 @@ mod tests {
             .iter()
             .map(|s| s.content.as_ref())
             .collect();
-        assert!(selected_text.starts_with("☞ "), "{selected_text}");
+        assert!(
+            selected_text.starts_with(&format!("{} ", icons::SELECTED)),
+            "{selected_text}"
+        );
         assert_eq!(
             selected_text.chars().position(|c| c == '●'),
             text.chars().position(|c| c == '●'),

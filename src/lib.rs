@@ -4,6 +4,7 @@ pub mod askpass;
 pub mod bridge_helper;
 pub mod external;
 pub mod i18n;
+pub mod icons;
 pub mod keyring_store;
 pub mod model;
 pub mod panel;
