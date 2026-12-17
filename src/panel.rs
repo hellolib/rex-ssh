@@ -2164,7 +2164,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             let new_w = (UnicodeWidthStr::width(icons::NEW) as u16).saturating_add(1);
             let new_rect = Rect::new(left_x, y, new_w, 1);
             f.render_widget(
-                Paragraph::new(format!(" {}", icons::NEW)).style(theme::success()),
+                Paragraph::new(format!(" {}", icons::NEW)).style(theme::accent()),
                 new_rect,
             );
             app.hits.push((new_rect, HitAction::Button(Btn::New)));
