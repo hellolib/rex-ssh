@@ -21,7 +21,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 use rust_i18n::t;
 use std::collections::{BTreeMap, HashSet};
@@ -2081,43 +2081,11 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     let inner = if is_sidecar {
         area
     } else {
-        let panel = Rect::new(
-            area.x,
-            area.y,
-            area.width.saturating_sub(1),
-            area.height.saturating_sub(1),
-        );
-        if panel.width > 2 && panel.height > 2 {
-            let shadow_style = theme::shadow();
-            let right_x = panel.x + panel.width;
-            let bottom_y = panel.y + panel.height;
-            if right_x < area.x + area.width {
-                let start_y = panel.y + 1;
-                let end_y = (bottom_y + 1).min(area.y + area.height);
-                for sy in start_y..end_y {
-                    f.render_widget(
-                        Paragraph::new("░").style(shadow_style),
-                        Rect::new(right_x, sy, 1, 1),
-                    );
-                }
-            }
-            if bottom_y < area.y + area.height {
-                let start_x = panel.x + 1;
-                let width = (area.x + area.width).saturating_sub(start_x);
-                if width > 0 {
-                    f.render_widget(
-                        Paragraph::new("░".repeat(width as usize)).style(shadow_style),
-                        Rect::new(start_x, bottom_y, width, 1),
-                    );
-                }
-            }
-        }
         let border = Block::default()
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(theme::panel_border());
-        let inner = border.inner(panel);
-        f.render_widget(border, panel);
+            .border_style(theme::border());
+        let inner = border.inner(area);
+        f.render_widget(border, area);
         inner
     };
     if inner.width == 0 || inner.height == 0 {
