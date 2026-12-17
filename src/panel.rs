@@ -1687,8 +1687,8 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
 
 fn row_action_label(action: RowAction) -> String {
     match action {
-        RowAction::Edit => t!("panel.row.action_edit").to_string(),
-        RowAction::Delete => t!("panel.row.action_delete").to_string(),
+        RowAction::Edit => icons::EDIT.to_string(),
+        RowAction::Delete => icons::DELETE.to_string(),
         RowAction::Copy => t!("panel.row.action_copy").to_string(),
         RowAction::Hide => t!("panel.row.action_hide").to_string(),
     }
@@ -4522,13 +4522,13 @@ mod tests {
             "selected={selected_text} unselected={text}"
         );
 
-        let edit = t!("panel.row.action_edit");
-        let delete = t!("panel.row.action_delete");
+        let edit = icons::EDIT;
+        let delete = icons::DELETE;
         let copy = t!("panel.row.action_copy");
         let (hovered, actions) = row_line(&row, true, true, 100);
         let hovered_text: String = hovered.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(hovered_text.contains(edit.as_ref()), "{hovered_text}");
-        assert!(hovered_text.contains(delete.as_ref()), "{hovered_text}");
+        assert!(hovered_text.contains(edit), "{hovered_text}");
+        assert!(hovered_text.contains(delete), "{hovered_text}");
         assert!(!hovered_text.contains(copy.as_ref()), "{hovered_text}");
         assert_eq!(actions.len(), 2);
 
