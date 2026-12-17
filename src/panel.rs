@@ -3780,7 +3780,19 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
             }
         }
         MouseEventKind::Down(MouseButton::Left) => {
-            let Some(hit) = hit_at(app, col, row) else {
+            let hit = hit_at(app, col, row);
+            if app.modal.is_none() && app.search_mode {
+                let inside_search = matches!(
+                    hit.as_ref(),
+                    Some(HitAction::Button(Btn::Search))
+                        | Some(HitAction::Button(Btn::SearchClear))
+                );
+                if !inside_search {
+                    app.search_mode = false;
+                    app.rebuild_rows(None);
+                }
+            }
+            let Some(hit) = hit else {
                 return;
             };
             if let Some(modal) = app.modal.take() {
@@ -4269,6 +4281,25 @@ mod tests {
             .expect("header search input");
         assert!(!header.contains('▏'), "{header}");
         assert!(header.contains("production"), "{header}");
+    }
+
+    #[test]
+    fn clicking_outside_search_closes_input_and_keeps_query() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        app.search_mode = true;
+        app.search = "production".into();
+        app.rebuild_rows(None);
+        render_text(&mut app, 100, 30);
+        let (col, row) = (1u16..99)
+            .flat_map(|c| (1u16..29).map(move |r| (c, r)))
+            .find(|(c, r)| hit_at(&app, *c, *r).is_none())
+            .expect("blank area");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), col, row);
+        assert!(!app.search_mode);
+        assert_eq!(app.search, "production");
+        assert_eq!(app.rows.len(), 1);
     }
 
     #[test]
