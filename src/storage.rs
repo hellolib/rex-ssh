@@ -1,5 +1,7 @@
 use crate::model::{HostsFile, RecentEntry, RecentFile, SettingsPatch};
 use crate::paths::{set_mode, Paths};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -185,6 +187,41 @@ pub fn remove_recent_for_host(paths: &Paths, host_id: &str) -> Result<(), String
         json_atomic_write(&paths.recent_file, &recent)?;
     }
     Ok(())
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct HiddenExternalFile {
+    #[serde(default)]
+    hidden: Vec<String>,
+}
+
+fn hidden_external_path(paths: &Paths) -> PathBuf {
+    paths.data_dir.join("external_hidden.json")
+}
+
+pub fn load_hidden_external(paths: &Paths) -> Result<BTreeSet<String>, String> {
+    let path = hidden_external_path(paths);
+    let text = read_to_string_if_exists(&path)
+        .map_err(|e| format!("read {} failed: {e}", path.display()))?;
+    match text {
+        Some(t) if !t.trim().is_empty() => {
+            let file: HiddenExternalFile = serde_json::from_str(&t)
+                .map_err(|e| format!("parse {} failed: {e}", path.display()))?;
+            Ok(file.hidden.into_iter().collect())
+        }
+        _ => Ok(BTreeSet::new()),
+    }
+}
+
+pub fn save_hidden_external(paths: &Paths, hidden: &BTreeSet<String>) -> Result<(), String> {
+    paths
+        .ensure_data_dir()
+        .map_err(|e| format!("create data dir failed: {e}"))?;
+    let _lock = DataLock::acquire(&paths.lock_file).map_err(|e| format!("lock failed: {e}"))?;
+    let file = HiddenExternalFile {
+        hidden: hidden.iter().cloned().collect(),
+    };
+    json_atomic_write(&hidden_external_path(paths), &file)
 }
 
 pub fn load_settings_patch(paths: &Paths) -> Result<SettingsPatch, String> {

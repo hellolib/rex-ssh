@@ -24,7 +24,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 use rust_i18n::t;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -302,6 +302,7 @@ enum RowAction {
     Edit,
     Delete,
     Copy,
+    Hide,
 }
 
 #[derive(Debug, Clone)]
@@ -596,6 +597,7 @@ struct App {
     include_active: bool,
     hosts_map: BTreeMap<String, HostRecord>,
     external_map: BTreeMap<String, ExternalHost>,
+    hidden_external: BTreeSet<String>,
     recent: RecentFile,
     manual_external_scan: bool,
     rows: Vec<RowItem>,
@@ -637,6 +639,7 @@ impl App {
             include_active: false,
             hosts_map: BTreeMap::new(),
             external_map: BTreeMap::new(),
+            hidden_external: BTreeSet::new(),
             recent: RecentFile::default(),
             manual_external_scan: false,
             rows: Vec::new(),
@@ -686,12 +689,15 @@ impl App {
             .map(|h| h.hosts)
             .unwrap_or_default();
         let _ = self.refresh_settings();
-        self.external_map =
+        self.hidden_external = storage::load_hidden_external(&self.paths).unwrap_or_default();
+        let mut external_map =
             if self.settings.effective.auto_import_external || self.manual_external_scan {
                 crate::external::scan_external_hosts(&self.paths).hosts
             } else {
                 BTreeMap::new()
             };
+        external_map.retain(|alias, _| !self.hidden_external.contains(alias));
+        self.external_map = external_map;
         self.recent = storage::load_recent(&self.paths).unwrap_or_default();
         self.include_active = crate::ssh_config::include_is_active(&self.paths);
         let mut groups: Vec<String> = self
@@ -956,6 +962,55 @@ impl App {
             Err(e) => self.toast(
                 ToastLevel::Error,
                 t!("panel.toast.copy_failed", error = e).to_string(),
+            ),
+        }
+    }
+
+    fn hide_selected_external(&mut self) {
+        let Some(row) = self.selected_row_cloned() else {
+            return;
+        };
+        if row.managed {
+            return;
+        }
+        let mut hidden = self.hidden_external.clone();
+        hidden.insert(row.alias.clone());
+        match storage::save_hidden_external(&self.paths, &hidden) {
+            Ok(()) => {
+                self.refresh_data(None);
+                self.toast(
+                    ToastLevel::Ok,
+                    t!("panel.toast.external_hidden", alias = row.alias).to_string(),
+                );
+            }
+            Err(e) => self.toast(
+                ToastLevel::Error,
+                t!("panel.toast.external_hide_failed", error = e).to_string(),
+            ),
+        }
+    }
+
+    fn restore_hidden_external(&mut self) {
+        if self.hidden_external.is_empty() {
+            self.toast(
+                ToastLevel::Info,
+                t!("panel.toast.external_hidden_none").to_string(),
+            );
+            return;
+        }
+        let count = self.hidden_external.len();
+        match storage::save_hidden_external(&self.paths, &BTreeSet::new()) {
+            Ok(()) => {
+                self.manual_external_scan = true;
+                self.refresh_data(None);
+                self.toast(
+                    ToastLevel::Ok,
+                    t!("panel.toast.external_restored", count = count).to_string(),
+                );
+            }
+            Err(e) => self.toast(
+                ToastLevel::Error,
+                t!("panel.toast.external_restore_failed", error = e).to_string(),
             ),
         }
     }
@@ -1625,6 +1680,7 @@ fn row_action_label(action: RowAction) -> String {
         RowAction::Edit => t!("panel.row.action_edit").to_string(),
         RowAction::Delete => t!("panel.row.action_delete").to_string(),
         RowAction::Copy => t!("panel.row.action_copy").to_string(),
+        RowAction::Hide => t!("panel.row.action_hide").to_string(),
     }
 }
 
@@ -1632,7 +1688,7 @@ fn row_actions(row: &RowItem) -> Vec<RowAction> {
     if row.managed {
         vec![RowAction::Edit, RowAction::Delete]
     } else {
-        vec![RowAction::Copy]
+        vec![RowAction::Copy, RowAction::Hide]
     }
 }
 
@@ -3642,6 +3698,8 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('e') => app.open_form_for_selected(),
         KeyCode::Char('d') => app.request_delete(),
         KeyCode::Char('c') => app.copy_selected_external(),
+        KeyCode::Char('h') => app.hide_selected_external(),
+        KeyCode::Char('H') => app.restore_hidden_external(),
         KeyCode::Char('g') => app.cycle_group(),
         KeyCode::Char('x') => app.cycle_source(),
         KeyCode::Char('v') => app.cycle_view(),
@@ -3808,6 +3866,7 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                             RowAction::Edit => app.open_form_for_selected(),
                             RowAction::Delete => app.request_delete(),
                             RowAction::Copy => app.copy_selected_external(),
+                            RowAction::Hide => app.hide_selected_external(),
                         }
                     }
                 }
@@ -4073,6 +4132,7 @@ mod tests {
             include_active: false,
             hosts_map: BTreeMap::new(),
             external_map: BTreeMap::new(),
+            hidden_external: BTreeSet::new(),
             recent: RecentFile::default(),
             manual_external_scan: false,
             rows: Vec::new(),
@@ -4574,8 +4634,35 @@ mod tests {
         let (ext_line, ext_actions) = row_line(&ext, true, true, 100);
         let ext_text: String = ext_line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(ext_text.contains(copy.as_ref()), "{ext_text}");
-        assert_eq!(ext_actions.len(), 1);
+        let hide = t!("panel.row.action_hide");
+        assert!(ext_text.contains(hide.as_ref()), "{ext_text}");
+        assert_eq!(ext_actions.len(), 2);
         assert_eq!(ext_actions[0].2, RowAction::Copy);
+        assert_eq!(ext_actions[1].2, RowAction::Hide);
+    }
+
+    #[test]
+    fn hide_external_host_persists_and_restores() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        app.scan_external_now();
+        let ext_idx = app
+            .rows
+            .iter()
+            .position(|r| !r.managed)
+            .expect("external row after scan");
+        let ext_alias = app.rows[ext_idx].alias.clone();
+        app.selected = ext_idx;
+        app.hide_selected_external();
+        assert!(!app.rows.iter().any(|r| !r.managed && r.alias == ext_alias));
+        let hidden = crate::storage::load_hidden_external(&app.paths).unwrap();
+        assert!(hidden.contains(&ext_alias));
+        app.restore_hidden_external();
+        assert!(crate::storage::load_hidden_external(&app.paths)
+            .unwrap()
+            .is_empty());
+        assert!(app.rows.iter().any(|r| !r.managed && r.alias == ext_alias));
     }
 
     #[test]
