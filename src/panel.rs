@@ -286,6 +286,8 @@ enum Btn {
     SettingsCancel,
     DeleteConfirm,
     DeleteCancel,
+    HostKeyConfirm,
+    HostKeyCancel,
     ConflictBack,
     ConflictRename,
     ConflictCopy,
@@ -558,6 +560,11 @@ enum Modal {
         form: FormState,
         focus: usize,
     },
+    HostKeyConfirm {
+        prompt: crate::ssh::HostKeyPrompt,
+        form: FormState,
+        focus: usize,
+    },
     Message {
         title: String,
         message: String,
@@ -574,6 +581,7 @@ impl Modal {
             Modal::DeleteConfirm { focus, .. } => *focus,
             Modal::Conflict { focus, .. } => *focus,
             Modal::DirtyConfirm { focus, .. } => *focus,
+            Modal::HostKeyConfirm { focus, .. } => *focus,
             Modal::Message { focus, .. } => *focus,
             Modal::Settings(s) => s.focus,
             Modal::Help => 0,
@@ -2393,6 +2401,9 @@ fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
             focus,
         ),
         Modal::Form(form) => draw_form_modal(f, app, full_area, &form),
+        Modal::HostKeyConfirm { prompt, focus, .. } => {
+            draw_host_key_confirm(f, app, full_area, &prompt, focus)
+        }
         Modal::Settings(state) => draw_settings_modal(f, app, full_area, &state),
     }
 }
@@ -2484,6 +2495,82 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
         &t!("panel.modal.help_close"),
         Btn::HelpClose,
         true,
+        false,
+    );
+}
+
+fn draw_host_key_confirm(
+    f: &mut Frame,
+    app: &mut App,
+    full_area: Rect,
+    prompt: &crate::ssh::HostKeyPrompt,
+    focus: usize,
+) {
+    let area = centered_rect(78, 60, full_area);
+    f.render_widget(Clear, area);
+    let (block, inner) = modal_block(&t!("panel.host_key.title"), area);
+    f.render_widget(block, area);
+    if inner.width < 20 || inner.height < 6 {
+        return;
+    }
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    lines.push(Line::from(Span::styled(
+        truncate_width(
+            &t!("panel.host_key.intro", host = prompt.host_label),
+            inner.width as usize,
+        ),
+        theme::text(),
+    )));
+    lines.push(Line::from(Span::styled(
+        truncate_width(&t!("panel.host_key.warning"), inner.width as usize),
+        theme::secondary(),
+    )));
+    lines.push(Line::from(""));
+    for entry in &prompt.entries {
+        let type_label = match entry.key_type.as_str() {
+            "ssh-ed25519" => "ED25519",
+            "ssh-rsa" => "RSA",
+            k if k.starts_with("ecdsa-sha2-") => "ECDSA",
+            other => other,
+        };
+        lines.push(Line::from(vec![
+            Span::styled("  ● ", theme::accent()),
+            Span::styled(format!("{type_label:<8}"), theme::secondary()),
+            Span::styled(entry.fingerprint.clone(), theme::text()),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        t!("panel.host_key.hint").to_string(),
+        theme::muted(),
+    )));
+    let text_h = inner.height.saturating_sub(2);
+    f.render_widget(
+        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false }),
+        Rect::new(inner.x, inner.y, inner.width, text_h),
+    );
+    let y = inner.y + inner.height.saturating_sub(1);
+    let mut x = inner.x;
+    x = draw_button(
+        f,
+        app,
+        x,
+        y,
+        inner.x + inner.width,
+        &t!("panel.host_key.confirm"),
+        Btn::HostKeyConfirm,
+        focus == 0,
+        false,
+    );
+    draw_button(
+        f,
+        app,
+        x,
+        y,
+        inner.x + inner.width,
+        &t!("panel.host_key.cancel"),
+        Btn::HostKeyCancel,
+        focus == 1,
         false,
     );
 }
@@ -3129,6 +3216,31 @@ fn settings_text_mut(state: &mut SettingsState) -> Option<&mut String> {
     }
 }
 
+fn confirm_host_keys(
+    app: &mut App,
+    prompt: crate::ssh::HostKeyPrompt,
+    mut form: FormState,
+) -> Option<Modal> {
+    match ssh::trust_host_keys(&app.paths, &prompt) {
+        Ok(()) => {
+            form.test_result = None;
+            start_test_connection(app, &mut form);
+            Some(Modal::Form(form))
+        }
+        Err(e) => {
+            app.toast(
+                ToastLevel::Error,
+                t!("panel.host_key.save_failed", error = e).to_string(),
+            );
+            Some(Modal::HostKeyConfirm {
+                prompt,
+                form,
+                focus: 0,
+            })
+        }
+    }
+}
+
 fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal> {
     match modal {
         Modal::Form(form) => handle_form_key(app, form, key),
@@ -3143,6 +3255,39 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
                 Some(Modal::Help)
             }
         }
+        Modal::HostKeyConfirm {
+            prompt,
+            mut form,
+            focus,
+        } => match key.code {
+            KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
+                form.test_result = None;
+                Some(Modal::Form(form))
+            }
+            KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y') => {
+                if focus == 1 {
+                    form.test_result = None;
+                    Some(Modal::Form(form))
+                } else {
+                    confirm_host_keys(app, prompt, form)
+                }
+            }
+            KeyCode::Left
+            | KeyCode::Up
+            | KeyCode::BackTab
+            | KeyCode::Right
+            | KeyCode::Down
+            | KeyCode::Tab => Some(Modal::HostKeyConfirm {
+                prompt,
+                form,
+                focus: 1 - focus.min(1),
+            }),
+            _ => Some(Modal::HostKeyConfirm {
+                prompt,
+                form,
+                focus,
+            }),
+        },
         Modal::Message { title, message, .. } => {
             if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' ')) {
                 None
@@ -3345,6 +3490,20 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
             Btn::DirtyDiscard => None,
             Btn::DirtyCancel => Some(Modal::Form(form)),
             _ => Some(Modal::DirtyConfirm { form, focus: 0 }),
+        },
+        Modal::HostKeyConfirm {
+            prompt, mut form, ..
+        } => match btn {
+            Btn::HostKeyConfirm => confirm_host_keys(app, prompt, form),
+            Btn::HostKeyCancel => {
+                form.test_result = None;
+                Some(Modal::Form(form))
+            }
+            _ => Some(Modal::HostKeyConfirm {
+                prompt,
+                form,
+                focus: 0,
+            }),
         },
         Modal::Message { title, message, .. } => match btn {
             Btn::MessageOk => None,
@@ -3687,7 +3846,18 @@ fn drain_test_result(app: &mut App) {
                 t!("panel.toast.test_failure_title").to_string()
             };
             let mut handled = false;
-            if let Some(Modal::Form(form)) = &mut app.modal {
+            if let Some(prompt) = result.host_key.clone() {
+                if let Some(Modal::Form(mut form)) = app.modal.take() {
+                    form.testing = false;
+                    form.test_result = Some(result.clone());
+                    app.modal = Some(Modal::HostKeyConfirm {
+                        prompt,
+                        form,
+                        focus: 0,
+                    });
+                    handled = true;
+                }
+            } else if let Some(Modal::Form(form)) = &mut app.modal {
                 form.testing = false;
                 form.test_result = Some(result.clone());
                 handled = true;

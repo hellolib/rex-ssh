@@ -5,7 +5,8 @@ use crate::validation::quote_ssh_value;
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
@@ -17,6 +18,20 @@ pub fn ssh_bin() -> String {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "ssh".to_string())
+}
+
+fn ssh_sibling_tool(name: &str) -> String {
+    let ssh = ssh_bin();
+    let path = Path::new(&ssh);
+    if path.components().count() > 1 {
+        if let Some(parent) = path.parent() {
+            let candidate = parent.join(name);
+            if candidate.exists() {
+                return candidate.to_string_lossy().into_owned();
+            }
+        }
+    }
+    name.to_string()
 }
 
 pub fn ensure_askpass_link(paths: &Paths) -> Result<(), String> {
@@ -191,12 +206,27 @@ fn create_grant(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostKeyEntry {
+    pub key_type: String,
+    pub fingerprint: String,
+    pub known_hosts_line: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostKeyPrompt {
+    pub host_label: String,
+    pub entries: Vec<HostKeyEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TestResult {
     pub ok: bool,
     pub summary: String,
     pub detail: String,
     pub timed_out: bool,
     pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_key: Option<HostKeyPrompt>,
 }
 
 fn config_path_for_ssh(paths: &Paths) -> String {
@@ -400,6 +430,187 @@ pub fn build_test_command(paths: &Paths, host: &HostRecord) -> Command {
         .0
 }
 
+fn is_host_key_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("host key verification failed")
+        || (lower.contains("no ") && lower.contains("host key is known"))
+}
+
+fn valid_host_key_type(key_type: &str) -> bool {
+    key_type == "ssh-ed25519"
+        || key_type == "ssh-rsa"
+        || key_type.starts_with("ecdsa-sha2-")
+        || key_type == "ssh-dss"
+}
+
+fn ssh_keygen_fingerprint(key_type: &str, key_data: &str) -> Result<String, String> {
+    let mut child = Command::new(ssh_sibling_tool("ssh-keygen"))
+        .args(["-lf", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| t!("ssh.host_key_scan_failed", error = e).to_string())?;
+    {
+        let mut stdin = child.stdin.take().ok_or_else(|| {
+            t!("ssh.host_key_scan_failed", error = "stdin unavailable").to_string()
+        })?;
+        stdin
+            .write_all(format!("{key_type} {key_data}\n").as_bytes())
+            .map_err(|e| t!("ssh.host_key_scan_failed", error = e).to_string())?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| t!("ssh.host_key_scan_failed", error = e).to_string())?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(t!(
+            "ssh.host_key_scan_failed",
+            error = stderr.trim().to_string()
+        )
+        .to_string());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.lines().next().unwrap_or("");
+    let fingerprint = line
+        .split_whitespace()
+        .nth(1)
+        .filter(|fp| fp.starts_with("SHA256:"))
+        .unwrap_or("");
+    if fingerprint.is_empty() {
+        return Err(t!(
+            "ssh.host_key_scan_failed",
+            error = "missing SHA256 fingerprint"
+        )
+        .to_string());
+    }
+    Ok(fingerprint.to_string())
+}
+
+/// Fetch the host's public keys and compute their SHA256 fingerprints using
+/// `ssh-keyscan` + `ssh-keygen`. Nothing is written to `known_hosts` here.
+pub fn scan_host_keys(host: &HostRecord) -> Result<HostKeyPrompt, String> {
+    let hostname = host.hostname.trim();
+    if hostname.is_empty() {
+        return Err(t!("ssh.host_key_scan_failed", error = "empty hostname").to_string());
+    }
+    let port = host.port.unwrap_or(22);
+    let mut cmd = Command::new(ssh_sibling_tool("ssh-keyscan"));
+    cmd.arg("-T")
+        .arg("5")
+        .arg("-p")
+        .arg(port.to_string())
+        .arg(hostname);
+    let output = run_command_with_timeout(cmd, Duration::from_secs(7))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut entries: Vec<HostKeyEntry> = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = trimmed.split_whitespace().collect();
+        if fields.len() < 3 {
+            continue;
+        }
+        let (host_token, key_type, key_data) = (fields[0], fields[1], fields[2]);
+        if !valid_host_key_type(key_type) {
+            continue;
+        }
+        let known_hosts_line = format!("{host_token} {key_type} {key_data}");
+        if entries
+            .iter()
+            .any(|e| e.known_hosts_line == known_hosts_line)
+        {
+            continue;
+        }
+        let fingerprint = ssh_keygen_fingerprint(key_type, key_data)?;
+        entries.push(HostKeyEntry {
+            key_type: key_type.to_string(),
+            fingerprint,
+            known_hosts_line,
+        });
+    }
+    if entries.is_empty() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let reason = stderr.trim();
+        return Err(t!(
+            "ssh.host_key_scan_failed",
+            error = if reason.is_empty() {
+                format!("no host keys returned for {hostname}:{port}")
+            } else {
+                reason.to_string()
+            }
+        )
+        .to_string());
+    }
+    entries.sort_by_key(|e| match e.key_type.as_str() {
+        "ssh-ed25519" => 0,
+        k if k.starts_with("ecdsa-sha2-") => 1,
+        "ssh-rsa" => 2,
+        _ => 3,
+    });
+    Ok(HostKeyPrompt {
+        host_label: format!("{hostname}:{port}"),
+        entries,
+    })
+}
+
+/// Append user-confirmed host keys to `~/.ssh/known_hosts`.
+/// Existing lines are preserved and duplicate lines are skipped.
+pub fn trust_host_keys(paths: &Paths, prompt: &HostKeyPrompt) -> Result<(), String> {
+    if prompt.entries.is_empty() {
+        return Err(t!("ssh.host_key_empty").to_string());
+    }
+    for entry in &prompt.entries {
+        let line = entry.known_hosts_line.trim();
+        if line.contains(['\n', '\r', '\0']) {
+            return Err(t!("ssh.host_key_invalid").to_string());
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() != 3 || !valid_host_key_type(fields[1]) {
+            return Err(t!("ssh.host_key_invalid").to_string());
+        }
+    }
+    std::fs::create_dir_all(&paths.ssh_dir)
+        .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
+    let known_hosts = paths.ssh_dir.join("known_hosts");
+    let existing = std::fs::read_to_string(&known_hosts).unwrap_or_default();
+    let mut to_append = String::new();
+    for entry in &prompt.entries {
+        let line = entry.known_hosts_line.trim();
+        let already = existing.lines().any(|l| l.trim() == line)
+            || to_append.lines().any(|l| l.trim() == line);
+        if already {
+            continue;
+        }
+        to_append.push_str(line);
+        to_append.push('\n');
+    }
+    if to_append.is_empty() {
+        return Ok(());
+    }
+    let existed = known_hosts.exists();
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&known_hosts)
+        .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
+    if !existed {
+        crate::paths::set_mode(&known_hosts, 0o600)
+            .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
+    }
+    if !existing.is_empty() && !existing.ends_with('\n') {
+        file.write_all(b"\n")
+            .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
+    }
+    file.write_all(to_append.as_bytes())
+        .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
+    file.flush()
+        .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
+    Ok(())
+}
+
 pub fn classify_ssh_error(stderr: &str, timed_out: bool) -> (String, String) {
     let lower = stderr.to_ascii_lowercase();
     let detail = stderr
@@ -415,9 +626,7 @@ pub fn classify_ssh_error(stderr: &str, timed_out: bool) -> (String, String) {
             detail.if_empty(&t!("ssh.connection_timeout_detail")),
         );
     }
-    let summary = if lower.contains("host key verification failed")
-        || lower.contains("no ") && lower.contains("host key is known")
-    {
+    let summary = if is_host_key_error(stderr) {
         t!("ssh.host_key_unconfirmed").to_string()
     } else if lower.contains("connection refused") {
         t!("ssh.connection_refused").to_string()
@@ -479,6 +688,7 @@ pub fn test_connection_with_secrets(
             detail,
             timed_out: false,
             elapsed_ms: start.elapsed().as_millis() as u64,
+            host_key: None,
         };
     }
     let (mut cmd, _grant) = match build_test_command_with_secrets(paths, host, secrets) {
@@ -490,6 +700,7 @@ pub fn test_connection_with_secrets(
                 detail: e,
                 timed_out: false,
                 elapsed_ms: start.elapsed().as_millis() as u64,
+                host_key: None,
             }
         }
     };
@@ -502,6 +713,7 @@ pub fn test_connection_with_secrets(
                 detail: String::new(),
                 timed_out: false,
                 elapsed_ms: start.elapsed().as_millis() as u64,
+                host_key: None,
             }
         }
     };
@@ -563,6 +775,7 @@ pub fn test_connection_with_secrets(
             detail,
             timed_out: true,
             elapsed_ms,
+            host_key: None,
         };
     }
     let ok = status.is_some_and(|s| s.success());
@@ -573,15 +786,31 @@ pub fn test_connection_with_secrets(
             detail: String::new(),
             timed_out: false,
             elapsed_ms,
+            host_key: None,
         }
     } else {
-        let (summary, detail) = classify_ssh_error(&stderr, false);
+        let (summary, mut detail) = classify_ssh_error(&stderr, false);
+        let host_key = if is_host_key_error(&stderr) {
+            match scan_host_keys(host) {
+                Ok(prompt) => Some(prompt),
+                Err(scan_err) => {
+                    if !detail.is_empty() {
+                        detail.push_str("; ");
+                    }
+                    detail.push_str(&scan_err);
+                    None
+                }
+            }
+        } else {
+            None
+        };
         TestResult {
             ok: false,
             summary,
             detail,
             timed_out: false,
             elapsed_ms,
+            host_key,
         }
     }
 }
@@ -661,5 +890,57 @@ mod tests {
         let mut h = HostRecord::new("alias", "10.1.2.3");
         h.extra_options = vec!["DefinitelyNotARealOption yes".into()];
         assert!(validate_host_config_with_ssh(&paths, &h).is_err());
+    }
+
+    #[test]
+    fn computes_sha256_fingerprint_from_public_key() {
+        let fp = ssh_keygen_fingerprint(
+            "ssh-ed25519",
+            "AAAAC3NzaC1lZDI1NTE5AAAAIPcYKyu/1XYRkatgtiAxkl1X2a9HeSeRisvYlI41rXYX",
+        )
+        .unwrap();
+        assert!(fp.starts_with("SHA256:"), "{fp}");
+    }
+
+    #[test]
+    fn trust_host_keys_appends_once_and_preserves_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let vars = vec![
+            ("HOME".into(), root.to_string_lossy().into_owned()),
+            (
+                "REX_SSH_SSH_DIR".into(),
+                root.join("ssh").to_string_lossy().into_owned(),
+            ),
+        ];
+        let paths = Paths::resolve(&vars);
+        std::fs::create_dir_all(&paths.ssh_dir).unwrap();
+        let known_hosts = paths.ssh_dir.join("known_hosts");
+        std::fs::write(&known_hosts, "existing.example ssh-ed25519 AAAAEXIST").unwrap();
+        let prompt = HostKeyPrompt {
+            host_label: "example.com:22".into(),
+            entries: vec![HostKeyEntry {
+                key_type: "ssh-ed25519".into(),
+                fingerprint: "SHA256:test".into(),
+                known_hosts_line: "example.com ssh-ed25519 AAAAEXAMPLE".into(),
+            }],
+        };
+        trust_host_keys(&paths, &prompt).unwrap();
+        trust_host_keys(&paths, &prompt).unwrap();
+        let text = std::fs::read_to_string(&known_hosts).unwrap();
+        assert!(text.contains("existing.example ssh-ed25519 AAAAEXIST"));
+        assert_eq!(
+            text.matches("example.com ssh-ed25519 AAAAEXAMPLE").count(),
+            1
+        );
+        let bad = HostKeyPrompt {
+            host_label: "bad".into(),
+            entries: vec![HostKeyEntry {
+                key_type: "ssh-ed25519".into(),
+                fingerprint: "SHA256:test".into(),
+                known_hosts_line: "bad ssh-ed25519 AAAA\nssh-rsa AAAA".into(),
+            }],
+        };
+        assert!(trust_host_keys(&paths, &bad).is_err());
     }
 }
