@@ -2707,7 +2707,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     } else {
         10usize.min((inner.width as usize).saturating_sub(4).max(4))
     };
-    let value_w = (inner.width as usize).saturating_sub(2 + label_w).max(4);
+    let value_w = (inner.width as usize).saturating_sub(3 + label_w).max(4);
     let mut lines: Vec<Line<'static>> = Vec::new();
     for idx in 0..FIELD_COUNT {
         let focused = form.focus == idx;
@@ -2721,7 +2721,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             theme::active_filter(),
         ));
         spans.push(Span::styled(
-            pad_display(&FormState::field_label(idx), label_w),
+            format!("{} ", pad_display(&FormState::field_label(idx), label_w)),
             theme::secondary(),
         ));
         let content = match idx {
@@ -2962,12 +2962,12 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         let source_text = format!("  {}: {source}", t!("panel.detail.source"));
         let source_w = UnicodeWidthStr::width(source_text.as_str()) as u16;
         let show_source = inner.width
-            >= 2u16
+            >= 3u16
                 .saturating_add(name_w as u16)
                 .saturating_add(16)
                 .saturating_add(source_w);
         let value_w = (inner.width as usize)
-            .saturating_sub(2 + name_w + if show_source { source_w as usize } else { 0 })
+            .saturating_sub(3 + name_w + if show_source { source_w as usize } else { 0 })
             .max(4);
         let mut spans = vec![
             Span::styled(
@@ -2978,7 +2978,10 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
                 },
                 theme::active_filter(),
             ),
-            Span::styled(pad_display(name, name_w), theme::secondary()),
+            Span::styled(
+                format!("{} ", pad_display(name, name_w)),
+                theme::secondary(),
+            ),
         ];
         spans.push(Span::styled(
             pad_display(&shown, value_w),
@@ -4425,28 +4428,6 @@ mod tests {
         assert!(!app.search_mode);
         assert_eq!(app.search, "production");
         assert_eq!(app.rows.len(), 1);
-    }
-
-    #[test]
-    fn zz_preview_modals2() {
-        let (_dir, paths) = temp_paths();
-        seed_hosts(&paths);
-        let mut app = test_app(paths);
-        handle_button(&mut app, Btn::Settings);
-        println!("SETTINGS 44:\n{}", render_text(&mut app, 44, 20));
-        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        app.open_form_for_selected();
-        println!("FORM 44:\n{}", render_text(&mut app, 44, 24));
-        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        if app.modal.is_some() {
-            press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-            if app.modal.is_some() {
-                press_key(
-                    &mut app,
-                    KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
-                );
-            }
-        }
     }
 
     #[test]
