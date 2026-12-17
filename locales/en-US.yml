@@ -228,7 +228,6 @@ panel:
   list:
     title: " Hosts (%{count}) "
     empty: "No hosts yet.\nPress n to create an SSH connection; hosts matching the config will also appear here."
-    local_marker: "local"
     no_match: "No matching hosts.\nClick × or press Esc to clear filters, or g / x to change filters."
   row:
     action_edit: "Edit"
