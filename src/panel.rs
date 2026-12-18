@@ -263,6 +263,7 @@ enum Btn {
     SettingsSave,
     SettingsReset,
     SettingsCancel,
+    SettingsHelp,
     DeleteConfirm,
     DeleteCancel,
     HostKeyConfirm,
@@ -513,6 +514,7 @@ struct SettingsState {
     jump_on_open: bool,
     language: String,
     sessions: Vec<String>,
+    show_help: bool,
     focus: usize,
     error: Option<String>,
 }
@@ -623,7 +625,7 @@ impl App {
             file: Default::default(),
             effective: Default::default(),
         });
-        crate::i18n::apply_configured_language(&settings.effective.language);
+        apply_panel_language(&settings.effective.language);
         let mut app = Self {
             paths,
             settings,
@@ -1472,7 +1474,7 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         s.error = Some(e);
         return Some(Modal::Settings(s));
     }
-    crate::i18n::apply_configured_language(&app.settings.effective.language);
+    apply_panel_language(&app.settings.effective.language);
     if app.settings.effective.auto_import_external {
         let _ = app.import_external_hosts();
     }
@@ -1514,7 +1516,7 @@ fn reset_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         s.error = Some(e);
         return Some(Modal::Settings(s));
     }
-    crate::i18n::apply_configured_language(&app.settings.effective.language);
+    apply_panel_language(&app.settings.effective.language);
     app.manual_external_scan = false;
     app.refresh_data(None);
     let new_layout = app.settings.effective.panel_layout.clone();
@@ -3494,6 +3496,55 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         );
     }
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
+    // Bottom-left help icon: shows the explanation of every settings field.
+    let help_text = format!(" {} ", icons::HELP);
+    let help_w = (UnicodeWidthStr::width(help_text.as_str()) as u16).min(inner.width);
+    if help_w > 0 {
+        let help_rect = Rect::new(inner.x, btn_y, help_w, 1);
+        let style = if state.show_help {
+            theme::form_focus()
+        } else {
+            theme::accent()
+        };
+        f.render_widget(Paragraph::new(help_text).style(style), help_rect);
+        app.hits
+            .push((help_rect, HitAction::Button(Btn::SettingsHelp)));
+    }
+    if state.show_help {
+        let modal_rect = if inner.width > 8 && inner.height > 4 {
+            Rect::new(inner.x + 2, inner.y + 1, inner.width - 4, inner.height - 2)
+        } else {
+            inner
+        };
+        f.render_widget(Clear, modal_rect);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(theme::border())
+            .title(Span::styled(
+                format!(" {} ", t!("panel.settings.help_title")),
+                theme::title(),
+            ))
+            .title_alignment(Alignment::Center);
+        let body = block.inner(modal_rect);
+        f.render_widget(block, modal_rect);
+        if body.height > 2 && body.width > 2 {
+            let text_area = Rect::new(body.x + 1, body.y + 1, body.width - 2, body.height - 2);
+            let raw = t!("panel.settings.help_body").to_string();
+            let lines: Vec<Line<'static>> = raw
+                .lines()
+                .flat_map(|line| {
+                    wrap_width(line, text_area.width as usize)
+                        .into_iter()
+                        .map(|part| Line::from(Span::styled(part, theme::text())))
+                })
+                .collect();
+            f.render_widget(Paragraph::new(Text::from(lines)), text_area);
+        }
+        // Any click while the help overlay is open closes it.
+        app.hits
+            .insert(0, (inner, HitAction::Button(Btn::SettingsHelp)));
+    }
     for (idx, line_no) in field_rows {
         if line_no < fields_h {
             let rect = Rect::new(inner.x, inner.y + line_no, inner.width, 1);
@@ -3738,6 +3789,15 @@ fn settings_toggle_focus(state: &mut SettingsState) {
 }
 
 fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -> Option<Modal> {
+    if state.show_help {
+        if matches!(
+            key.code,
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Char('q')
+        ) {
+            state.show_help = false;
+        }
+        return Some(Modal::Settings(state));
+    }
     if app.select.is_some() {
         match key.code {
             KeyCode::Esc => app.select = None,
@@ -4149,10 +4209,14 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
             Btn::HelpClose => None,
             _ => Some(Modal::Help),
         },
-        Modal::Settings(state) => match btn {
+        Modal::Settings(mut state) => match btn {
             Btn::SettingsSave => save_settings_modal(app, &state),
             Btn::SettingsReset => reset_settings_modal(app, &state),
             Btn::SettingsCancel => None,
+            Btn::SettingsHelp => {
+                state.show_help = !state.show_help;
+                Some(Modal::Settings(state))
+            }
             _ => Some(Modal::Settings(state)),
         },
         Modal::Form(mut form) => match btn {
@@ -4196,6 +4260,15 @@ fn handle_settings_field_click(
     Some(Modal::Settings(state))
 }
 
+/// Apply the persisted UI language. Unit tests share one global rust-i18n
+/// locale and run in parallel, so they keep the default locale untouched.
+fn apply_panel_language(language: &str) {
+    #[cfg(not(test))]
+    crate::i18n::apply_configured_language(language);
+    #[cfg(test)]
+    let _ = language;
+}
+
 fn fetch_session_labels(app: &mut App) -> Vec<String> {
     if !app.bridge.socket.exists() {
         return Vec::new();
@@ -4230,6 +4303,7 @@ fn open_settings_modal(app: &mut App) {
             jump_on_open: eff.jump_on_open,
             language: eff.language.clone(),
             sessions: Vec::new(),
+            show_help: false,
             focus: 0,
             error: None,
         }
@@ -5662,5 +5736,45 @@ mod tests {
             panic!("settings modal should remain open");
         };
         assert_eq!(st.tab_session, "work");
+    }
+
+    #[test]
+    fn settings_help_icon_shows_field_help() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        handle_button(&mut app, Btn::Settings);
+        render_text(&mut app, 100, 30);
+        let (x, y) = app
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                HitAction::Button(Btn::SettingsHelp) => Some((rect.x, rect.y)),
+                _ => None,
+            })
+            .expect("settings help icon hit");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x, y);
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::Settings(state)) if state.show_help
+        ));
+        let text = render_text(&mut app, 100, 30);
+        let title = t!("panel.settings.help_title").to_string();
+        assert!(text.contains(&title), "help title: {text}");
+        assert!(text.contains("panel_ratio"), "help body: {text}");
+        // Clicking anywhere closes the overlay.
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x + 5, y);
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::Settings(state)) if !state.show_help
+        ));
+        // Esc also closes the overlay without closing settings.
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.show_help = true;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::Settings(state)) if !state.show_help
+        ));
     }
 }

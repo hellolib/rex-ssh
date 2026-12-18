@@ -197,6 +197,8 @@ panel:
     layout_hint: "tab 模式: current | ssh | <已有 session>；页签会话从 session 列表选择；panel_ratio 范围 %{min}-%{max}。"
     mode_hint: "Session 模式隐藏页签会话；language 可选 auto | zh-CN | en-US；auto_import_external 默认关，jump_on_open 默认开。"
     save_hint: "保存写 settings.json 并优先于 setup 参数；Reset 清除 settings.json。"
+    help_title: "设置说明"
+    help_body: "panel_layout  sidecar 停靠在终端旁边；overlay 以浮层覆盖在终端上。\n\npanel_ratio  sidecar 布局下面板的宽度占比，范围 0.05-0.90。\n\nopen_mode  tab 在新窗口/页签中打开；session 为每个主机新建 rex-ssh:<别名> session。\n\ntab_session  tab 模式下新页签放入的 session：current | ssh（标签 rex-ssh）| 已有 session。\n\nauto_import_external  打开面板时自动把未受管的 ~/.ssh/config 主机导入为受管主机（默认关）。\n\njump_on_open  连接后自动跳转到新页签/session（默认开）。\n\nlanguage  界面语言：auto | zh-CN | en-US。\n\nSave  写入 settings.json，优先于 setup 参数。\n\nReset  清除 settings.json，恢复默认值。"
     error: "错误：%{error}"
   detail:
     title: " 详情 "
