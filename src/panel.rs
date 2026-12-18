@@ -1659,9 +1659,9 @@ fn input_spans(
     focused: bool,
     cursor_visible: bool,
 ) -> Vec<Span<'static>> {
-    // Reserve the cursor cell whenever the field is focused so the closing
-    // bracket stays put while the cursor blinks.
-    let reserve_cursor = focused && max_w > 4;
+    // Always reserve one cursor cell so the box width does not change when the
+    // field gains focus or while the cursor blinks.
+    let reserve_cursor = max_w > 4;
     let text_max = max_w.saturating_sub(4 + usize::from(reserve_cursor));
     let shown = truncate_width(text, text_max);
     let mut spans = vec![Span::styled("[ ", theme::border())];
@@ -1674,7 +1674,11 @@ fn input_spans(
         },
     ));
     if reserve_cursor {
-        let cursor = if cursor_visible { "▏" } else { " " };
+        let cursor = if focused && cursor_visible {
+            "▏"
+        } else {
+            " "
+        };
         spans.push(Span::styled(cursor, theme::accent()));
     }
     spans.push(Span::styled(" ]", theme::border()));
@@ -5871,7 +5875,7 @@ mod tests {
         app.modal = Some(Modal::Form(FormState::new_blank(None, true)));
         let text = render_text(&mut app, 100, 30);
         assert!(!text.contains("ProxyJump"), "proxyjump hidden: {text}");
-        assert!(text.contains("[ 22 ]"), "port defaults to 22: {text}");
+        assert!(text.contains("[ 22"), "port defaults to 22: {text}");
         assert!(
             !t!("panel.form.alias").to_string().contains('*'),
             "no asterisk marker in labels"
