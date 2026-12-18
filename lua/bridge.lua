@@ -344,7 +344,7 @@ function actions.open_host(params)
         if not target_sid or not window_id then
           return nil, "err.create_ssh_session_failed", { error = tostring(err or "") }
         end
-        needs_select = jump_on_open and target_sid ~= session_id
+        needs_select = jump_on_open
       end
     else
       local existing = find_session_by_label(tab_session)
@@ -365,7 +365,9 @@ function actions.open_host(params)
       end
       window_id = nw.window_id
     end
-    needs_select = jump_on_open and target_sid ~= session_id
+    -- Even in the current session the client must be told to focus the new
+    -- window; this still goes through the client's Remote Control action.
+    needs_select = jump_on_open
   end
 
   local warning = nil
