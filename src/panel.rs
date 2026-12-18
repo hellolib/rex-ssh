@@ -4756,6 +4756,16 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
 /* Main loop                                                           */
 /* ------------------------------------------------------------------ */
 
+fn test_result_message(result: &crate::ssh::TestResult) -> String {
+    let first = format!("{} ({} ms)", result.summary, result.elapsed_ms);
+    let detail = result.detail.trim();
+    if detail.is_empty() {
+        first
+    } else {
+        format!("{first}\n{detail}")
+    }
+}
+
 fn drain_test_result(app: &mut App) {
     let Some(rx) = &app.test_rx else { return };
     match rx.try_recv() {
@@ -4778,26 +4788,42 @@ fn drain_test_result(app: &mut App) {
                     });
                     handled = true;
                 }
-            } else if let Some(Modal::Form(form)) = &mut app.modal {
-                form.testing = false;
-                form.test_result = Some(result.clone());
+            } else if matches!(app.modal, Some(Modal::Form(_))) {
+                if let Some(Modal::Form(mut form)) = app.modal.take() {
+                    form.testing = false;
+                    if result.ok {
+                        form.test_result = Some(result.clone());
+                        app.modal = Some(Modal::Form(form));
+                    } else {
+                        form.test_result = None;
+                        app.modal = Some(error_modal(
+                            title.clone(),
+                            test_result_message(&result),
+                            Some(Modal::Form(form)),
+                        ));
+                    }
+                }
                 handled = true;
             }
             if !handled {
-                app.toast(
-                    if result.ok {
-                        ToastLevel::Ok
-                    } else {
-                        ToastLevel::Error
-                    },
-                    t!(
-                        "panel.toast.test_result_toast",
-                        title = title,
-                        summary = result.summary,
-                        ms = result.elapsed_ms
-                    )
-                    .to_string(),
-                );
+                if !result.ok {
+                    app.modal = Some(error_modal(
+                        title,
+                        test_result_message(&result),
+                        app.modal.take(),
+                    ));
+                } else {
+                    app.toast(
+                        ToastLevel::Ok,
+                        t!(
+                            "panel.toast.test_result_toast",
+                            title = title,
+                            summary = result.summary,
+                            ms = result.elapsed_ms
+                        )
+                        .to_string(),
+                    );
+                }
             }
         }
         Err(TryRecvError::Empty) => {}
@@ -6100,5 +6126,44 @@ mod tests {
             !narrow.contains(&hint),
             "narrow form should hide hint: {narrow}"
         );
+    }
+
+    #[test]
+    fn failed_test_connection_opens_error_popup() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        let mut form = FormState::new_blank(None, true);
+        form.testing = true;
+        app.modal = Some(Modal::Form(form));
+        let (tx, rx) = mpsc::channel();
+        tx.send(crate::ssh::TestResult {
+            ok: false,
+            summary: "auth failed (Permission denied)".into(),
+            detail: "mode@10.30.36.227: Permission denied (publickey)".into(),
+            timed_out: false,
+            elapsed_ms: 197,
+            host_key: None,
+        })
+        .unwrap();
+        app.test_rx = Some(rx);
+        drain_test_result(&mut app);
+        let (title, message) = match &app.modal {
+            Some(Modal::Error {
+                title,
+                message,
+                back,
+            }) => {
+                assert!(back.is_some(), "error popup keeps the form behind it");
+                (title.clone(), message.clone())
+            }
+            other => panic!("expected error popup, got {other:?}"),
+        };
+        assert_eq!(title, t!("panel.toast.test_failure_title").to_string());
+        assert!(message.contains("Permission denied"), "{message}");
+        assert!(message.contains("197 ms"), "{message}");
+        let text = render_text(&mut app, 100, 30);
+        assert!(text.contains("Permission denied"), "{text}");
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Form(_))));
     }
 }
