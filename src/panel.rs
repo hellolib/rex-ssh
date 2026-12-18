@@ -3531,14 +3531,45 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         if body.height > 2 && body.width > 2 {
             let text_area = Rect::new(body.x + 1, body.y + 1, body.width - 2, body.height - 2);
             let raw = t!("panel.settings.help_body").to_string();
-            let lines: Vec<Line<'static>> = raw
-                .lines()
-                .flat_map(|line| {
-                    wrap_width(line, text_area.width as usize)
-                        .into_iter()
-                        .map(|part| Line::from(Span::styled(part, theme::text())))
-                })
-                .collect();
+            let mut entries: Vec<(String, String)> = Vec::new();
+            for line in raw.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                match trimmed.split_once("  ").or_else(|| trimmed.split_once(':')) {
+                    Some((key, desc)) => {
+                        entries.push((key.trim().to_string(), desc.trim().to_string()))
+                    }
+                    None => entries.push((String::new(), trimmed.to_string())),
+                }
+            }
+            let key_w = entries
+                .iter()
+                .map(|(key, _)| UnicodeWidthStr::width(key.as_str()))
+                .max()
+                .unwrap_or(0);
+            let gap = 2usize;
+            let desc_x = key_w + gap;
+            let avail = (text_area.width as usize).saturating_sub(desc_x).max(16);
+            let mut lines: Vec<Line<'static>> = Vec::new();
+            for (key, desc) in entries.iter() {
+                for (j, part) in wrap_width(desc, avail).into_iter().enumerate() {
+                    if j == 0 {
+                        let pad = key_w.saturating_sub(UnicodeWidthStr::width(key.as_str()));
+                        lines.push(Line::from(vec![
+                            Span::styled(format!("{key}{}", " ".repeat(pad)), theme::title()),
+                            Span::styled(" ".repeat(gap), theme::text()),
+                            Span::styled(part, theme::text()),
+                        ]));
+                    } else {
+                        lines.push(Line::from(vec![
+                            Span::styled(" ".repeat(desc_x), theme::text()),
+                            Span::styled(part, theme::text()),
+                        ]));
+                    }
+                }
+            }
             f.render_widget(Paragraph::new(Text::from(lines)), text_area);
         }
         // Any click while the help overlay is open closes it.
