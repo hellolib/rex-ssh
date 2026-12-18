@@ -2978,7 +2978,7 @@ fn draw_confirm_modal(
     buttons: &[(&str, Btn)],
     focus: usize,
 ) {
-    let area = centered_rect(70, 40, full_area);
+    let area = centered_rect(70, 34, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(title, area);
     f.render_widget(block, area);
@@ -2998,7 +2998,7 @@ fn draw_confirm_modal(
 }
 
 fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, message: &str) {
-    let area = centered_rect(72, 50, full_area);
+    let area = centered_rect(72, 40, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(title, area);
     f.render_widget(block, area);
@@ -3024,7 +3024,7 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
 }
 
 fn draw_error_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, message: &str) {
-    let area = centered_rect(64, 40, full_area);
+    let area = centered_rect(64, 36, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(title, area);
     let block = block.border_style(theme::error());
@@ -3086,7 +3086,7 @@ fn help_body_text() -> String {
 }
 
 fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
-    let area = centered_rect(84, 80, full_area);
+    let area = centered_rect(84, 72, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(&t!("panel.modal.help_title"), area);
     f.render_widget(block, area);
@@ -3151,7 +3151,7 @@ fn draw_host_key_confirm(
     prompt: &crate::ssh::HostKeyPrompt,
     focus: usize,
 ) {
-    let area = centered_rect(78, 60, full_area);
+    let area = centered_rect(78, 52, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(&t!("panel.host_key.title"), area);
     f.render_widget(block, area);
@@ -3219,7 +3219,7 @@ fn draw_host_key_confirm(
 }
 
 fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormState) {
-    let area = centered_rect(92, 88, full_area);
+    let area = centered_rect(92, 72, full_area);
     f.render_widget(Clear, area);
     let title = if form.existing_id.is_some() {
         t!("panel.modal.form_title_edit")
@@ -3396,7 +3396,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
 }
 
 fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &SettingsState) {
-    let area = centered_rect(84, 78, full_area);
+    let area = centered_rect(84, 60, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(&t!("panel.settings.title"), area);
     f.render_widget(block, area);
