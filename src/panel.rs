@@ -3420,16 +3420,6 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         field_rows.push((idx, lines.len() as u16));
         lines.push(Line::from(spans));
     }
-    let hint_w = inner.width as usize;
-    for hint in [
-        t!("panel.settings.layout_hint", min = "0.05", max = "0.90").to_string(),
-        t!("panel.settings.mode_hint").to_string(),
-        t!("panel.settings.save_hint").to_string(),
-    ] {
-        for part in wrap_width(&hint, hint_w) {
-            lines.push(Line::from(Span::styled(part, theme::muted())));
-        }
-    }
     let fields_h = inner.height.saturating_sub(2);
     f.render_widget(
         Paragraph::new(Text::from(lines)),
@@ -5728,13 +5718,6 @@ mod tests {
         }
         let text = render_text(&mut app, 80, 30);
         assert!(text.contains("[ 0.30▏ ]"), "{text}");
-        let hint = t!("panel.settings.layout_hint", min = "0.05", max = "0.90").to_string();
-        assert!(wrap_width(&hint, 40).len() > 1, "hint needs wrapping");
-        let narrow = render_text(&mut app, 70, 30);
-        assert!(
-            !narrow.lines().any(|line| line.contains(&hint)),
-            "hint should wrap instead of truncate: {narrow}"
-        );
     }
 
     #[test]
