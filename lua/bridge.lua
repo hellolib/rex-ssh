@@ -227,15 +227,6 @@ local function unique_session_label(base)
   return base .. "-" .. n
 end
 
-local function find_session_by_label(label)
-  for _, s in ipairs(list_sessions()) do
-    if s.label == label then
-      return s
-    end
-  end
-  return nil
-end
-
 local function create_session_with_window(label, window_label, layout, focus)
   local created, err = rex.call("session.create", {
     label = label,
@@ -297,19 +288,6 @@ function actions.health()
   }
 end
 
-function actions.sessions()
-  local list = {}
-  for _, s in ipairs(list_sessions()) do
-    if type(s) == "table" and type(s.label) == "string" and s.label ~= "" then
-      table.insert(list, {
-        id = s.session_id or "",
-        label = s.label,
-      })
-    end
-  end
-  return { sessions = list }
-end
-
 function actions.open_host(params)
   local alias = params.alias
   if type(alias) ~= "string" or alias == "" then
@@ -319,7 +297,6 @@ function actions.open_host(params)
   if open_mode ~= "tab" and open_mode ~= "session" then
     open_mode = "tab"
   end
-  local tab_session = params.tab_session or "current"
   local jump_on_open = params.jump_on_open ~= false
   local layout = terminal_layout(alias, params.env, alias)
   local target_sid, window_id, err
@@ -333,40 +310,18 @@ function actions.open_host(params)
     end
     needs_select = jump_on_open
   else
-    if tab_session == "" or tab_session == "current" then
-      target_sid = session_id
-    elseif tab_session == "ssh" then
-      local existing = find_session_by_label("rex-ssh")
-      if existing then
-        target_sid = existing.session_id
-      else
-        target_sid, window_id, err = create_session_with_window("rex-ssh", alias, layout, jump_on_open)
-        if not target_sid or not window_id then
-          return nil, "err.create_ssh_session_failed", { error = tostring(err or "") }
-        end
-        needs_select = jump_on_open
-      end
-    else
-      local existing = find_session_by_label(tab_session)
-      if not existing then
-        return nil, "err.session_not_found", { session = tostring(tab_session) }
-      end
-      target_sid = existing.session_id
+    -- Tabs always open in the current session.
+    target_sid = session_id
+    local nw, nwerr = rex.call("session.new_window", {
+      session_id = target_sid,
+      window_label = alias,
+      layout = layout,
+      focus = jump_on_open,
+    })
+    if type(nw) ~= "table" then
+      return nil, "err.new_window_failed", { error = tostring(nwerr or "") }
     end
-    if not window_id then
-      local nw, nwerr = rex.call("session.new_window", {
-        session_id = target_sid,
-        window_label = alias,
-        layout = layout,
-        focus = jump_on_open,
-      })
-      if type(nw) ~= "table" then
-        return nil, "err.new_window_failed", { error = tostring(nwerr or "") }
-      end
-      window_id = nw.window_id
-    end
-    -- Even in the current session the client must be told to focus the new
-    -- window; this still goes through the client's Remote Control action.
+    window_id = nw.window_id
     needs_select = jump_on_open
   end
 

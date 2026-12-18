@@ -521,11 +521,9 @@ struct SettingsState {
     panel_layout: String,
     panel_ratio: String,
     open_mode: String,
-    tab_session: String,
     auto_import_external: bool,
     jump_on_open: bool,
     language: String,
-    sessions: Vec<String>,
     show_help: bool,
     focus: usize,
     error: Option<String>,
@@ -534,13 +532,12 @@ struct SettingsState {
 const S_LAYOUT: usize = 0;
 const S_RATIO: usize = 1;
 const S_OPEN_MODE: usize = 2;
-const S_TAB_SESSION: usize = 3;
-const S_AUTO_IMPORT: usize = 4;
-const S_JUMP_ON_OPEN: usize = 5;
-const S_LANGUAGE: usize = 6;
-const S_BTN_SAVE: usize = 7;
-const S_BTN_RESET: usize = 8;
-const S_BTN_CANCEL: usize = 9;
+const S_AUTO_IMPORT: usize = 3;
+const S_JUMP_ON_OPEN: usize = 4;
+const S_LANGUAGE: usize = 5;
+const S_BTN_SAVE: usize = 6;
+const S_BTN_RESET: usize = 7;
+const S_BTN_CANCEL: usize = 8;
 
 #[derive(Debug, Clone)]
 enum Modal {
@@ -1208,7 +1205,6 @@ impl App {
             "alias": alias,
             "env": env,
             "open_mode": self.settings.effective.open_mode,
-            "tab_session": self.settings.effective.tab_session,
             "jump_on_open": self.settings.effective.jump_on_open,
         });
         match self.bridge.call("open_host", params) {
@@ -1284,7 +1280,6 @@ impl App {
             panel_layout: Some(new_layout.clone()),
             panel_ratio: None,
             open_mode: None,
-            tab_session: None,
             auto_import_external: None,
             jump_on_open: None,
             language: None,
@@ -1307,7 +1302,6 @@ impl App {
                     panel_layout: Some(old_layout),
                     panel_ratio: None,
                     open_mode: None,
-                    tab_session: None,
                     auto_import_external: None,
                     jump_on_open: None,
                     language: None,
@@ -1533,13 +1527,10 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         }
     };
     let eff = &app.settings.effective;
-    let tab_session = state.tab_session.trim().to_string();
-    let show_tab_session = state.open_mode == "tab";
     let patch = SettingsPatch {
         panel_layout: (state.panel_layout != eff.panel_layout).then(|| state.panel_layout.clone()),
         panel_ratio: ((ratio - eff.panel_ratio).abs() > f64::EPSILON).then_some(ratio),
         open_mode: (state.open_mode != eff.open_mode).then(|| state.open_mode.clone()),
-        tab_session: (show_tab_session && tab_session != eff.tab_session).then_some(tab_session),
         auto_import_external: (state.auto_import_external != eff.auto_import_external)
             .then_some(state.auto_import_external),
         jump_on_open: (state.jump_on_open != eff.jump_on_open).then_some(state.jump_on_open),
@@ -1784,7 +1775,7 @@ fn modal_input_focused(app: &App) -> bool {
         return false;
     }
     match &app.modal {
-        Some(Modal::Settings(state)) => matches!(state.focus, S_RATIO | S_TAB_SESSION),
+        Some(Modal::Settings(state)) => state.focus == S_RATIO,
         Some(Modal::Form(form)) => form.focus < FIELD_COUNT,
         _ => false,
     }
@@ -2702,26 +2693,6 @@ fn settings_select_options(
     state: &SettingsState,
     field: usize,
 ) -> Option<(Vec<(String, String)>, usize)> {
-    if field == S_TAB_SESSION {
-        let mut options: Vec<(String, String)> = vec![
-            ("current".to_string(), "current".to_string()),
-            ("ssh".to_string(), "ssh".to_string()),
-        ];
-        for label in &state.sessions {
-            if label.is_empty() || label == "rex-ssh" || options.iter().any(|(v, _)| v == label) {
-                continue;
-            }
-            options.push((label.clone(), label.clone()));
-        }
-        if !options.iter().any(|(v, _)| v == &state.tab_session) {
-            options.push((state.tab_session.clone(), state.tab_session.clone()));
-        }
-        let current = options
-            .iter()
-            .position(|(v, _)| v == &state.tab_session)
-            .unwrap_or(0);
-        return Some((options, current));
-    }
     match field {
         S_LAYOUT => {
             let options = vec![
@@ -2779,7 +2750,6 @@ fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
         S_AUTO_IMPORT => state.auto_import_external = value == "on",
         S_JUMP_ON_OPEN => state.jump_on_open = value == "on",
         S_LANGUAGE => state.language = value.to_string(),
-        S_TAB_SESSION => state.tab_session = value.to_string(),
         _ => {}
     }
 }
@@ -3438,7 +3408,6 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         (S_LAYOUT, "panel_layout", state.panel_layout.clone()),
         (S_RATIO, "panel_ratio", state.panel_ratio.clone()),
         (S_OPEN_MODE, "open_mode", state.open_mode.clone()),
-        (S_TAB_SESSION, "tab_session", state.tab_session.clone()),
         (
             S_AUTO_IMPORT,
             "auto_import_external",
@@ -3456,9 +3425,6 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     };
     let mut select_rows: Vec<(usize, u16, String)> = Vec::new();
     for (idx, name, shown) in fields {
-        if idx == S_TAB_SESSION && state.open_mode != "tab" {
-            continue;
-        }
         let focused = state.focus == idx;
         let source = app.settings.source_label(name);
         let source_text = format!("  {}: {source}", t!("panel.detail.source"));
@@ -3808,24 +3774,18 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
     Some(Modal::Form(form))
 }
 
-fn settings_tab_visible(open_mode: &str) -> bool {
-    open_mode == "tab"
-}
-
-fn settings_visible_items(open_mode: &str) -> Vec<usize> {
-    let mut items = vec![S_LAYOUT, S_RATIO, S_OPEN_MODE];
-    if settings_tab_visible(open_mode) {
-        items.push(S_TAB_SESSION);
-    }
-    items.extend([
+fn settings_visible_items(_open_mode: &str) -> Vec<usize> {
+    vec![
+        S_LAYOUT,
+        S_RATIO,
+        S_OPEN_MODE,
         S_AUTO_IMPORT,
         S_JUMP_ON_OPEN,
         S_LANGUAGE,
         S_BTN_SAVE,
         S_BTN_RESET,
         S_BTN_CANCEL,
-    ]);
-    items
+    ]
 }
 
 fn settings_fix_focus(state: &mut SettingsState) {
@@ -3949,8 +3909,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                 S_BTN_SAVE => save_settings_modal(app, &state),
                 S_BTN_RESET => reset_settings_modal(app, &state),
                 S_BTN_CANCEL => None,
-                S_LAYOUT | S_OPEN_MODE | S_TAB_SESSION | S_AUTO_IMPORT | S_JUMP_ON_OPEN
-                | S_LANGUAGE => {
+                S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_LANGUAGE => {
                     app.select = open_settings_select(&state, state.focus);
                     Some(Modal::Settings(state))
                 }
@@ -4409,46 +4368,19 @@ fn apply_panel_language(language: &str) {
     let _ = language;
 }
 
-fn fetch_session_labels(app: &mut App) -> Vec<String> {
-    if !app.bridge.socket.exists() {
-        return Vec::new();
-    }
-    match app.bridge.call("sessions", serde_json::json!({})) {
-        Ok(value) => value
-            .get("sessions")
-            .and_then(|list| list.as_array())
-            .map(|list| {
-                list.iter()
-                    .filter_map(|item| {
-                        item.get("label")
-                            .and_then(|label| label.as_str())
-                            .map(|label| label.to_string())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
-}
-
 fn open_settings_modal(app: &mut App) {
-    let mut state = {
-        let eff = &app.settings.effective;
-        SettingsState {
-            panel_layout: eff.panel_layout.clone(),
-            panel_ratio: format!("{:.2}", eff.panel_ratio),
-            open_mode: eff.open_mode.clone(),
-            tab_session: eff.tab_session.clone(),
-            auto_import_external: eff.auto_import_external,
-            jump_on_open: eff.jump_on_open,
-            language: eff.language.clone(),
-            sessions: Vec::new(),
-            show_help: false,
-            focus: 0,
-            error: None,
-        }
+    let eff = &app.settings.effective;
+    let state = SettingsState {
+        panel_layout: eff.panel_layout.clone(),
+        panel_ratio: format!("{:.2}", eff.panel_ratio),
+        open_mode: eff.open_mode.clone(),
+        auto_import_external: eff.auto_import_external,
+        jump_on_open: eff.jump_on_open,
+        language: eff.language.clone(),
+        show_help: false,
+        focus: 0,
+        error: None,
     };
-    state.sessions = fetch_session_labels(app);
     app.modal = Some(Modal::Settings(state));
 }
 
@@ -5411,34 +5343,22 @@ mod tests {
     }
 
     #[test]
-    fn tab_session_hidden_and_not_saved_in_session_mode() {
+    fn settings_open_mode_roundtrip_and_reset() {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths);
-        service::save_settings(
-            &app.paths,
-            &SettingsPatch {
-                open_mode: Some("tab".into()),
-                tab_session: Some("ssh".into()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        app.refresh_data(None);
-
         press_key(
             &mut app,
             KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
         );
         let text = render_text(&mut app, 100, 32);
-        assert!(text.contains("tab_session"), "{text}");
         assert!(text.contains("auto_import_external"), "{text}");
         assert!(text.contains("jump_on_open"), "{text}");
+        assert!(!text.contains("tab_session"), "{text}");
 
         if let Some(Modal::Settings(state)) = &mut app.modal {
             state.focus = S_OPEN_MODE;
         }
-        // Enter opens the select box, Down picks "session", Enter applies.
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         press_key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
@@ -5446,24 +5366,18 @@ mod tests {
             Some(Modal::Settings(state)) => assert_eq!(state.open_mode, "session"),
             _ => panic!("settings modal missing"),
         }
-        let text = render_text(&mut app, 100, 32);
-        assert!(!text.contains("tab_session"), "{text}");
         press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         match &app.modal {
             Some(Modal::Settings(state)) => assert_eq!(state.focus, S_AUTO_IMPORT),
             _ => panic!("settings modal missing"),
         }
-
         if let Some(Modal::Settings(state)) = &mut app.modal {
-            state.tab_session = "other".into();
             state.focus = S_BTN_SAVE;
         }
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let saved = storage::load_settings_patch(&app.paths).unwrap();
         assert_eq!(saved.open_mode.as_deref(), Some("session"));
-        assert_eq!(saved.tab_session.as_deref(), Some("ssh"));
 
-        // Reset clears settings and returns to tab mode with defaults.
         press_key(
             &mut app,
             KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
@@ -5474,7 +5388,6 @@ mod tests {
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.modal.is_none());
         assert_eq!(app.settings.effective.open_mode, "tab");
-        assert_eq!(app.settings.effective.tab_session, "current");
         assert_eq!(app.settings.effective.panel_ratio, 0.30);
         let saved = storage::load_settings_patch(&app.paths).unwrap();
         assert_eq!(saved, SettingsPatch::default());
@@ -5840,38 +5753,6 @@ mod tests {
         }
         let text = render_text(&mut app, 80, 30);
         assert!(text.contains("[ 0.30▏ ]"), "{text}");
-    }
-
-    #[test]
-    fn tab_session_select_lists_existing_sessions() {
-        let (_dir, paths) = temp_paths();
-        let mut app = test_app(paths);
-        handle_button(&mut app, Btn::Settings);
-        if let Some(Modal::Settings(st)) = &mut app.modal {
-            st.open_mode = "tab".into();
-            st.tab_session = "local".into();
-            st.sessions = vec!["local".into(), "rex-ssh".into(), "work".into()];
-        }
-        let Some(Modal::Settings(state)) = app.modal.clone() else {
-            panic!("settings modal should be open");
-        };
-        let (opts, cur) = settings_select_options(&state, S_TAB_SESSION).expect("options");
-        let values: Vec<&str> = opts.iter().map(|(v, _)| v.as_str()).collect();
-        assert_eq!(values, vec!["current", "ssh", "local", "work"]);
-        assert_eq!(opts[cur].0, "local");
-        let text = render_text(&mut app, 100, 30);
-        assert!(text.contains("[ local ▾ ]"), "{text}");
-        app.select = Some(SelectState {
-            field: S_TAB_SESSION,
-            options: opts,
-            current: cur,
-            cursor: cur,
-        });
-        let modal = Modal::Settings(state);
-        let Some(Modal::Settings(st)) = apply_select_choice(&mut app, modal, 3) else {
-            panic!("settings modal should remain open");
-        };
-        assert_eq!(st.tab_session, "work");
     }
 
     #[test]

@@ -8,7 +8,6 @@
 --   panel_layout    "sidecar" | "overlay" (default "overlay")
 --   panel_ratio     sidecar width ratio when panel_layout = "sidecar" (default 0.30)
 --   open_mode       "tab" | "session" (default "tab")
---   tab_session     "current" | "ssh" | "<session label>" (default "current")
 --   auto_import_external  show unmanaged hosts from ~/.ssh/config (default false)
 --   jump_on_open    focus/switch to the opened tab or session (default true)
 --   language        "auto" | "zh-CN" | "en-US" (default "auto")
@@ -191,7 +190,6 @@ local function settings_file_patch()
     "panel_layout",
     "panel_ratio",
     "open_mode",
-    "tab_session",
     "auto_import_external",
     "jump_on_open",
     "language",
@@ -209,7 +207,6 @@ local function setup_patch(opts)
     "panel_layout",
     "panel_ratio",
     "open_mode",
-    "tab_session",
     "auto_import_external",
     "jump_on_open",
     "language",

@@ -95,8 +95,6 @@ pub struct SettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tab_session: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_import_external: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump_on_open: Option<bool>,
@@ -110,7 +108,6 @@ impl Default for SettingsPatch {
             panel_layout: None,
             panel_ratio: None,
             open_mode: None,
-            tab_session: None,
             auto_import_external: None,
             jump_on_open: None,
             language: None,
@@ -123,7 +120,6 @@ pub struct EffectiveSettings {
     pub panel_layout: String,
     pub panel_ratio: f64,
     pub open_mode: String,
-    pub tab_session: String,
     pub auto_import_external: bool,
     pub jump_on_open: bool,
     pub language: String,
@@ -135,7 +131,6 @@ impl Default for EffectiveSettings {
             panel_layout: "overlay".to_string(),
             panel_ratio: 0.30,
             open_mode: "tab".to_string(),
-            tab_session: "current".to_string(),
             auto_import_external: false,
             jump_on_open: true,
             language: "auto".to_string(),
@@ -168,13 +163,6 @@ impl EffectiveSettings {
                 return Err(t!("model.invalid_open_mode", value = v).to_string());
             }
             self.open_mode = v;
-        }
-        if let Some(v) = &patch.tab_session {
-            let v = v.trim().to_string();
-            if v.is_empty() || v.contains(char::is_whitespace) {
-                return Err(t!("model.invalid_tab_session").to_string());
-            }
-            self.tab_session = v;
         }
         if let Some(v) = patch.auto_import_external {
             self.auto_import_external = v;

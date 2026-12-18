@@ -561,9 +561,6 @@ pub fn save_settings(paths: &Paths, patch: &SettingsPatch) -> Result<(), String>
     if patch.open_mode.is_some() {
         merged.open_mode = patch.open_mode.clone();
     }
-    if patch.tab_session.is_some() {
-        merged.tab_session = patch.tab_session.clone();
-    }
     if patch.auto_import_external.is_some() {
         merged.auto_import_external = patch.auto_import_external;
     }

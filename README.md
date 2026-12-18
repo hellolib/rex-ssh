@@ -72,7 +72,6 @@ require("rex-ssh").setup{
   panel_layout = "overlay",   -- or "sidecar"
   panel_ratio = 0.30,         -- sidecar width ratio when panel_layout = "sidecar"
   open_mode = "tab",          -- or "session"
-  tab_session = "current",    -- "current", "ssh", or a session label
   auto_import_external = false, -- import unmanaged ~/.ssh/config hosts on open
   jump_on_open = true,        -- false: create in background, keep focus
   language = "auto",          -- "auto", "zh-CN", or "en-US"
@@ -126,8 +125,7 @@ double-click a host to connect; scroll lists. The `⌕` button opens search and 
 
 ### Open modes
 
-- `open_mode = "tab"`: open a new window/tab in `tab_session` (`current` by default;
-  `ssh` uses/creates a session labeled `rex-ssh`; other values are session labels)
+- `open_mode = "tab"`: open a new window/tab in the current session
 - `open_mode = "session"`: create a new session labeled `rex-ssh:<alias>` and try to switch
   to it
 
