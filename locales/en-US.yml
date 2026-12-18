@@ -263,6 +263,7 @@ panel:
     cancel: "Cancel"
     save_failed: "Failed to save host key: %{error}"
   modal:
+    error_title: "Error"
     delete_title: "Delete host"
     delete_message: "Delete managed host %{alias}?\nManaged ssh config, metadata, and keyring credentials will be removed; open sessions will not be force-closed."
     delete_cancel: "Cancel"

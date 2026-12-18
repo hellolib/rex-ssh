@@ -569,6 +569,11 @@ enum Modal {
         message: String,
         focus: usize,
     },
+    Error {
+        title: String,
+        message: String,
+        back: Option<Box<Modal>>,
+    },
     Settings(SettingsState),
     Help,
 }
@@ -582,6 +587,7 @@ impl Modal {
             Modal::DirtyConfirm { focus, .. } => *focus,
             Modal::HostKeyConfirm { focus, .. } => *focus,
             Modal::Message { focus, .. } => *focus,
+            Modal::Error { .. } => 0,
             Modal::Settings(s) => s.focus,
             Modal::Help => 0,
         }
@@ -1400,14 +1406,16 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
     let record = match form_to_record(app, &form) {
         Ok(r) => r,
         Err(e) => {
-            form.error = Some(e);
-            return Some(Modal::Form(form));
+            return Some(error_modal(error_title(), e, Some(Modal::Form(form))));
         }
     };
     let wants_secret = !form.password.is_empty() || !form.passphrase.is_empty();
     if wants_secret && !form.keyring_available {
-        form.error = Some(t!("panel.toast.keyring_unsupported").to_string());
-        return Some(Modal::Form(form));
+        return Some(error_modal(
+            error_title(),
+            t!("panel.toast.keyring_unsupported").to_string(),
+            Some(Modal::Form(form)),
+        ));
     }
     let is_create = form.existing_id.is_none();
     let saved = if is_create {
@@ -1425,8 +1433,11 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
             });
         }
         Err(e) => {
-            form.error = Some(e.to_string());
-            return Some(Modal::Form(form));
+            return Some(error_modal(
+                error_title(),
+                e.to_string(),
+                Some(Modal::Form(form)),
+            ));
         }
     };
     let host_id = saved.id.clone();
@@ -1454,11 +1465,11 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
     }
     app.refresh_data(Some(&host_id));
     if let Some(e) = secret_error {
-        return Some(Modal::Message {
-            title: t!("panel.toast.credentials_failed_title").to_string(),
-            message: e,
-            focus: 0,
-        });
+        return Some(error_modal(
+            t!("panel.toast.credentials_failed_title").to_string(),
+            e,
+            None,
+        ));
     }
     app.toast(
         ToastLevel::Ok,
@@ -1467,16 +1478,19 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
     None
 }
 
-fn start_test_connection(app: &mut App, form: &mut FormState) {
+fn start_test_connection(app: &mut App, form: &mut FormState) -> Option<Modal> {
     if app.test_rx.is_some() {
-        return;
+        return None;
     }
     form.error = None;
     let record = match form_to_record(app, form) {
         Ok(r) => r,
         Err(e) => {
-            form.error = Some(e);
-            return;
+            return Some(error_modal(
+                error_title(),
+                e,
+                Some(Modal::Form(form.clone())),
+            ));
         }
     };
     form.test_result = None;
@@ -1503,15 +1517,19 @@ fn start_test_connection(app: &mut App, form: &mut FormState) {
     });
     app.test_rx = Some(rx);
     form.testing = true;
+    None
 }
 
 fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
     let ratio: f64 = match state.panel_ratio.trim().parse() {
         Ok(r) => r,
         Err(_) => {
-            let mut s = state.clone();
-            s.error = Some(t!("panel.error.ratio_range", min = 0.05, max = 0.90).to_string());
-            return Some(Modal::Settings(s));
+            let msg = t!("panel.error.ratio_range", min = 0.05, max = 0.90).to_string();
+            return Some(error_modal(
+                error_title(),
+                msg,
+                Some(Modal::Settings(state.clone())),
+            ));
         }
     };
     let eff = &app.settings.effective;
@@ -1528,16 +1546,20 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         language: (state.language != eff.language).then(|| state.language.clone()),
     };
     if let Err(e) = service::save_settings(&app.paths, &patch) {
-        let mut s = state.clone();
-        s.error = Some(e);
-        return Some(Modal::Settings(s));
+        return Some(error_modal(
+            error_title(),
+            e,
+            Some(Modal::Settings(state.clone())),
+        ));
     }
     let old_layout = app.settings.effective.panel_layout.clone();
     let old_ratio = app.settings.effective.panel_ratio;
     if let Err(e) = app.refresh_settings() {
-        let mut s = state.clone();
-        s.error = Some(e);
-        return Some(Modal::Settings(s));
+        return Some(error_modal(
+            error_title(),
+            e,
+            Some(Modal::Settings(state.clone())),
+        ));
     }
     apply_panel_language(&app.settings.effective.language);
     if app.settings.effective.auto_import_external {
@@ -1556,11 +1578,11 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
                 app.quit = true;
                 None
             }
-            Err(e) => {
-                let mut s = state.clone();
-                s.error = Some(t!("panel.toast.layout_save_switch_failed", error = e).to_string());
-                Some(Modal::Settings(s))
-            }
+            Err(e) => Some(error_modal(
+                error_title(),
+                t!("panel.toast.layout_save_switch_failed", error = e).to_string(),
+                Some(Modal::Settings(state.clone())),
+            )),
         }
     } else {
         app.toast(ToastLevel::Ok, t!("panel.toast.settings_saved").to_string());
@@ -1570,16 +1592,20 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
 
 fn reset_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
     if let Err(e) = service::reset_settings(&app.paths) {
-        let mut s = state.clone();
-        s.error = Some(e);
-        return Some(Modal::Settings(s));
+        return Some(error_modal(
+            error_title(),
+            e,
+            Some(Modal::Settings(state.clone())),
+        ));
     }
     let old_layout = app.settings.effective.panel_layout.clone();
     let old_ratio = app.settings.effective.panel_ratio;
     if let Err(e) = app.refresh_settings() {
-        let mut s = state.clone();
-        s.error = Some(e);
-        return Some(Modal::Settings(s));
+        return Some(error_modal(
+            error_title(),
+            e,
+            Some(Modal::Settings(state.clone())),
+        ));
     }
     apply_panel_language(&app.settings.effective.language);
     app.manual_external_scan = false;
@@ -1597,11 +1623,11 @@ fn reset_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
                 app.quit = true;
                 None
             }
-            Err(e) => {
-                let mut s = state.clone();
-                s.error = Some(t!("panel.toast.layout_reset_switch_failed", error = e).to_string());
-                Some(Modal::Settings(s))
-            }
+            Err(e) => Some(error_modal(
+                error_title(),
+                t!("panel.toast.layout_reset_switch_failed", error = e).to_string(),
+                Some(Modal::Settings(state.clone())),
+            )),
         }
     } else {
         app.toast(ToastLevel::Ok, t!("panel.toast.settings_reset").to_string());
@@ -2859,6 +2885,9 @@ fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
         Modal::Message { title, message, .. } => {
             draw_message_modal(f, app, full_area, &title, &message)
         }
+        Modal::Error { title, message, .. } => {
+            draw_error_modal(f, app, full_area, &title, &message)
+        }
         Modal::DeleteConfirm { alias, focus, .. } => draw_confirm_modal(
             f,
             app,
@@ -2965,6 +2994,58 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
             false,
         )],
     );
+}
+
+fn draw_error_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, message: &str) {
+    let area = centered_rect(64, 40, full_area);
+    f.render_widget(Clear, area);
+    let (block, inner) = modal_block(title, area);
+    let block = block.border_style(theme::error());
+    f.render_widget(block, area);
+    if inner.height == 0 || inner.width == 0 {
+        return;
+    }
+    let msg_h = inner.height.saturating_sub(1);
+    if msg_h > 0 {
+        let lines: Vec<Line<'static>> = message
+            .lines()
+            .flat_map(|line| {
+                wrap_width(line, inner.width as usize)
+                    .into_iter()
+                    .map(|part| Line::from(Span::styled(part, theme::text())))
+            })
+            .collect();
+        f.render_widget(
+            Paragraph::new(Text::from(lines)),
+            Rect::new(inner.x, inner.y, inner.width, msg_h),
+        );
+    }
+    let y = inner.y + inner.height.saturating_sub(1);
+    draw_button_flow(
+        f,
+        app,
+        inner,
+        y,
+        inner.y + inner.height,
+        &[(
+            Btn::MessageOk,
+            t!("panel.modal.message_ok").to_string(),
+            true,
+            false,
+        )],
+    );
+}
+
+fn error_modal(title: impl Into<String>, message: impl Into<String>, back: Option<Modal>) -> Modal {
+    Modal::Error {
+        title: title.into(),
+        message: message.into(),
+        back: back.map(Box::new),
+    }
+}
+
+fn error_title() -> String {
+    t!("panel.modal.error_title").to_string()
 }
 
 fn help_body_text() -> String {
@@ -3604,7 +3685,9 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
         (KeyCode::Enter, _) => match form.focus {
             BTN_SAVE => return submit_form(app, form),
             BTN_TEST => {
-                start_test_connection(app, &mut form);
+                if let Some(err) = start_test_connection(app, &mut form) {
+                    return Some(err);
+                }
                 return Some(Modal::Form(form));
             }
             BTN_CANCEL => {
@@ -3863,7 +3946,9 @@ fn confirm_host_keys(
     match ssh::trust_host_keys(&app.paths, &prompt) {
         Ok(()) => {
             form.test_result = None;
-            start_test_connection(app, &mut form);
+            if let Some(err) = start_test_connection(app, &mut form) {
+                return Some(err);
+            }
             Some(Modal::Form(form))
         }
         Err(e) => {
@@ -3953,6 +4038,24 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
                 })
             }
         }
+        Modal::Error {
+            title,
+            message,
+            back,
+        } => {
+            if matches!(
+                key.code,
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Char('q')
+            ) {
+                back.map(|b| *b)
+            } else {
+                Some(Modal::Error {
+                    title,
+                    message,
+                    back,
+                })
+            }
+        }
         Modal::DeleteConfirm {
             host_id,
             alias,
@@ -4010,9 +4113,11 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
                 KeyCode::Enter => match focus {
                     0 | 1 => {
                         form.focus = F_ALIAS;
-                        form.error =
-                            Some(t!("panel.error.alias_conflict", alias = alias).to_string());
-                        Some(Modal::Form(form))
+                        Some(error_modal(
+                            error_title(),
+                            t!("panel.error.alias_conflict", alias = alias).to_string(),
+                            Some(Modal::Form(form)),
+                        ))
                     }
                     2 => {
                         let base = form.alias.trim().trim_end_matches('-').to_string();
@@ -4120,8 +4225,11 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
             }
             Btn::ConflictRename => {
                 form.focus = F_ALIAS;
-                form.error = Some(t!("panel.error.alias_conflict", alias = alias).to_string());
-                Some(Modal::Form(form))
+                Some(error_modal(
+                    error_title(),
+                    t!("panel.error.alias_conflict", alias = alias).to_string(),
+                    Some(Modal::Form(form)),
+                ))
             }
             Btn::ConflictCopy => {
                 let base = form.alias.trim().trim_end_matches('-').to_string();
@@ -4174,6 +4282,18 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
                 focus: 0,
             }),
         },
+        Modal::Error {
+            title,
+            message,
+            back,
+        } => match btn {
+            Btn::MessageOk => back.map(|b| *b),
+            _ => Some(Modal::Error {
+                title,
+                message,
+                back,
+            }),
+        },
         Modal::Help => match btn {
             Btn::HelpClose => None,
             _ => Some(Modal::Help),
@@ -4191,7 +4311,9 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
         Modal::Form(mut form) => match btn {
             Btn::FormSave => submit_form(app, form),
             Btn::FormTest => {
-                start_test_connection(app, &mut form);
+                if let Some(err) = start_test_connection(app, &mut form) {
+                    return Some(err);
+                }
                 Some(Modal::Form(form))
             }
             Btn::FormCancel => {
@@ -5857,5 +5979,41 @@ mod tests {
         app.selected = app.rows.iter().position(|r| r.alias == "prod").unwrap();
         app.copy_selected_row();
         assert!(app.rows.iter().any(|r| r.alias == "prod-copy-2"));
+    }
+
+    #[test]
+    fn form_errors_open_separate_popup_and_return() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        app.modal = Some(Modal::Form(FormState::new_blank(None, true)));
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = BTN_SAVE;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let (title, message) = match &app.modal {
+            Some(Modal::Error {
+                title,
+                message,
+                back,
+            }) => {
+                assert!(back.is_some(), "error popup should keep the form behind it");
+                (title.clone(), message.clone())
+            }
+            other => panic!("expected error popup, got {other:?}"),
+        };
+        let text = render_text(&mut app, 100, 30);
+        assert!(text.contains(&title), "{text}");
+        assert!(
+            text.contains(&message.chars().take(8).collect::<String>()),
+            "{text}"
+        );
+        // Enter closes the popup and restores the form.
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Form(_))));
+        // Esc from a reopened error popup also returns to the form.
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Error { .. })));
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Form(_))));
     }
 }

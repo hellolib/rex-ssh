@@ -263,6 +263,7 @@ panel:
     cancel: "取消"
     save_failed: "保存主机指纹失败：%{error}"
   modal:
+    error_title: "错误"
     delete_title: "删除主机"
     delete_message: "确定删除受管主机 %{alias} 吗？\n将同时移除受管 ssh 配置、metadata 和 keyring 凭据；已打开的会话不会被强制关闭。"
     delete_cancel: "取消"
