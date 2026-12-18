@@ -1,31 +1,26 @@
 # rex-ssh
 
-SSH connection manager plugin for [Rex](https://superlogical.com/rex/). It provides a
-terminal UI panel inside Rex to manage SSH hosts, organize them with groups,
-and open connections as tabs or sessions.
+SSH connection manager plugin for [Rex](https://superlogical.com/rex/). It adds a
+terminal UI panel for managing SSH hosts, with a generated OpenSSH config fragment,
+keyring-backed credentials and one-key connect.
 
 ## Features
 
-- Host list with group and source filters, and search
-- Clean host rows that show the alias plus a hollow host dot (`○`)
-  and reveal Edit/Delete or Copy actions on the selected or hovered row
-  across alias, hostname, user and notes
-- Managed SSH hosts stored in `hosts.json` with a generated OpenSSH config fragment
-  (`~/.local/share/rex-ssh/ssh_config`) included from `~/.ssh/config`
-- Imports / read-only view of existing hosts from `~/.ssh/config` (including `Include` files)
-  with "copy to managed" support
-- Create/edit/delete hosts with validation; optional group and notes
-- System keyring integration for saved passwords and key passphrases (Secret Service on Linux,
-  Keychain on macOS), with `rex-ssh askpass` helper
-- Test Connection uses the unsaved form values with `ssh -o ...` and never modifies `known_hosts`
-- Sidecar (split) and overlay (floating) panel layouts, switchable from the panel or settings
-- Mouse and keyboard operation
+- Host list with search, group filter and source filter; mouse and keyboard
+- Managed hosts stored in `hosts.json`, exported to an `Include`d ssh_config fragment
+- Import / read-only view of existing `~/.ssh/config` hosts (including `Include` files)
+- Create, edit, copy and delete hosts with validation; optional group and notes
+- Password / passphrase storage in the system keyring (Linux Secret Service) with
+  `rex-ssh askpass`; works without saved credentials
+- Test Connection uses unsaved form values and never modifies `known_hosts`
+- Sidecar (split) or overlay (floating) layout, switchable with `l` or in Settings
+- Bilingual UI (`en-US` / `zh-CN`), error dialogs and responsive layout
 
 ## Requirements
 
-- Rex server with a local Unix endpoint (Linux/macOS)
-- `ssh` (OpenSSH)
-- A secret service for saving passwords (optional; hosts work without saved credentials)
+- Rex server with a local Unix endpoint (Linux; macOS as client works, keyring is
+  currently Linux-only)
+- OpenSSH (`ssh`)
 - Rust toolchain only when building from source
 
 ## Install
@@ -36,139 +31,95 @@ From a checkout:
 ./install.sh --from-source
 ```
 
-Or download a prebuilt binary from GitHub Releases:
+Or fetch a prebuilt release (if assets are published):
 
 ```sh
 ./install.sh
 ```
 
-Or pipe the script:
+The installer copies the Lua plugin to `~/.config/rex/rex-ssh/`, installs
+`~/.local/bin/rex-ssh` (+ `rex-ssh-askpass` symlink), runs `rex-ssh init` to create
+the data directory, managed ssh_config fragment, managed `Include` in `~/.ssh/config`
+and `require("rex-ssh").setup{}` block in `~/.config/rex/init.lua`, then reloads Rex.
+All steps are user-level and idempotent; modified configs are backed up under
+`~/.local/share/rex-ssh/backups/` (up to 5 per file).
 
-```sh
-curl -fsSL https://github.com/hellolib/rex-ssh/releases/latest/download/install.sh | bash
-```
+## Configuration
 
-The installer:
-
-1. Installs the plugin Lua files into `~/.config/rex/rex-ssh/`
-2. Installs `rex-ssh` and a `rex-ssh-askpass` symlink into `~/.local/bin/`
-3. Runs `rex-ssh init`, which creates the data directory, managed SSH fragment,
-   adds the managed `Include` to the top of `~/.ssh/config`, and adds the managed
-   `require("rex-ssh").setup{}` block to `~/.config/rex/init.lua`
-4. Reloads the running Rex config when available
-
-All changes are user-level and idempotent. Backups of modified config files are kept in
-`~/.local/share/rex-ssh/backups/` (up to 5 per file). The installer does not modify an
-existing `ssh.lua` or its shortcuts.
-
-### Configuration
-
-Default shortcut is `ctrl+alt+s` (toggle panel). Optional overrides in
-`~/.config/rex/init.lua`:
+Default shortcut is `ctrl+alt+s` (toggle panel). Overrides in `~/.config/rex/init.lua`:
 
 ```lua
 require("rex-ssh").setup{
   key = "ctrl+alt+s",
-  panel_layout = "overlay",   -- or "sidecar"
-  panel_ratio = 0.30,         -- sidecar width ratio when panel_layout = "sidecar"
-  open_mode = "tab",          -- or "session"
+  panel_layout = "overlay",     -- or "sidecar"
+  panel_ratio = 0.30,           -- sidecar width ratio
+  open_mode = "tab",            -- or "session"
   auto_import_external = false, -- import unmanaged ~/.ssh/config hosts on open
-  jump_on_open = true,        -- false: create in background, keep focus
-  language = "auto",          -- "auto", "zh-CN", or "en-US"
-  -- bin = "/custom/path/rex-ssh",
+  jump_on_open = true,          -- false: keep focus on background connect
+  language = "auto",            -- "auto", "zh-CN", or "en-US"
 }
 ```
 
-Settings can also be changed from the panel Settings dialog; values are stored in
-`~/.local/share/rex-ssh/settings.json` and take precedence over `setup{}`.
-Priority: defaults < `setup{...}` < `settings.json`.
+Settings changed in the panel are written to `~/.local/share/rex-ssh/settings.json`
+and override `setup{}` (priority: defaults < `setup{}` < `settings.json`).
 
 Environment overrides: `REX_CONFIG`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
 `REX_SSH_CODE_DIR`, `REX_SSH_DATA_DIR`, `REX_SSH_SSH_DIR`, `REX_SSH_SSH_CONFIG`,
-`REX_SSH_INIT_LUA`, `REX_SSH_BIN`, `REX_SSH_ASKPASS`, `REX_SSH_BIN_SRC`,
-`REX_SSH_REPO`, `REX_SSH_VERSION`, `REX_SSH_FROM_SOURCE`, `REX_SSH_NO_RELOAD`,
-`REX_SSH_LANG`.
+`REX_SSH_INIT_LUA`, `REX_SSH_BIN`, `REX_SSH_ASKPASS`, `REX_SSH_LANG`.
 
-With `language = "auto"` (the default), the locale is chosen from `REX_SSH_LANG`, then
-`LC_ALL`, `LC_MESSAGES`, or `LANG`. `zh_CN*` / `zh-CN*` (and other Chinese variants) use
-`zh-CN`; other values fall back to `en-US`. Setting `language` to `zh-CN` or `en-US` in
-Settings (or `setup{}`) pins the locale. The panel and CLI messages follow the selected
-locale.
+Language: `auto` resolves from `REX_SSH_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG`
+(`zh*` → `zh-CN`, others → `en-US`); explicit values pin the locale.
 
 ## Usage
 
-Open the panel with `ctrl+alt+s` (or run the `rex_ssh_open` action).
-
-### Shortcuts
+Open the panel with `ctrl+alt+s` or the `rex_ssh_open` action. Header buttons:
+New, Search, Layout, Settings, Help (`ⓘ`).
 
 | Key | Action |
 | --- | --- |
 | `j` / `k` / arrows | Move selection |
-| `Enter` | Connect selected host (always opens a new tab/session) |
-| `/` | Open search (`Enter` keeps the query filter, `Esc` clears it) |
-| `i` | Scan and import unmanaged `~/.ssh/config` hosts as managed |
-| `n` | New host |
-| `e` | Edit selected managed host |
-| `d` | Delete selected managed host |
-| `c` | Import selected leftover external host as managed |
-| `g` | Cycle group filter |
-| `x` | Cycle source filter |
-| `s` | Settings |
-| `l` | Switch panel layout (overlay / sidecar) |
-| `?` | Help |
-| `Esc` | Clear search/filters, or close dialog/panel when nothing is active |
+| `Enter` | Connect selected host |
+| `/` | Search (`Enter` keeps filter, `Esc` clears) |
+| `n` / `e` / `d` | New / Edit / Delete managed host |
+| `i` / `c` | Scan `~/.ssh/config` hosts / import selected external host |
+| `g` / `x` | Cycle group / source filter |
+| `s` / `l` / `?` | Settings / toggle layout / help |
+| `Esc` | Clear search/filters, close dialog or panel |
 | `q` / `Ctrl-C` | Close panel |
-| `Ctrl-S` / `Ctrl-C` in forms | Save / cancel (Ctrl-C asks before discarding unsaved changes) |
+| `Ctrl-S` / `Ctrl-C` in forms | Save / cancel |
 
-Mouse: click a host to select it; click its row-tail actions to edit, delete, or copy;
-double-click a host to connect; scroll lists. The `⌕` button opens search and `×` clears it.
+Mouse: click to select, double-click to connect, click row-tail icons to edit / copy /
+delete (wide rows also show captions), click buttons and select boxes, scroll to move.
+Version is shown at the bottom-right of the panel; field explanations live in
+Settings (`ⓘ`).
 
 ### Open modes
 
 - `open_mode = "tab"`: open a new window/tab in the current session
-- `open_mode = "session"`: create a new session labeled `rex-ssh:<alias>` and try to switch
-  to it
+- `open_mode = "session"`: create a `rex-ssh:<alias>` session and try to switch to it
 
-Enter never reuses an existing connection. With `jump_on_open = true` (default), the
-new tab/session is focused (switching sessions still needs Remote Control). With
-`jump_on_open = false`, the connection is created in the background without focusing
-or switching. Auto-import of unmanaged `~/.ssh/config` hosts is off by default; press `i` to scan
-and import them as managed hosts, or enable `auto_import_external` in Settings to
-import automatically when the panel opens.
-
-### Remote Control note
-
-Opening a connection in the same session uses server-side `rex.session.*` operations and
-works without Remote Control. Creating/switching to another session uses the client
-`session.select` action, which requires Remote Control to be enabled in Rex Rune
-(Settings → Remote Hosts). If it is disabled, the connection is still created in the target
-session and the panel shows a warning explaining how to switch manually or enable it.
+`jump_on_open = true` (default) focuses the new tab/session; `false` keeps focus.
+Switching sessions requires Remote Control enabled in Rex Rune (Settings → Remote
+Hosts); without it the target is still created and a warning explains how to switch.
 
 ## Files
 
-Code directory (`~/.config/rex/rex-ssh/`):
+- `~/.config/rex/rex-ssh/`: Lua plugin entry (`init.lua`, `bridge.lua`)
+- `~/.local/share/rex-ssh/hosts.json`: managed host metadata and credential flags
+- `~/.local/share/rex-ssh/ssh_config`: generated OpenSSH fragment
+- `~/.local/share/rex-ssh/settings.json`: UI settings overrides
+- `~/.local/share/rex-ssh/backups/`: config backups
 
-- `init.lua` / `bridge.lua`: Lua plugin entry and detached bridge
-
-Data directory (`~/.local/share/rex-ssh/`):
-
-- `hosts.json`: managed host metadata and credential flags
-- `ssh_config`: generated OpenSSH fragment (single source of truth is `hosts.json`)
-- `settings.json`: UI settings overrides
-- `backups/`: timestamped config backups
-
-The plugin inserts a marked `Include` at the top of `~/.ssh/config` and copies
-`hosts.json` into `ssh_config`; it never edits hosts in other config files.
-If the Include is missing or inactive (moved after a `Host`/`Match` block), the panel
-shows a warning and managed connections are disabled.
+The plugin manages only its own fragment and `Include`; other config files are never
+edited. If the `Include` is missing/inactive the panel warns and disables managed
+connections.
 
 ## Security
 
-- Passwords/passphrases are stored only in the system keyring, never in JSON or logs
-- Askpass only answers prompts matching the target host/credential; unknown prompts
-  fall back to an interactive `/dev/tty` prompt when available
+- Secrets are stored only in the system keyring, never in JSON or logs
+- Askpass answers only prompts matching the target host/credential; others fall back
+  to `/dev/tty`
 - Test Connection uses `StrictHostKeyChecking=yes` and an explicit `UserKnownHostsFile`
-  (`~/.ssh/known_hosts`) so unknown host keys are rejected and `known_hosts` is never modified
 
 ## Development
 
@@ -178,38 +129,13 @@ cargo test
 cargo build --release
 ```
 
-The panel unit tests use an in-process mock bridge socket defined in `src/panel.rs`.
-Lua integration can be tested against an isolated Rex server:
-
-```sh
-export HOME=/tmp/rex-ssh-test-home
-export XDG_CONFIG_HOME=/tmp/rex-ssh-test-home/.config
-export XDG_DATA_HOME=/tmp/rex-ssh-test-home/.local/share
-export REX_SSH_NO_RELOAD=1
-./install.sh --from-source
-rex server run --listen unix:///tmp/rex-ssh-test.sock \
-  --state-dir /tmp/rex-ssh-test-state \
-  --config /tmp/rex-ssh-test-home/.config/rex/init.lua
-```
-
-Project design and research notes live in the parent directory:
-`DESIGN.md`, `TODO.md`, and `prototype.html`.
+For an isolated Rex integration test, set `HOME`/`XDG_*` to a temp dir and run
+`./install.sh --from-source`, then `rex server run --listen unix:///tmp/rex-ssh-test.sock`
+with the temp config. Version is defined in `Cargo.toml` (currently `v0.1.0`, tagged).
 
 ## Uninstall
 
 ```sh
-./uninstall.sh
+./uninstall.sh           # keep data and keyring credentials
+./uninstall.sh --purge   # also remove data, backups and keyring entries
 ```
-
-Removes the managed load block from `init.lua`, the managed `Include` from
-`~/.ssh/config`, plugin code and binaries. Keeps `~/.local/share/rex-ssh/` and
-keyring credentials, printing the preserved path.
-
-To remove data and credentials as well:
-
-```sh
-./uninstall.sh --purge
-```
-
-`--purge` first removes keyring entries using the installed binary (or a
-`secret-tool` fallback), then removes the data directory, backups, code and binaries.
