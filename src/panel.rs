@@ -1267,10 +1267,21 @@ fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
         .as_deref()
         .and_then(|id| app.hosts_map.get(id))
         .cloned();
+    let hostname = form.hostname.trim().to_string();
+    let alias_raw = form.alias.trim();
+    // Alias is optional: fall back to the hostname when left empty.
+    if alias_raw.is_empty() {
+        validation::validate_hostname(&hostname)?;
+    }
+    let alias = if alias_raw.is_empty() {
+        hostname.clone()
+    } else {
+        alias_raw.to_string()
+    };
     let mut record = HostRecord {
         id: form.existing_id.clone().unwrap_or_default(),
-        alias: form.alias.trim().to_string(),
-        hostname: form.hostname.trim().to_string(),
+        alias,
+        hostname,
         user: Some(form.user.trim().to_string()).filter(|s| !s.is_empty()),
         port,
         identity_file: Some(form.identity_file.trim().to_string()).filter(|s| !s.is_empty()),
@@ -3077,7 +3088,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         let row_no = lines.len() as u16;
         visible_rows.push((idx, row_no));
         let focused = form.focus == idx;
-        let required = matches!(idx, F_ALIAS | F_HOSTNAME);
+        let required = idx == F_HOSTNAME;
         let mut spans: Vec<Span<'static>> = Vec::new();
         spans.push(Span::styled(
             if focused {
@@ -5851,5 +5862,23 @@ mod tests {
         assert_eq!(form.focus, F_GROUP);
         cycle_form_focus(&mut form, -1);
         assert_eq!(form.focus, F_IDENTITY);
+    }
+
+    #[test]
+    fn alias_optional_falls_back_to_hostname() {
+        let (_dir, paths) = temp_paths();
+        let app = test_app(paths);
+        let mut form = FormState::new_blank(None, true);
+        form.hostname = "10.0.0.9".into();
+        let record = form_to_record(&app, &form).expect("alias falls back to hostname");
+        assert_eq!(record.alias, "10.0.0.9");
+        assert_eq!(record.hostname, "10.0.0.9");
+        let empty = FormState::new_blank(None, true);
+        let err = form_to_record(&app, &empty).unwrap_err();
+        let lower = err.to_lowercase();
+        assert!(
+            lower.contains("hostname") || err.contains("主机名"),
+            "empty hostname error: {err}"
+        );
     }
 }
