@@ -11,7 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 fn usage() -> String {
-    t!("cli.usage").to_string()
+    t!("cli.usage", version = env!("CARGO_PKG_VERSION")).to_string()
 }
 
 fn probe_bridge(socket: &str) -> i32 {
@@ -222,7 +222,7 @@ fn main() {
             0
         }
         "version" | "-V" | "--version" => {
-            println!("{}", t!("app.version"));
+            println!("{}", t!("app.version", version = env!("CARGO_PKG_VERSION")));
             0
         }
         "" => {

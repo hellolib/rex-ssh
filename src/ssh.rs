@@ -821,22 +821,26 @@ mod tests {
 
     #[test]
     fn error_classification() {
-        rust_i18n::set_locale(crate::i18n::ZH_CN);
-        assert!(classify_ssh_error("Host key verification failed.", false)
-            .0
-            .contains("指纹"));
-        assert!(
-            classify_ssh_error("ssh: connect to host x port 22: Connection refused", false)
-                .0
-                .contains("拒绝")
+        assert_eq!(
+            classify_ssh_error("Host key verification failed.", false).0,
+            t!("ssh.host_key_unconfirmed").to_string()
         );
-        assert!(classify_ssh_error("Could not resolve hostname nope", false)
-            .0
-            .contains("解析"));
-        assert!(classify_ssh_error("Permission denied (publickey)", false)
-            .0
-            .contains("认证"));
-        assert!(classify_ssh_error("", true).0.contains("超时"));
+        assert_eq!(
+            classify_ssh_error("ssh: connect to host x port 22: Connection refused", false).0,
+            t!("ssh.connection_refused").to_string()
+        );
+        assert_eq!(
+            classify_ssh_error("Could not resolve hostname nope", false).0,
+            t!("ssh.resolve_failed").to_string()
+        );
+        assert_eq!(
+            classify_ssh_error("Permission denied (publickey)", false).0,
+            t!("ssh.permission_denied").to_string()
+        );
+        assert_eq!(
+            classify_ssh_error("", true).0,
+            t!("ssh.connection_timeout_summary").to_string()
+        );
     }
 
     #[test]

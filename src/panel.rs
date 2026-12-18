@@ -2315,6 +2315,8 @@ fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let base_hint = t!("panel.main.bottom_hint").to_string();
     let help_w = (UnicodeWidthStr::width(icons::HELP) as u16).saturating_add(2);
+    let version_text = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let version_w = UnicodeWidthStr::width(version_text.as_str()) as u16;
     let compact_header = app.search_mode || area.width < HEADER_LABEL_MIN_WIDTH;
     let help_hovered = area.width >= help_w
         && app.mouse_pos.is_some_and(|(c, r)| {
@@ -2329,13 +2331,25 @@ fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
         base_hint
     };
     if area.width >= help_w {
-        let hint_w = area.width.saturating_sub(help_w);
+        let version_reserve = if area.width >= help_w + version_w + 1 {
+            version_w + 1
+        } else {
+            0
+        };
+        let hint_w = area.width.saturating_sub(help_w + version_reserve);
         let shown = truncate_width(&hint, hint_w as usize);
         f.render_widget(
             Paragraph::new(shown).style(theme::muted()),
             Rect::new(area.x, area.y, hint_w, 1),
         );
-        let help_rect = Rect::new(area.x + hint_w, area.y, help_w, 1);
+        if version_reserve > 0 {
+            // Small gray version label sitting just left of the help icon.
+            f.render_widget(
+                Paragraph::new(version_text).style(theme::muted()),
+                Rect::new(area.x + hint_w, area.y, version_w, 1),
+            );
+        }
+        let help_rect = Rect::new(area.x + hint_w + version_reserve, area.y, help_w, 1);
         f.render_widget(
             Paragraph::new(format!(" {} ", icons::HELP)).style(theme::accent()),
             help_rect,
@@ -5979,6 +5993,27 @@ mod tests {
         assert!(
             !narrow.contains(&hint),
             "narrow form should hide hint: {narrow}"
+        );
+    }
+
+    #[test]
+    fn bottom_bar_shows_version_left_of_help() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        let version = format!("v{}", env!("CARGO_PKG_VERSION"));
+        let text = render_text(&mut app, 100, 24);
+        let line = text
+            .lines()
+            .find(|line| line.contains(&version) && line.contains(icons::HELP))
+            .unwrap_or_else(|| panic!("bottom bar should show version and help: {text}"));
+        assert!(
+            line.find(&version).unwrap() < line.find(icons::HELP).unwrap(),
+            "version sits left of the help icon: {line}"
+        );
+        let narrow = render_text(&mut app, 8, 8);
+        assert!(
+            !narrow.contains(&version),
+            "narrow panel hides version: {narrow}"
         );
     }
 }

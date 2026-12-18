@@ -1,7 +1,7 @@
 app:
-  version: "rex-ssh 0.1.0"
+  version: "rex-ssh %{version}"
 cli:
-  usage: "rex-ssh 0.1.0 - SSH connection manager plugin for Rex\n\nUSAGE:\n  rex-ssh panel --socket <path> [--label rex-ssh]\n  rex-ssh init\n  rex-ssh uninit [--purge]\n  rex-ssh cleanup-keyring [--purge]\n  rex-ssh askpass <prompt>\n  rex-ssh bridge-helper <socket>\n  rex-ssh probe-bridge <socket>\n  rex-ssh test-connection <alias>\n  rex-ssh version\n"
+  usage: "rex-ssh %{version} - SSH connection manager plugin for Rex\n\nUSAGE:\n  rex-ssh panel --socket <path> [--label rex-ssh]\n  rex-ssh init\n  rex-ssh uninit [--purge]\n  rex-ssh cleanup-keyring [--purge]\n  rex-ssh askpass <prompt>\n  rex-ssh bridge-helper <socket>\n  rex-ssh probe-bridge <socket>\n  rex-ssh test-connection <alias>\n  rex-ssh version\n"
   unknown_command: "unknown command: %{command}\n\n%{usage}"
   probe_connect_failed: "connect failed: %{error}"
   probe_write_failed: "write failed: %{error}"
