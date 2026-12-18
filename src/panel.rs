@@ -3275,8 +3275,32 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             F_EXTRA => form.extra_options.clone(),
             _ => form.text(idx).to_string(),
         };
-        let box_spans = input_spans(&content, value_w, focused, app.search_cursor_visible);
+        // Extra ssh options shows a trailing usage hint on wide dialogs.
+        let show_hint = idx == F_EXTRA && inner.width >= HEADER_LABEL_MIN_WIDTH;
+        let hint = if show_hint {
+            Some(t!("panel.form.extra_options_hint").to_string())
+        } else {
+            None
+        };
+        let hint_w = hint
+            .as_ref()
+            .map(|h| UnicodeWidthStr::width(h.as_str()) + 2)
+            .unwrap_or(0);
+        let box_w = if show_hint {
+            value_w.saturating_sub(hint_w).max(8)
+        } else {
+            value_w
+        };
+        let box_spans = input_spans(&content, box_w, focused, app.search_cursor_visible);
+        let used = spans_width(&spans) + spans_width(&box_spans);
         spans.extend(box_spans);
+        if let Some(hint) = hint {
+            let avail = (inner.width as usize).saturating_sub(used);
+            if avail >= hint_w {
+                spans.push(Span::styled("  ".to_string(), theme::text()));
+                spans.push(Span::styled(hint, theme::muted()));
+            }
+        }
         lines.push(Line::from(spans));
     }
 
@@ -6062,5 +6086,20 @@ mod tests {
         assert!(matches!(app.modal, Some(Modal::Error { .. })));
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(matches!(app.modal, Some(Modal::Form(_))));
+    }
+
+    #[test]
+    fn extra_options_hint_is_responsive() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        app.modal = Some(Modal::Form(FormState::new_blank(None, true)));
+        let hint = t!("panel.form.extra_options_hint").to_string();
+        let wide = render_text(&mut app, 100, 30);
+        assert!(wide.contains(&hint), "wide form should show hint: {wide}");
+        let narrow = render_text(&mut app, 60, 30);
+        assert!(
+            !narrow.contains(&hint),
+            "narrow form should hide hint: {narrow}"
+        );
     }
 }

@@ -165,6 +165,7 @@ panel:
     group: "分组"
     notes: "备注"
     extra_options: "额外ssh选项"
+    extra_options_hint: "(多参数使用;隔开)"
     password: "登录密码"
     passphrase: "私钥口令"
     clear_password: "清除已保存密码"
