@@ -31,21 +31,11 @@ From a checkout:
 ./install.sh --from-source
 ```
 
-Or from GitHub with `curl` (no clone needed):
+From GitHub:
 
 ```sh
-# Build and install from source (needs git + Rust toolchain)
-curl -fsSL https://raw.githubusercontent.com/hellolib/rex-ssh/v0.1.0/install.sh \
-  | bash -s -- --from-source
-
-# Prebuilt release binary (used once release assets are published)
 curl -fsSL https://github.com/hellolib/rex-ssh/releases/latest/download/install.sh | bash
 ```
-
-The script clones the repo into `~/.config/rex/rex-ssh/` on first run and installs
-`~/.local/bin/rex-ssh`. Re-run the same command to update (use `main` instead of the tag
-path to track the latest branch). Inspect the script first if you prefer:
-`curl -fsSLO <url> && less install.sh && bash install.sh --from-source`.
 
 The installer copies the Lua plugin to `~/.config/rex/rex-ssh/`, installs
 `~/.local/bin/rex-ssh` (+ `rex-ssh-askpass` symlink), runs `rex-ssh init` to create
