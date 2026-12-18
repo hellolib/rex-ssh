@@ -3121,11 +3121,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
                 };
                 suffix =
                     Some(t!("panel.form.saved_with_value", saved = saved, typed = "").to_string());
-                if form.password.is_empty() {
-                    "—".to_string()
-                } else {
-                    "*".repeat(form.password.chars().count())
-                }
+                "*".repeat(form.password.chars().count())
             }
             F_PASSPHRASE => {
                 let saved = if form.credentials_initial.passphrase_saved {
@@ -3135,27 +3131,10 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
                 };
                 suffix =
                     Some(t!("panel.form.saved_with_value", saved = saved, typed = "").to_string());
-                if form.passphrase.is_empty() {
-                    "—".to_string()
-                } else {
-                    "*".repeat(form.passphrase.chars().count())
-                }
+                "*".repeat(form.passphrase.chars().count())
             }
-            F_EXTRA => {
-                if form.extra_options.is_empty() {
-                    "—".to_string()
-                } else {
-                    form.extra_options.clone()
-                }
-            }
-            _ => {
-                let t = form.text(idx);
-                if t.is_empty() {
-                    "—".to_string()
-                } else {
-                    t.to_string()
-                }
-            }
+            F_EXTRA => form.extra_options.clone(),
+            _ => form.text(idx).to_string(),
         };
         let mut box_w = value_w;
         if let Some(suf) = &suffix {
