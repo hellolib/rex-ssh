@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 static STOP_FLAG: AtomicBool = AtomicBool::new(false);
 
@@ -1613,6 +1613,88 @@ fn pad_display(s: &str, width: usize) -> String {
     out
 }
 
+fn wrap_width(text: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return vec![String::new()];
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut cur_w = 0usize;
+    let mut last_space: Option<usize> = None;
+    for ch in text.chars() {
+        let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if cur_w + cw > width && !current.is_empty() {
+            if let Some(pos) = last_space {
+                let rest = current[pos..].trim_start().to_string();
+                current.truncate(pos);
+                lines.push(current.trim_end().to_string());
+                current = rest;
+                cur_w = UnicodeWidthStr::width(current.as_str());
+                last_space = None;
+            } else {
+                lines.push(std::mem::take(&mut current));
+                cur_w = 0;
+                last_space = None;
+            }
+        }
+        current.push(ch);
+        cur_w += cw;
+        if ch == ' ' {
+            last_space = Some(current.len());
+        }
+    }
+    if !current.trim_end().is_empty() || lines.is_empty() {
+        lines.push(current.trim_end().to_string());
+    }
+    lines
+}
+
+/// Spans for an input box: `[ value▏ ]`, truncated to fit `max_w` columns.
+fn input_spans(
+    text: &str,
+    max_w: usize,
+    focused: bool,
+    cursor_visible: bool,
+) -> Vec<Span<'static>> {
+    let show_cursor = focused && cursor_visible && max_w > 4;
+    let text_max = max_w.saturating_sub(4 + usize::from(show_cursor));
+    let shown = truncate_width(text, text_max);
+    let mut spans = vec![Span::styled("[ ", theme::border())];
+    spans.push(Span::styled(
+        shown,
+        if focused {
+            theme::form_focus()
+        } else {
+            theme::text()
+        },
+    ));
+    if show_cursor {
+        spans.push(Span::styled("▏", theme::accent()));
+    }
+    spans.push(Span::styled(" ]", theme::border()));
+    spans
+}
+
+fn spans_width(spans: &[Span<'_>]) -> usize {
+    spans
+        .iter()
+        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
+        .sum()
+}
+
+fn modal_input_focused(app: &App) -> bool {
+    if app.select.is_some() {
+        return false;
+    }
+    match &app.modal {
+        Some(Modal::Settings(state)) => matches!(state.focus, S_RATIO | S_TAB_SESSION),
+        Some(Modal::Form(form)) => {
+            form.focus < FIELD_COUNT && !matches!(form.focus, F_CLEAR_PWD | F_CLEAR_PASS)
+        }
+        _ => false,
+    }
+}
+
 fn truncate_multiline(s: &str, width: usize) -> String {
     s.lines()
         .map(|line| truncate_width(line, width))
@@ -1842,129 +1924,132 @@ fn row_line(
     (Line::from(spans), action_hits)
 }
 
-fn detail_lines(app: &App, row: &RowItem) -> Vec<Line<'static>> {
-    let label_style = theme::accent();
-    let title_style = theme::title();
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    lines.push(Line::from(vec![
-        Span::styled(format!("{} ", icons::HOST), theme::text()),
-        Span::styled(row.alias.clone(), title_style),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(format!("{}: ", t!("panel.detail.source")), label_style),
-        Span::raw(if row.managed {
+fn detail_lines(app: &App, row: &RowItem, width: usize) -> Vec<Line<'static>> {
+    let mut fields: Vec<(String, String)> = Vec::new();
+    fields.push((
+        t!("panel.detail.source").to_string(),
+        if row.managed {
             t!("panel.detail.managed").to_string()
         } else {
             t!("panel.detail.external_readonly").to_string()
-        }),
-    ]));
+        },
+    ));
     if !row.managed {
-        lines.push(Line::from(vec![
-            Span::styled(format!("{}: ", t!("panel.detail.config_file")), label_style),
-            Span::raw(row.source_label.clone()),
-        ]));
+        fields.push((
+            t!("panel.detail.config_file").to_string(),
+            row.source_label.clone(),
+        ));
     }
-    lines.push(Line::from(vec![
-        Span::styled(format!("{}: ", t!("panel.detail.target")), label_style),
-        Span::raw(row.target.clone()),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(format!("{}: ", t!("panel.detail.hostname")), label_style),
-        Span::raw(row.hostname.clone()),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(format!("{}: ", t!("panel.detail.user")), label_style),
-        Span::raw(
-            row.user
-                .clone()
-                .unwrap_or_else(|| t!("panel.detail.default_user").to_string()),
-        ),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(format!("{}: ", t!("panel.detail.port")), label_style),
-        Span::raw(
-            row.port
-                .map(|p| p.to_string())
-                .unwrap_or_else(|| "22".into()),
-        ),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(format!("{}: ", t!("panel.detail.group")), label_style),
-        Span::raw(
-            row.group
-                .clone()
-                .unwrap_or_else(|| t!("panel.detail.ungrouped").to_string()),
-        ),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(format!("{}: ", t!("panel.detail.tags")), label_style),
-        Span::raw(if row.tags.is_empty() {
+    fields.push((t!("panel.detail.target").to_string(), row.target.clone()));
+    fields.push((
+        t!("panel.detail.hostname").to_string(),
+        row.hostname.clone(),
+    ));
+    fields.push((
+        t!("panel.detail.user").to_string(),
+        row.user
+            .clone()
+            .unwrap_or_else(|| t!("panel.detail.default_user").to_string()),
+    ));
+    fields.push((
+        t!("panel.detail.port").to_string(),
+        row.port
+            .map(|p| p.to_string())
+            .unwrap_or_else(|| "22".into()),
+    ));
+    fields.push((
+        t!("panel.detail.group").to_string(),
+        row.group
+            .clone()
+            .unwrap_or_else(|| t!("panel.detail.ungrouped").to_string()),
+    ));
+    fields.push((
+        t!("panel.detail.tags").to_string(),
+        if row.tags.is_empty() {
             "—".to_string()
         } else {
             row.tags.join(", ")
-        }),
-    ]));
+        },
+    ));
     if row.managed {
         if let Some(h) = app.hosts_map.get(&row.id) {
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!("{}: ", t!("panel.detail.identity_file")),
-                    label_style,
-                ),
-                Span::raw(h.identity_file.clone().unwrap_or_else(|| "—".into())),
-            ]));
-            lines.push(Line::from(vec![
-                Span::styled(format!("{}: ", t!("panel.detail.proxy_jump")), label_style),
-                Span::raw(h.proxy_jump.clone().unwrap_or_else(|| "—".into())),
-            ]));
+            fields.push((
+                t!("panel.detail.identity_file").to_string(),
+                h.identity_file.clone().unwrap_or_else(|| "—".into()),
+            ));
+            fields.push((
+                t!("panel.detail.proxy_jump").to_string(),
+                h.proxy_jump.clone().unwrap_or_else(|| "—".into()),
+            ));
             if !h.extra_options.is_empty() {
-                lines.push(Line::from(vec![
-                    Span::styled(
-                        format!("{}: ", t!("panel.detail.extra_options")),
-                        label_style,
-                    ),
-                    Span::raw(h.extra_options.join("; ")),
-                ]));
+                fields.push((
+                    t!("panel.detail.extra_options").to_string(),
+                    h.extra_options.join("; "),
+                ));
             }
             if !h.notes.is_empty() {
-                lines.push(Line::from(vec![
-                    Span::styled(format!("{}: ", t!("panel.detail.notes")), label_style),
-                    Span::raw(h.notes.clone()),
-                ]));
+                fields.push((t!("panel.detail.notes").to_string(), h.notes.clone()));
             }
         }
-        lines.push(Line::from(vec![
-            Span::styled(format!("{}: ", t!("panel.detail.password")), label_style),
-            Span::raw(if row.credentials.password_saved {
+        fields.push((
+            t!("panel.detail.password").to_string(),
+            if row.credentials.password_saved {
                 t!("panel.detail.saved_in_keyring").to_string()
             } else {
                 t!("panel.detail.not_saved").to_string()
-            }),
-        ]));
-        lines.push(Line::from(vec![
-            Span::styled(format!("{}: ", t!("panel.detail.passphrase")), label_style),
-            Span::raw(if row.credentials.passphrase_saved {
+            },
+        ));
+        fields.push((
+            t!("panel.detail.passphrase").to_string(),
+            if row.credentials.passphrase_saved {
                 t!("panel.detail.saved_in_keyring").to_string()
             } else {
                 t!("panel.detail.not_saved").to_string()
-            }),
-        ]));
+            },
+        ));
+        fields.push((t!("panel.detail.keyring").to_string(), String::new()));
+    }
+    let label_w = fields
+        .iter()
+        .map(|(label, _)| UnicodeWidthStr::width(label.as_str()))
+        .max()
+        .unwrap_or(0);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled(format!("{} ", icons::HOST), theme::accent()),
+        Span::styled(row.alias.clone(), theme::title()),
+    ]));
+    if width > 0 {
+        lines.push(Line::from(Span::styled("─".repeat(width), theme::border())));
+    }
+    lines.push(Line::from(""));
+    for (label, value) in fields {
+        if label == t!("panel.detail.keyring") && value.is_empty() {
+            let pad = label_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
+            lines.push(Line::from(vec![
+                Span::styled(format!("{label}{}  ", " ".repeat(pad)), theme::muted()),
+                Span::styled(
+                    if app.keyring.available {
+                        t!("panel.detail.available").to_string()
+                    } else {
+                        t!("panel.detail.unavailable").to_string()
+                    },
+                    if app.keyring.available {
+                        theme::success()
+                    } else {
+                        theme::error()
+                    },
+                ),
+            ]));
+            continue;
+        }
+        let pad = label_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
         lines.push(Line::from(vec![
-            Span::styled(format!("{}: ", t!("panel.detail.keyring")), label_style),
-            Span::styled(
-                if app.keyring.available {
-                    t!("panel.detail.available").to_string()
-                } else {
-                    t!("panel.detail.unavailable").to_string()
-                },
-                if app.keyring.available {
-                    theme::success()
-                } else {
-                    theme::error()
-                },
-            ),
+            Span::styled(format!("{label}{}  ", " ".repeat(pad)), theme::muted()),
+            Span::styled(value, theme::text()),
         ]));
     }
+    lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         t!("panel.detail.footer").to_string(),
         theme::muted(),
@@ -2342,12 +2427,16 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         if is_sidecar || inner.width < 64 {
             draw_list(f, app, content);
         } else {
+            let detail_w = ((content.width as u32 * 48 / 100) as u16)
+                .clamp(28, 42)
+                .min(content.width.saturating_sub(24));
+            let list_w = content.width.saturating_sub(detail_w + 1);
             let chunks = Layout::default()
                 .direction(Direction::Horizontal)
                 .constraints([
-                    Constraint::Percentage(52),
+                    Constraint::Length(list_w),
                     Constraint::Length(1),
-                    Constraint::Percentage(48),
+                    Constraint::Length(detail_w),
                 ])
                 .split(content);
             draw_list(f, app, chunks[0]);
@@ -2445,9 +2534,14 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
         );
         return;
     };
-    let lines = detail_lines(app, &row);
+    let inner = if area.width > 2 {
+        Rect::new(area.x + 1, area.y, area.width - 2, area.height)
+    } else {
+        area
+    };
+    let lines = detail_lines(app, &row, inner.width as usize);
     let p = Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false });
-    f.render_widget(p, area);
+    f.render_widget(p, inner);
 }
 
 fn draw_toast(f: &mut Frame, app: &App, inner: Rect) {
@@ -2991,50 +3085,6 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             format!("{} ", pad_display(&FormState::field_label(idx), label_w)),
             theme::secondary(),
         ));
-        let content = match idx {
-            F_CLEAR_PWD | F_CLEAR_PASS => String::new(),
-            F_PASSWORD => {
-                let saved = if form.credentials_initial.password_saved {
-                    t!("panel.form.saved")
-                } else {
-                    t!("panel.form.not_saved")
-                };
-                let typed = if form.password.is_empty() {
-                    String::new()
-                } else {
-                    format!(" {}", "*".repeat(form.password.chars().count()))
-                };
-                t!("panel.form.saved_with_value", saved = saved, typed = typed).to_string()
-            }
-            F_PASSPHRASE => {
-                let saved = if form.credentials_initial.passphrase_saved {
-                    t!("panel.form.saved")
-                } else {
-                    t!("panel.form.not_saved")
-                };
-                let typed = if form.passphrase.is_empty() {
-                    String::new()
-                } else {
-                    format!(" {}", "*".repeat(form.passphrase.chars().count()))
-                };
-                t!("panel.form.saved_with_value", saved = saved, typed = typed).to_string()
-            }
-            F_EXTRA => {
-                if form.extra_options.is_empty() {
-                    "—".to_string()
-                } else {
-                    form.extra_options.clone()
-                }
-            }
-            _ => {
-                let t = form.text(idx);
-                if t.is_empty() {
-                    "—".to_string()
-                } else {
-                    t.to_string()
-                }
-            }
-        };
         if matches!(idx, F_CLEAR_PWD | F_CLEAR_PASS) {
             let checked = if idx == F_CLEAR_PWD {
                 form.clear_password
@@ -3061,16 +3111,69 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             lines.push(Line::from(spans));
             continue;
         }
-        spans.push(Span::styled(
-            pad_display(&content, value_w),
-            if focused {
-                theme::form_focus()
-            } else {
-                theme::text()
-            },
-        ));
+        let mut suffix: Option<String> = None;
+        let content = match idx {
+            F_PASSWORD => {
+                let saved = if form.credentials_initial.password_saved {
+                    t!("panel.form.saved")
+                } else {
+                    t!("panel.form.not_saved")
+                };
+                suffix =
+                    Some(t!("panel.form.saved_with_value", saved = saved, typed = "").to_string());
+                if form.password.is_empty() {
+                    "—".to_string()
+                } else {
+                    "*".repeat(form.password.chars().count())
+                }
+            }
+            F_PASSPHRASE => {
+                let saved = if form.credentials_initial.passphrase_saved {
+                    t!("panel.form.saved")
+                } else {
+                    t!("panel.form.not_saved")
+                };
+                suffix =
+                    Some(t!("panel.form.saved_with_value", saved = saved, typed = "").to_string());
+                if form.passphrase.is_empty() {
+                    "—".to_string()
+                } else {
+                    "*".repeat(form.passphrase.chars().count())
+                }
+            }
+            F_EXTRA => {
+                if form.extra_options.is_empty() {
+                    "—".to_string()
+                } else {
+                    form.extra_options.clone()
+                }
+            }
+            _ => {
+                let t = form.text(idx);
+                if t.is_empty() {
+                    "—".to_string()
+                } else {
+                    t.to_string()
+                }
+            }
+        };
+        let mut box_w = value_w;
+        if let Some(suf) = &suffix {
+            box_w = value_w
+                .saturating_sub(UnicodeWidthStr::width(suf.as_str()) + 2)
+                .max(8);
+        }
+        let box_spans = input_spans(&content, box_w, focused, app.search_cursor_visible);
+        let used_box = spans_width(&box_spans);
+        spans.extend(box_spans);
+        if let Some(suf) = suffix {
+            spans.push(Span::styled("  ".to_string(), theme::text()));
+            let avail = (inner.width as usize).saturating_sub(2 + label_w + 1 + used_box + 2);
+            spans.push(Span::styled(truncate_width(&suf, avail), theme::muted()));
+        }
         lines.push(Line::from(spans));
     }
+
     let fields_rect = Rect::new(inner.x, inner.y, inner.width, fields_h);
     f.render_widget(Paragraph::new(Text::from(lines)), fields_rect);
     for (idx, label, saved) in &clear_rows {
@@ -3295,14 +3398,12 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             spans.push(Span::styled(" ".repeat(value_w), theme::text()));
             select_rows.push((idx, lines.len() as u16, shown));
         } else {
-            spans.push(Span::styled(
-                pad_display(&shown, value_w),
-                if focused {
-                    theme::form_focus()
-                } else {
-                    theme::text()
-                },
-            ));
+            let box_spans = input_spans(&shown, value_w, focused, app.search_cursor_visible);
+            let used = spans_width(&box_spans);
+            spans.extend(box_spans);
+            if used < value_w {
+                spans.push(Span::styled(" ".repeat(value_w - used), theme::text()));
+            }
         }
         if show_source {
             spans.push(Span::styled(
@@ -3319,10 +3420,9 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         t!("panel.settings.mode_hint").to_string(),
         t!("panel.settings.save_hint").to_string(),
     ] {
-        lines.push(Line::from(Span::styled(
-            truncate_width(&hint, hint_w),
-            theme::muted(),
-        )));
+        for part in wrap_width(&hint, hint_w) {
+            lines.push(Line::from(Span::styled(part, theme::muted())));
+        }
     }
     let fields_h = inner.height.saturating_sub(2);
     f.render_widget(
@@ -4544,16 +4644,17 @@ pub fn run_panel(socket: &str, label: &str) -> i32 {
             break;
         }
         drain_test_result(&mut app);
-        if app.search_mode && !was_search_mode {
+        let cursor_busy = app.search_mode || modal_input_focused(&app);
+        if cursor_busy && !was_search_mode {
             search_cursor_visible = true;
             search_cursor_tick = Instant::now();
-        } else if app.search_mode && search_cursor_tick.elapsed() >= Duration::from_millis(500) {
+        } else if cursor_busy && search_cursor_tick.elapsed() >= Duration::from_millis(500) {
             search_cursor_visible = !search_cursor_visible;
             search_cursor_tick = Instant::now();
-        } else if !app.search_mode {
+        } else if !cursor_busy {
             search_cursor_visible = true;
         }
-        was_search_mode = app.search_mode;
+        was_search_mode = cursor_busy;
         app.search_cursor_visible = search_cursor_visible;
         if let Some(toast) = &app.toast {
             if Instant::now() >= toast.expires {
@@ -5460,5 +5561,59 @@ mod tests {
             Some(Modal::Form(form)) => assert!(form.clear_password),
             _ => panic!("form modal missing"),
         }
+    }
+
+    #[test]
+    fn modal_inputs_are_boxed_with_cursor_and_mask() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        let host = app.hosts_map.values().next().unwrap().clone();
+        let mut form = FormState::from_host(&host, true);
+        form.password = "secret".into();
+        form.focus = F_PASSWORD;
+        app.modal = Some(Modal::Form(form));
+        let text = render_text(&mut app, 110, 30);
+        let row = text
+            .lines()
+            .find(|line| {
+                line.contains(t!("panel.form.password").as_ref())
+                    || line.contains("Login password")
+                    || line.contains("登录密码")
+            })
+            .expect("password row");
+        assert!(row.contains("[ ******▏ ]"), "password box: {row}");
+        assert!(!row.contains("secret"), "password masked: {row}");
+        let row = text
+            .lines()
+            .find(|line| line.contains("Alias") || line.contains("别名"))
+            .expect("alias row");
+        assert!(row.contains("[ "), "alias boxed: {row}");
+        assert!(!row.contains('▏'), "unfocused row has no cursor: {row}");
+        // Focus a normal text field and expect the cursor inside its box.
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = F_ALIAS;
+        }
+        let text = render_text(&mut app, 110, 30);
+        let row = text
+            .lines()
+            .find(|line| line.contains("Alias") || line.contains("别名"))
+            .expect("alias row");
+        assert!(row.contains("▏"), "focused alias shows cursor: {row}");
+
+        // Settings: text inputs are boxed, focused one shows a cursor, hints wrap.
+        handle_button(&mut app, Btn::Settings);
+        if let Some(Modal::Settings(st)) = &mut app.modal {
+            st.focus = S_RATIO;
+        }
+        let text = render_text(&mut app, 80, 30);
+        assert!(text.contains("[ 0.30▏ ]"), "{text}");
+        let hint = t!("panel.settings.layout_hint", min = "0.05", max = "0.90").to_string();
+        assert!(wrap_width(&hint, 40).len() > 1, "hint needs wrapping");
+        let narrow = render_text(&mut app, 70, 30);
+        assert!(
+            !narrow.lines().any(|line| line.contains(&hint)),
+            "hint should wrap instead of truncate: {narrow}"
+        );
     }
 }
