@@ -358,7 +358,41 @@ const FIELD_COUNT: usize = 13;
 const BTN_SAVE: usize = 13;
 const BTN_TEST: usize = 14;
 const BTN_CANCEL: usize = 15;
-const FORM_ITEMS: usize = 16;
+
+/// Display order of the host form rows.
+const FORM_ORDER: [usize; 12] = [
+    F_HOSTNAME,
+    F_PORT,
+    F_USER,
+    F_ALIAS,
+    F_IDENTITY,
+    F_PASSWORD,
+    F_PASSPHRASE,
+    F_CLEAR_PWD,
+    F_CLEAR_PASS,
+    F_GROUP,
+    F_EXTRA,
+    F_NOTES,
+];
+
+/// Focus order: form rows first, then the action buttons.
+const FORM_FOCUS_ITEMS: [usize; 15] = [
+    F_HOSTNAME,
+    F_PORT,
+    F_USER,
+    F_ALIAS,
+    F_IDENTITY,
+    F_PASSWORD,
+    F_PASSPHRASE,
+    F_CLEAR_PWD,
+    F_CLEAR_PASS,
+    F_GROUP,
+    F_EXTRA,
+    F_NOTES,
+    BTN_SAVE,
+    BTN_TEST,
+    BTN_CANCEL,
+];
 
 fn form_snapshot(f: &FormState) -> String {
     format!(
@@ -399,7 +433,7 @@ impl FormState {
             clear_passphrase: false,
             credentials_initial: CredentialsState::default(),
             keyring_available,
-            focus: 0,
+            focus: F_HOSTNAME,
             error: None,
             testing: false,
             test_result: None,
@@ -415,7 +449,10 @@ impl FormState {
             alias: host.alias.clone(),
             hostname: host.hostname.clone(),
             user: host.user.clone().unwrap_or_default(),
-            port: host.port.map(|p| p.to_string()).unwrap_or_default(),
+            port: host
+                .port
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "22".to_string()),
             identity_file: host.identity_file.clone().unwrap_or_default(),
             proxy_jump: host.proxy_jump.clone().unwrap_or_default(),
             group: host.group.clone().unwrap_or_default(),
@@ -427,7 +464,7 @@ impl FormState {
             clear_passphrase: false,
             credentials_initial: host.credentials.clone(),
             keyring_available,
-            focus: 0,
+            focus: F_HOSTNAME,
             error: None,
             testing: false,
             test_result: None,
@@ -1251,22 +1288,6 @@ fn parse_extra_options(raw: &str) -> Vec<String> {
 }
 
 fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
-    let port = if form.port.trim().is_empty() {
-        None
-    } else {
-        let p: u16 = form
-            .port
-            .trim()
-            .parse()
-            .map_err(|_| t!("panel.error.invalid_port").to_string())?;
-        validation::validate_port(p)?;
-        Some(p)
-    };
-    let existing = form
-        .existing_id
-        .as_deref()
-        .and_then(|id| app.hosts_map.get(id))
-        .cloned();
     let hostname = form.hostname.trim().to_string();
     let alias_raw = form.alias.trim();
     // Alias is optional: fall back to the hostname when left empty.
@@ -1278,11 +1299,32 @@ fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
     } else {
         alias_raw.to_string()
     };
+    let user_raw = form.user.trim();
+    if user_raw.is_empty() {
+        return Err(t!("validation.user_empty").to_string());
+    }
+    validation::validate_user(user_raw)?;
+    let port_raw = form.port.trim();
+    if port_raw.is_empty() {
+        return Err(t!("validation.port_empty").to_string());
+    }
+    let port = {
+        let p: u16 = port_raw
+            .parse()
+            .map_err(|_| t!("panel.error.invalid_port").to_string())?;
+        validation::validate_port(p)?;
+        Some(p)
+    };
+    let existing = form
+        .existing_id
+        .as_deref()
+        .and_then(|id| app.hosts_map.get(id))
+        .cloned();
     let mut record = HostRecord {
         id: form.existing_id.clone().unwrap_or_default(),
         alias,
         hostname,
-        user: Some(form.user.trim().to_string()).filter(|s| !s.is_empty()),
+        user: Some(user_raw.to_string()),
         port,
         identity_file: Some(form.identity_file.trim().to_string()).filter(|s| !s.is_empty()),
         proxy_jump: Some(form.proxy_jump.trim().to_string()).filter(|s| !s.is_empty()),
@@ -3081,14 +3123,11 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut clear_rows: Vec<(usize, u16, String, String)> = Vec::new();
     let mut visible_rows: Vec<(usize, u16)> = Vec::new();
-    for idx in 0..FIELD_COUNT {
-        if !form_field_visible(idx) {
-            continue;
-        }
+    for idx in FORM_ORDER {
         let row_no = lines.len() as u16;
         visible_rows.push((idx, row_no));
         let focused = form.focus == idx;
-        let required = idx == F_HOSTNAME;
+        let required = matches!(idx, F_HOSTNAME | F_USER | F_PORT);
         let mut spans: Vec<Span<'static>> = Vec::new();
         spans.push(Span::styled(
             if focused {
@@ -3583,28 +3622,14 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
 /* Keyboard / mouse                                                    */
 /* ------------------------------------------------------------------ */
 
-fn form_field_visible(idx: usize) -> bool {
-    // ProxyJump is disabled in the form for now; the model still stores it.
-    idx != F_PROXY
-}
-
 fn cycle_form_focus(form: &mut FormState, delta: isize) {
-    let n = FORM_ITEMS as isize;
-    let mut idx = form.focus as isize;
-    for _ in 0..n {
-        idx += delta;
-        if idx < 0 {
-            idx = n - 1;
-        }
-        if idx >= n {
-            idx = 0;
-        }
-        let candidate = idx as usize;
-        if candidate >= FIELD_COUNT || form_field_visible(candidate) {
-            form.focus = candidate;
-            return;
-        }
-    }
+    let n = FORM_FOCUS_ITEMS.len() as isize;
+    let pos = FORM_FOCUS_ITEMS
+        .iter()
+        .position(|idx| *idx == form.focus)
+        .unwrap_or(0) as isize;
+    let next = (pos + delta).rem_euclid(n);
+    form.focus = FORM_FOCUS_ITEMS[next as usize];
 }
 
 fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<Modal> {
@@ -5857,9 +5882,10 @@ mod tests {
         let clear_boxes = text.lines().filter(|l| l.contains("[ off ▾ ]")).count();
         assert_eq!(clear_boxes, 2, "{text}");
         let mut form = FormState::new_blank(None, true);
+        assert_eq!(form.focus, F_HOSTNAME);
         form.focus = F_IDENTITY;
         cycle_form_focus(&mut form, 1);
-        assert_eq!(form.focus, F_GROUP);
+        assert_eq!(form.focus, F_PASSWORD);
         cycle_form_focus(&mut form, -1);
         assert_eq!(form.focus, F_IDENTITY);
     }
@@ -5870,6 +5896,7 @@ mod tests {
         let app = test_app(paths);
         let mut form = FormState::new_blank(None, true);
         form.hostname = "10.0.0.9".into();
+        form.user = "root".into();
         let record = form_to_record(&app, &form).expect("alias falls back to hostname");
         assert_eq!(record.alias, "10.0.0.9");
         assert_eq!(record.hostname, "10.0.0.9");

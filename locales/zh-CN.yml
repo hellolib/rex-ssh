@@ -57,6 +57,7 @@ validation:
   user_empty: "user 不能为空"
   user_invalid_char: "user 包含非法字符: %{ch}"
   port_range: "port 必须在 1–65535 之间"
+  port_empty: "port 不能为空"
   identity_empty: "identity_file 不能为空"
   identity_control: "identity_file 不能包含控制字符或换行"
   proxy_empty: "proxy_jump 不能为空"

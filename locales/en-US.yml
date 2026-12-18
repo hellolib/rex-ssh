@@ -57,6 +57,7 @@ validation:
   user_empty: "user cannot be empty"
   user_invalid_char: "user contains invalid character: %{ch}"
   port_range: "port must be between 1 and 65535"
+  port_empty: "port cannot be empty"
   identity_empty: "identity_file cannot be empty"
   identity_control: "identity_file cannot contain control characters or newlines"
   proxy_empty: "proxy_jump cannot be empty"
