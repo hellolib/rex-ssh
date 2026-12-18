@@ -3094,19 +3094,8 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
             occupied_from = inner.x + w + 1;
         }
     }
-    // Small gray version label in the help footer.
-    let version = format!("rex-ssh v{}", env!("CARGO_PKG_VERSION"));
-    let version_w = UnicodeWidthStr::width(version.as_str()) as u16;
     let close_w = UnicodeWidthStr::width(t!("panel.modal.help_close").as_ref()) as u16;
     let close_x = (inner.x + inner.width).saturating_sub(close_w);
-    let version_x = occupied_from.saturating_add(1);
-    if version_w > 0 && version_x + version_w <= close_x.saturating_sub(1) {
-        f.render_widget(
-            Paragraph::new(version).style(theme::muted()),
-            Rect::new(version_x, y, version_w, 1),
-        );
-        occupied_from = version_x + version_w + 1;
-    }
     if close_x > occupied_from || max_scroll == 0 {
         draw_button_flow(
             f,
@@ -3566,6 +3555,18 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         f.render_widget(Paragraph::new(help_text).style(style), help_rect);
         app.hits
             .push((help_rect, HitAction::Button(Btn::SettingsHelp)));
+        // Small gray version label next to the help icon on the left footer.
+        let version = format!("v{}", env!("CARGO_PKG_VERSION"));
+        let version_w = UnicodeWidthStr::width(version.as_str()) as u16;
+        let version_x = help_rect.x + help_w + 1;
+        let buttons_w = buttons_row_width(&buttons);
+        let limit = (inner.x + inner.width).saturating_sub(buttons_w + 2);
+        if version_w > 0 && version_x + version_w <= limit {
+            f.render_widget(
+                Paragraph::new(version).style(theme::muted()),
+                Rect::new(version_x, btn_y, version_w, 1),
+            );
+        }
     }
     if state.show_help {
         let modal_rect = if inner.width > 8 && inner.height > 4 {
@@ -5994,24 +5995,31 @@ mod tests {
     }
 
     #[test]
-    fn help_modal_shows_version_in_footer() {
+    fn settings_modal_shows_version_next_to_help_icon() {
         let (_dir, paths) = temp_paths();
         let mut app = test_app(paths);
-        let version = format!("rex-ssh v{}", env!("CARGO_PKG_VERSION"));
+        let version = format!("v{}", env!("CARGO_PKG_VERSION"));
         let main_text = render_text(&mut app, 100, 24);
         assert!(
             !main_text.contains(&version),
             "version should not crowd the main bottom bar: {main_text}"
         );
         app.modal = Some(Modal::Help);
+        let help_text = render_text(&mut app, 100, 30);
+        assert!(
+            !help_text.contains(&version),
+            "help modal no longer shows the version: {help_text}"
+        );
+        app.modal = None;
+        handle_button(&mut app, Btn::Settings);
         let text = render_text(&mut app, 100, 30);
         let line = text
             .lines()
             .find(|line| line.contains(&version))
-            .unwrap_or_else(|| panic!("help modal should show version: {text}"));
+            .unwrap_or_else(|| panic!("settings modal should show version: {text}"));
         assert!(
-            line.contains(t!("panel.modal.help_close").as_ref()),
-            "{line}"
+            line.contains(icons::HELP),
+            "version sits next to help icon: {line}"
         );
     }
 }
