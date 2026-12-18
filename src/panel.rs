@@ -361,10 +361,10 @@ const BTN_CANCEL: usize = 15;
 
 /// Display order of the host form rows.
 const FORM_ORDER: [usize; 12] = [
+    F_ALIAS,
     F_HOSTNAME,
     F_PORT,
     F_USER,
-    F_ALIAS,
     F_IDENTITY,
     F_PASSWORD,
     F_PASSPHRASE,
@@ -377,10 +377,10 @@ const FORM_ORDER: [usize; 12] = [
 
 /// Focus order: form rows first, then the action buttons.
 const FORM_FOCUS_ITEMS: [usize; 15] = [
+    F_ALIAS,
     F_HOSTNAME,
     F_PORT,
     F_USER,
-    F_ALIAS,
     F_IDENTITY,
     F_PASSWORD,
     F_PASSPHRASE,
@@ -433,7 +433,7 @@ impl FormState {
             clear_passphrase: false,
             credentials_initial: CredentialsState::default(),
             keyring_available,
-            focus: F_HOSTNAME,
+            focus: F_ALIAS,
             error: None,
             testing: false,
             test_result: None,
@@ -464,7 +464,7 @@ impl FormState {
             clear_passphrase: false,
             credentials_initial: host.credentials.clone(),
             keyring_available,
-            focus: F_HOSTNAME,
+            focus: F_ALIAS,
             error: None,
             testing: false,
             test_result: None,
@@ -5884,7 +5884,7 @@ mod tests {
         let clear_boxes = text.lines().filter(|l| l.contains("[ off ▾ ]")).count();
         assert_eq!(clear_boxes, 2, "{text}");
         let mut form = FormState::new_blank(None, true);
-        assert_eq!(form.focus, F_HOSTNAME);
+        assert_eq!(form.focus, F_ALIAS);
         form.focus = F_IDENTITY;
         cycle_form_focus(&mut form, 1);
         assert_eq!(form.focus, F_PASSWORD);
