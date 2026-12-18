@@ -2828,7 +2828,9 @@ fn draw_select_dropdown(
             Paragraph::new(truncate_width(&text, list.width as usize)).style(style),
             row,
         );
-        app.hits.push((row, HitAction::SelectOption(i)));
+        // Option rows are drawn on top of everything else, so their hit targets
+        // must take priority over underlying fields/buttons.
+        app.hits.insert(0, (row, HitAction::SelectOption(i)));
     }
 }
 
@@ -5907,5 +5909,43 @@ mod tests {
             lower.contains("hostname") || err.contains("主机名"),
             "empty hostname error: {err}"
         );
+    }
+
+    #[test]
+    fn select_popup_options_win_click_priority() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        handle_button(&mut app, Btn::Settings);
+        render_text(&mut app, 100, 30);
+        // Open the open_mode select; its popup overlaps later select boxes.
+        let (x, y) = app
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                HitAction::SelectField(S_OPEN_MODE) => Some((rect.x, rect.y)),
+                _ => None,
+            })
+            .expect("open_mode select hit");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x, y);
+        assert!(app.select.is_some());
+        render_text(&mut app, 100, 30);
+        let (rect, _) = app
+            .hits
+            .iter()
+            .find(|(_, hit)| matches!(hit, HitAction::SelectOption(1)))
+            .cloned()
+            .expect("session option hit");
+        let cx = rect.x + rect.width / 2;
+        let cy = rect.y;
+        assert!(
+            matches!(hit_at(&app, cx, cy), Some(HitAction::SelectOption(1))),
+            "option row must win over underlying widgets"
+        );
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), cx, cy);
+        assert!(app.select.is_none());
+        match &app.modal {
+            Some(Modal::Settings(state)) => assert_eq!(state.open_mode, "session"),
+            _ => panic!("settings modal missing"),
+        }
     }
 }
