@@ -3324,8 +3324,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             theme::error()
         };
         let first = format!(
-            "{} {} ({} ms){}",
-            if result.ok { icons::OK } else { icons::FAIL },
+            "{} ({} ms){}",
             result.summary,
             result.elapsed_ms,
             if result.timed_out {

@@ -17,5 +17,3 @@ pub const HELP: &str = "🛈\u{fe0e}";
 pub const CLOSE: &str = "✕";
 pub const SEARCH: &str = "🔍\u{fe0e}";
 pub const CURSOR: &str = "▏";
-pub const OK: &str = "✓";
-pub const FAIL: &str = "✗";
