@@ -2783,7 +2783,8 @@ fn draw_select_dropdown(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(theme::border());
+        .border_style(theme::border())
+        .style(theme::popup_surface());
     let list = block.inner(rect);
     f.render_widget(block, rect);
     for (i, (_, label)) in select.options.iter().enumerate().take(list.height as usize) {
@@ -2795,9 +2796,9 @@ fn draw_select_dropdown(
         };
         let text = format!("{marker} {label}");
         let style = if i == select.cursor {
-            theme::form_focus()
+            theme::popup_selected()
         } else {
-            theme::text()
+            theme::popup_text()
         };
         f.render_widget(
             Paragraph::new(truncate_width(&text, list.width as usize)).style(style),
@@ -3182,6 +3183,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
 
     let fields_rect = Rect::new(inner.x, inner.y, inner.width, fields_h);
     f.render_widget(Paragraph::new(Text::from(lines)), fields_rect);
+    let mut open_dropdown: Option<(Rect, SelectState)> = None;
     for (idx, label, saved) in &clear_rows {
         if (*idx as u16) >= fields_h {
             continue;
@@ -3216,7 +3218,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         }
         if open {
             if let Some(sel) = app.select.clone() {
-                draw_select_dropdown(f, app, inner, rect, &sel);
+                open_dropdown = Some((rect, sel));
             }
         }
     }
@@ -3320,6 +3322,9 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     } else {
         let all = [buttons[0].clone(), test_button.clone(), buttons[1].clone()];
         draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &all);
+    }
+    if let Some((rect, sel)) = open_dropdown {
+        draw_select_dropdown(f, app, inner, rect, &sel);
     }
 
     // Clickable field rows
@@ -3425,6 +3430,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         Paragraph::new(Text::from(lines)),
         Rect::new(inner.x, inner.y, inner.width, fields_h),
     );
+    let mut open_dropdown: Option<(Rect, SelectState)> = None;
     for (idx, line_no, label) in &select_rows {
         if *line_no >= fields_h {
             continue;
@@ -3447,7 +3453,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         );
         if open {
             if let Some(sel) = app.select.clone() {
-                draw_select_dropdown(f, app, inner, rect, &sel);
+                open_dropdown = Some((rect, sel));
             }
         }
     }
@@ -3486,6 +3492,9 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         );
     }
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
+    if let Some((rect, sel)) = open_dropdown {
+        draw_select_dropdown(f, app, inner, rect, &sel);
+    }
     // Bottom-left help icon: shows the explanation of every settings field.
     let help_text = format!(" {} ", icons::HELP);
     let help_w = (UnicodeWidthStr::width(help_text.as_str()) as u16).min(inner.width);
@@ -3511,9 +3520,10 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(theme::border())
+            .style(theme::popup_surface())
             .title(Span::styled(
                 format!(" {} ", t!("panel.settings.help_title")),
-                theme::title(),
+                theme::title().bg(ratatui::style::Color::Black),
             ))
             .title_alignment(Alignment::Center);
         let body = block.inner(modal_rect);
@@ -3548,14 +3558,17 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
                     if j == 0 {
                         let pad = key_w.saturating_sub(UnicodeWidthStr::width(key.as_str()));
                         lines.push(Line::from(vec![
-                            Span::styled(format!("{key}{}", " ".repeat(pad)), theme::title()),
-                            Span::styled(" ".repeat(gap), theme::text()),
-                            Span::styled(part, theme::text()),
+                            Span::styled(
+                                format!("{key}{}", " ".repeat(pad)),
+                                theme::title().bg(ratatui::style::Color::Black),
+                            ),
+                            Span::styled(" ".repeat(gap), theme::popup_surface()),
+                            Span::styled(part, theme::popup_text()),
                         ]));
                     } else {
                         lines.push(Line::from(vec![
-                            Span::styled(" ".repeat(desc_x), theme::text()),
-                            Span::styled(part, theme::text()),
+                            Span::styled(" ".repeat(desc_x), theme::popup_surface()),
+                            Span::styled(part, theme::popup_text()),
                         ]));
                     }
                 }

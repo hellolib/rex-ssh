@@ -75,6 +75,24 @@ pub fn button_label(focused: bool, disabled: bool) -> Style {
     }
 }
 
+/// Filled background for floating popups (dropdown lists, help overlays).
+pub fn popup_surface() -> Style {
+    Style::default().bg(Color::Black)
+}
+
+/// Text style inside a floating popup.
+pub fn popup_text() -> Style {
+    Style::default().fg(Color::Gray).bg(Color::Black)
+}
+
+/// Highlighted entry inside a floating popup.
+pub fn popup_selected() -> Style {
+    Style::default()
+        .fg(Color::Black)
+        .bg(Color::Cyan)
+        .add_modifier(Modifier::BOLD)
+}
+
 pub fn warning() -> Style {
     Style::default().fg(Color::Yellow)
 }
