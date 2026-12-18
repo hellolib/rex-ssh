@@ -391,7 +391,7 @@ impl FormState {
             alias: String::new(),
             hostname: String::new(),
             user: String::new(),
-            port: String::new(),
+            port: "22".to_string(),
             identity_file: String::new(),
             proxy_jump: String::new(),
             group: group.unwrap_or_default(),
@@ -3086,7 +3086,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let result_h: u16 = if form.test_result.is_some() { 3 } else { 0 };
     let fields_h = inner
         .height
-        .saturating_sub(button_rows + error_h + result_h + 1);
+        .saturating_sub(button_rows + error_h + result_h + 2);
     let label_w = if inner.width >= 64 {
         18usize
     } else if inner.width >= 44 {
@@ -3096,9 +3096,16 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     };
     let value_w = (inner.width as usize).saturating_sub(3 + label_w).max(4);
     let mut lines: Vec<Line<'static>> = Vec::new();
-    let mut clear_rows: Vec<(usize, String, String)> = Vec::new();
+    let mut clear_rows: Vec<(usize, u16, String, String)> = Vec::new();
+    let mut visible_rows: Vec<(usize, u16)> = Vec::new();
     for idx in 0..FIELD_COUNT {
+        if !form_field_visible(idx) {
+            continue;
+        }
+        let row_no = lines.len() as u16;
+        visible_rows.push((idx, row_no));
         let focused = form.focus == idx;
+        let required = matches!(idx, F_ALIAS | F_HOSTNAME);
         let mut spans: Vec<Span<'static>> = Vec::new();
         spans.push(Span::styled(
             if focused {
@@ -3110,7 +3117,11 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         ));
         spans.push(Span::styled(
             format!("{} ", pad_display(&FormState::field_label(idx), label_w)),
-            theme::secondary(),
+            if required {
+                theme::accent()
+            } else {
+                theme::secondary()
+            },
         ));
         if matches!(idx, F_CLEAR_PWD | F_CLEAR_PASS) {
             let checked = if idx == F_CLEAR_PWD {
@@ -3133,7 +3144,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             } else {
                 t!("panel.form.not_saved").to_string()
             };
-            clear_rows.push((idx, label, saved_label));
+            clear_rows.push((idx, row_no, label, saved_label));
             spans.push(Span::styled(" ".repeat(value_w), theme::text()));
             lines.push(Line::from(spans));
             continue;
@@ -3183,11 +3194,11 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let fields_rect = Rect::new(inner.x, inner.y, inner.width, fields_h);
     f.render_widget(Paragraph::new(Text::from(lines)), fields_rect);
     let mut open_dropdown: Option<(Rect, SelectState)> = None;
-    for (idx, label, saved) in &clear_rows {
-        if (*idx as u16) >= fields_h {
+    for (idx, row_no, label, saved) in &clear_rows {
+        if *row_no >= fields_h {
             continue;
         }
-        let y = inner.y + *idx as u16;
+        let y = inner.y + *row_no;
         let open = app
             .select
             .as_ref()
@@ -3303,6 +3314,14 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     // Bottom-align the button rows: one blank row stays between them and the border.
     let btn_rows = button_rows_needed(inner.width, &buttons);
     let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
+    let footer = t!("panel.form.footer_hint").to_string();
+    let footer_y = btn_y.saturating_sub(1);
+    if footer_y >= y && footer_y < btn_y {
+        f.render_widget(
+            Paragraph::new(truncate_width(&footer, inner.width as usize)).style(theme::muted()),
+            Rect::new(inner.x, footer_y, inner.width, 1),
+        );
+    }
     let test_w = UnicodeWidthStr::width(test_button.1.as_str()) as u16;
     if test_w + 1 + buttons_row_width(&buttons) <= inner.width {
         // Test Connection sits on its own at the left, the rest stays right-aligned.
@@ -3327,9 +3346,11 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     }
 
     // Clickable field rows
-    let clickable = fields_h.min(FIELD_COUNT as u16);
-    for idx in 0..clickable as usize {
-        let rect = Rect::new(inner.x, inner.y + idx as u16, inner.width, 1);
+    for (idx, row_no) in visible_rows {
+        if row_no >= fields_h {
+            continue;
+        }
+        let rect = Rect::new(inner.x, inner.y + row_no, inner.width, 1);
         // Use a synthetic HitAction via app.hits handled in mouse code for form fields
         app.hits.push((rect, HitAction::Row(usize::MAX - idx)));
     }
@@ -3587,16 +3608,28 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
 /* Keyboard / mouse                                                    */
 /* ------------------------------------------------------------------ */
 
+fn form_field_visible(idx: usize) -> bool {
+    // ProxyJump is disabled in the form for now; the model still stores it.
+    idx != F_PROXY
+}
+
 fn cycle_form_focus(form: &mut FormState, delta: isize) {
     let n = FORM_ITEMS as isize;
-    let mut idx = form.focus as isize + delta;
-    if idx < 0 {
-        idx = n - 1;
+    let mut idx = form.focus as isize;
+    for _ in 0..n {
+        idx += delta;
+        if idx < 0 {
+            idx = n - 1;
+        }
+        if idx >= n {
+            idx = 0;
+        }
+        let candidate = idx as usize;
+        if candidate >= FIELD_COUNT || form_field_visible(candidate) {
+            form.focus = candidate;
+            return;
+        }
     }
-    if idx >= n {
-        idx = 0;
-    }
-    form.focus = idx as usize;
 }
 
 fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<Modal> {
@@ -5829,5 +5862,37 @@ mod tests {
         handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), cx, cy);
         assert!(app.select.is_none(), "clicking empty space closes popup");
         assert!(matches!(app.modal, Some(Modal::Settings(_))));
+    }
+
+    #[test]
+    fn new_host_form_defaults_and_layout() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        app.modal = Some(Modal::Form(FormState::new_blank(None, true)));
+        let text = render_text(&mut app, 100, 30);
+        assert!(!text.contains("ProxyJump"), "proxyjump hidden: {text}");
+        assert!(text.contains("[ 22 ]"), "port defaults to 22: {text}");
+        assert!(
+            !t!("panel.form.alias").to_string().contains('*'),
+            "no asterisk marker in labels"
+        );
+        assert!(
+            !t!("panel.form.password").to_string().contains('(')
+                && !t!("panel.form.tags").to_string().contains('('),
+            "parenthetical notes moved out of labels"
+        );
+        let footer = t!("panel.form.footer_hint").to_string();
+        assert!(
+            text.contains(&footer) || text.contains(&footer[..footer.len().min(12)]),
+            "footer hint shown: {text}"
+        );
+        let clear_boxes = text.lines().filter(|l| l.contains("[ off ▾ ]")).count();
+        assert_eq!(clear_boxes, 2, "{text}");
+        let mut form = FormState::new_blank(None, true);
+        form.focus = F_IDENTITY;
+        cycle_form_focus(&mut form, 1);
+        assert_eq!(form.focus, F_GROUP);
+        cycle_form_focus(&mut form, -1);
+        assert_eq!(form.focus, F_IDENTITY);
     }
 }
