@@ -4546,6 +4546,10 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                 }
             }
             let Some(hit) = hit else {
+                // Clicking empty space outside any widget still dismisses an open select popup.
+                if app.select.is_some() {
+                    app.select = None;
+                }
                 return;
             };
             if let Some(modal) = app.modal.take() {
@@ -5798,5 +5802,32 @@ mod tests {
             &app.modal,
             Some(Modal::Settings(state)) if !state.show_help
         ));
+    }
+
+    #[test]
+    fn clicking_empty_area_closes_select_popup() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        handle_button(&mut app, Btn::Settings);
+        render_text(&mut app, 100, 30);
+        let (x, y) = app
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                HitAction::SelectField(S_LANGUAGE) => Some((rect.x, rect.y)),
+                _ => None,
+            })
+            .expect("language select hit");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x, y);
+        assert!(app.select.is_some(), "select should open");
+        render_text(&mut app, 100, 30);
+        // Find a point inside the settings modal with no hit target.
+        let (cx, cy) = (1u16..99)
+            .flat_map(|c| (1u16..29).map(move |r| (c, r)))
+            .find(|(c, r)| hit_at(&app, *c, *r).is_none() && *r > 10)
+            .expect("blank spot");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), cx, cy);
+        assert!(app.select.is_none(), "clicking empty space closes popup");
+        assert!(matches!(app.modal, Some(Modal::Settings(_))));
     }
 }
