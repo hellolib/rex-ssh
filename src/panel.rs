@@ -2783,8 +2783,7 @@ fn draw_select_dropdown(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(theme::border())
-        .style(theme::popup_surface());
+        .border_style(theme::border());
     let list = block.inner(rect);
     f.render_widget(block, rect);
     for (i, (_, label)) in select.options.iter().enumerate().take(list.height as usize) {
@@ -2796,9 +2795,9 @@ fn draw_select_dropdown(
         };
         let text = format!("{marker} {label}");
         let style = if i == select.cursor {
-            theme::popup_selected()
+            theme::form_focus()
         } else {
-            theme::popup_text()
+            theme::text()
         };
         f.render_widget(
             Paragraph::new(truncate_width(&text, list.width as usize)).style(style),
@@ -3520,10 +3519,9 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(theme::border())
-            .style(theme::popup_surface())
             .title(Span::styled(
                 format!(" {} ", t!("panel.settings.help_title")),
-                theme::title().bg(ratatui::style::Color::Black),
+                theme::title(),
             ))
             .title_alignment(Alignment::Center);
         let body = block.inner(modal_rect);
@@ -3558,17 +3556,14 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
                     if j == 0 {
                         let pad = key_w.saturating_sub(UnicodeWidthStr::width(key.as_str()));
                         lines.push(Line::from(vec![
-                            Span::styled(
-                                format!("{key}{}", " ".repeat(pad)),
-                                theme::title().bg(ratatui::style::Color::Black),
-                            ),
-                            Span::styled(" ".repeat(gap), theme::popup_surface()),
-                            Span::styled(part, theme::popup_text()),
+                            Span::styled(format!("{key}{}", " ".repeat(pad)), theme::title()),
+                            Span::styled(" ".repeat(gap), theme::text()),
+                            Span::styled(part, theme::text()),
                         ]));
                     } else {
                         lines.push(Line::from(vec![
-                            Span::styled(" ".repeat(desc_x), theme::popup_surface()),
-                            Span::styled(part, theme::popup_text()),
+                            Span::styled(" ".repeat(desc_x), theme::text()),
+                            Span::styled(part, theme::text()),
                         ]));
                     }
                 }
