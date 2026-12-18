@@ -164,7 +164,7 @@ panel:
     proxy_jump: "ProxyJump"
     group: "分组"
     notes: "备注"
-    extra_options: "额外 ssh 选项"
+    extra_options: "额外ssh选项"
     password: "登录密码"
     passphrase: "私钥口令"
     clear_password: "清除已保存密码"

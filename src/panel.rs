@@ -330,8 +330,6 @@ struct FormState {
     extra_options: String,
     password: String,
     passphrase: String,
-    clear_password: bool,
-    clear_passphrase: bool,
     credentials_initial: CredentialsState,
     keyring_available: bool,
     focus: usize,
@@ -352,40 +350,34 @@ const F_NOTES: usize = 7;
 const F_EXTRA: usize = 8;
 const F_PASSWORD: usize = 9;
 const F_PASSPHRASE: usize = 10;
-const F_CLEAR_PWD: usize = 11;
-const F_CLEAR_PASS: usize = 12;
-const FIELD_COUNT: usize = 13;
-const BTN_SAVE: usize = 13;
-const BTN_TEST: usize = 14;
-const BTN_CANCEL: usize = 15;
+const FIELD_COUNT: usize = 11;
+const BTN_SAVE: usize = 11;
+const BTN_TEST: usize = 12;
+const BTN_CANCEL: usize = 13;
 
 /// Display order of the host form rows.
-const FORM_ORDER: [usize; 12] = [
+const FORM_ORDER: [usize; 10] = [
     F_ALIAS,
     F_HOSTNAME,
     F_PORT,
     F_USER,
-    F_IDENTITY,
     F_PASSWORD,
+    F_IDENTITY,
     F_PASSPHRASE,
-    F_CLEAR_PWD,
-    F_CLEAR_PASS,
     F_GROUP,
     F_EXTRA,
     F_NOTES,
 ];
 
 /// Focus order: form rows first, then the action buttons.
-const FORM_FOCUS_ITEMS: [usize; 15] = [
+const FORM_FOCUS_ITEMS: [usize; 13] = [
     F_ALIAS,
     F_HOSTNAME,
     F_PORT,
     F_USER,
-    F_IDENTITY,
     F_PASSWORD,
+    F_IDENTITY,
     F_PASSPHRASE,
-    F_CLEAR_PWD,
-    F_CLEAR_PASS,
     F_GROUP,
     F_EXTRA,
     F_NOTES,
@@ -396,7 +388,7 @@ const FORM_FOCUS_ITEMS: [usize; 15] = [
 
 fn form_snapshot(f: &FormState) -> String {
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         f.alias,
         f.hostname,
         f.user,
@@ -408,8 +400,6 @@ fn form_snapshot(f: &FormState) -> String {
         f.extra_options,
         f.password.len(),
         f.passphrase.len(),
-        f.clear_password,
-        f.clear_passphrase,
         f.existing_id.as_deref().unwrap_or("")
     )
 }
@@ -429,8 +419,6 @@ impl FormState {
             extra_options: String::new(),
             password: String::new(),
             passphrase: String::new(),
-            clear_password: false,
-            clear_passphrase: false,
             credentials_initial: CredentialsState::default(),
             keyring_available,
             focus: F_ALIAS,
@@ -460,8 +448,6 @@ impl FormState {
             extra_options: host.extra_options.join("; "),
             password: String::new(),
             passphrase: String::new(),
-            clear_password: false,
-            clear_passphrase: false,
             credentials_initial: host.credentials.clone(),
             keyring_available,
             focus: F_ALIAS,
@@ -491,8 +477,6 @@ impl FormState {
             F_EXTRA => t!("panel.form.extra_options").to_string(),
             F_PASSWORD => t!("panel.form.password").to_string(),
             F_PASSPHRASE => t!("panel.form.passphrase").to_string(),
-            F_CLEAR_PWD => t!("panel.form.clear_password").to_string(),
-            F_CLEAR_PASS => t!("panel.form.clear_passphrase").to_string(),
             _ => String::new(),
         }
     }
@@ -1358,10 +1342,7 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
             return Some(Modal::Form(form));
         }
     };
-    let wants_secret = !form.password.is_empty()
-        || !form.passphrase.is_empty()
-        || form.clear_password
-        || form.clear_passphrase;
+    let wants_secret = !form.password.is_empty() || !form.passphrase.is_empty();
     if wants_secret && !form.keyring_available {
         form.error = Some(t!("panel.toast.keyring_unsupported").to_string());
         return Some(Modal::Form(form));
@@ -1398,11 +1379,6 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
         ) {
             secret_error = Some(t!("panel.toast.password_save_failed", error = e).to_string());
         }
-    } else if form.clear_password {
-        if let Err(e) = service::clear_host_secret(&app.paths, &host_id, &CredentialKind::Password)
-        {
-            secret_error = Some(t!("panel.toast.password_clear_failed", error = e).to_string());
-        }
     }
     if !form.passphrase.is_empty() {
         if let Err(e) = service::set_host_secret(
@@ -1412,12 +1388,6 @@ fn submit_form(app: &mut App, mut form: FormState) -> Option<Modal> {
             &form.passphrase,
         ) {
             secret_error = Some(t!("panel.toast.passphrase_save_failed", error = e).to_string());
-        }
-    } else if form.clear_passphrase {
-        if let Err(e) =
-            service::clear_host_secret(&app.paths, &host_id, &CredentialKind::Passphrase)
-        {
-            secret_error = Some(t!("panel.toast.passphrase_clear_failed", error = e).to_string());
         }
     }
     app.refresh_data(Some(&host_id));
@@ -1459,8 +1429,8 @@ fn start_test_connection(app: &mut App, form: &mut FormState) {
         } else {
             Some(form.passphrase.clone())
         },
-        clear_password: form.clear_password,
-        clear_passphrase: form.clear_passphrase,
+        clear_password: false,
+        clear_passphrase: false,
     };
     let paths = app.paths.clone();
     let (tx, rx) = mpsc::channel();
@@ -1727,9 +1697,7 @@ fn modal_input_focused(app: &App) -> bool {
     }
     match &app.modal {
         Some(Modal::Settings(state)) => matches!(state.focus, S_RATIO | S_TAB_SESSION),
-        Some(Modal::Form(form)) => {
-            form.focus < FIELD_COUNT && !matches!(form.focus, F_CLEAR_PWD | F_CLEAR_PASS)
-        }
+        Some(Modal::Form(form)) => form.focus < FIELD_COUNT,
         _ => false,
     }
 }
@@ -2700,27 +2668,11 @@ fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
     }
 }
 
-fn form_select_options(form: &FormState, field: usize) -> Option<(Vec<(String, String)>, usize)> {
-    match field {
-        F_CLEAR_PWD => Some((
-            select_bool_options(),
-            if form.clear_password { 1 } else { 0 },
-        )),
-        F_CLEAR_PASS => Some((
-            select_bool_options(),
-            if form.clear_passphrase { 1 } else { 0 },
-        )),
-        _ => None,
-    }
+fn form_select_options(_form: &FormState, _field: usize) -> Option<(Vec<(String, String)>, usize)> {
+    None
 }
 
-fn form_apply_select(form: &mut FormState, field: usize, value: &str) {
-    match field {
-        F_CLEAR_PWD => form.clear_password = value == "on",
-        F_CLEAR_PASS => form.clear_passphrase = value == "on",
-        _ => {}
-    }
-}
+fn form_apply_select(_form: &mut FormState, _field: usize, _value: &str) {}
 
 fn open_settings_select(state: &SettingsState, field: usize) -> Option<SelectState> {
     let (options, current) = settings_select_options(state, field)?;
@@ -3123,7 +3075,6 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     };
     let value_w = (inner.width as usize).saturating_sub(3 + label_w).max(4);
     let mut lines: Vec<Line<'static>> = Vec::new();
-    let mut clear_rows: Vec<(usize, u16, String, String)> = Vec::new();
     let mut visible_rows: Vec<(usize, u16)> = Vec::new();
     for idx in FORM_ORDER {
         let row_no = lines.len() as u16;
@@ -3147,115 +3098,19 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
                 theme::secondary()
             },
         ));
-        if matches!(idx, F_CLEAR_PWD | F_CLEAR_PASS) {
-            let checked = if idx == F_CLEAR_PWD {
-                form.clear_password
-            } else {
-                form.clear_passphrase
-            };
-            let label = if checked {
-                t!("panel.settings.on").to_string()
-            } else {
-                t!("panel.settings.off").to_string()
-            };
-            let saved = if idx == F_CLEAR_PWD {
-                form.credentials_initial.password_saved
-            } else {
-                form.credentials_initial.passphrase_saved
-            };
-            let saved_label = if saved {
-                t!("panel.form.saved").to_string()
-            } else {
-                t!("panel.form.not_saved").to_string()
-            };
-            clear_rows.push((idx, row_no, label, saved_label));
-            spans.push(Span::styled(" ".repeat(value_w), theme::text()));
-            lines.push(Line::from(spans));
-            continue;
-        }
-        let mut suffix: Option<String> = None;
         let content = match idx {
-            F_PASSWORD => {
-                let saved = if form.credentials_initial.password_saved {
-                    t!("panel.form.saved")
-                } else {
-                    t!("panel.form.not_saved")
-                };
-                suffix =
-                    Some(t!("panel.form.saved_with_value", saved = saved, typed = "").to_string());
-                "*".repeat(form.password.chars().count())
-            }
-            F_PASSPHRASE => {
-                let saved = if form.credentials_initial.passphrase_saved {
-                    t!("panel.form.saved")
-                } else {
-                    t!("panel.form.not_saved")
-                };
-                suffix =
-                    Some(t!("panel.form.saved_with_value", saved = saved, typed = "").to_string());
-                "*".repeat(form.passphrase.chars().count())
-            }
+            F_PASSWORD => "*".repeat(form.password.chars().count()),
+            F_PASSPHRASE => "*".repeat(form.passphrase.chars().count()),
             F_EXTRA => form.extra_options.clone(),
             _ => form.text(idx).to_string(),
         };
-        let mut box_w = value_w;
-        if let Some(suf) = &suffix {
-            box_w = value_w
-                .saturating_sub(UnicodeWidthStr::width(suf.as_str()) + 2)
-                .max(8);
-        }
-        let box_spans = input_spans(&content, box_w, focused, app.search_cursor_visible);
-        let used_box = spans_width(&box_spans);
+        let box_spans = input_spans(&content, value_w, focused, app.search_cursor_visible);
         spans.extend(box_spans);
-        if let Some(suf) = suffix {
-            spans.push(Span::styled("  ".to_string(), theme::text()));
-            let avail = (inner.width as usize).saturating_sub(2 + label_w + 1 + used_box + 2);
-            spans.push(Span::styled(truncate_width(&suf, avail), theme::muted()));
-        }
         lines.push(Line::from(spans));
     }
 
     let fields_rect = Rect::new(inner.x, inner.y, inner.width, fields_h);
     f.render_widget(Paragraph::new(Text::from(lines)), fields_rect);
-    let mut open_dropdown: Option<(Rect, SelectState)> = None;
-    for (idx, row_no, label, saved) in &clear_rows {
-        if *row_no >= fields_h {
-            continue;
-        }
-        let y = inner.y + *row_no;
-        let open = app
-            .select
-            .as_ref()
-            .map(|sel| sel.field == *idx)
-            .unwrap_or(false);
-        let rect = draw_select_box(
-            f,
-            app,
-            inner.x + label_w as u16 + 3,
-            y,
-            inner.x + inner.width,
-            label,
-            *idx,
-            open,
-        );
-        let suffix = format!(" ({saved})");
-        let sx = rect.x + rect.width + 2;
-        if sx < inner.x + inner.width {
-            f.render_widget(
-                Paragraph::new(truncate_width(
-                    &suffix,
-                    (inner.x + inner.width - sx) as usize,
-                ))
-                .style(theme::muted()),
-                Rect::new(sx, y, inner.x + inner.width - sx, 1),
-            );
-        }
-        if open {
-            if let Some(sel) = app.select.clone() {
-                open_dropdown = Some((rect, sel));
-            }
-        }
-    }
     let mut y = inner.y + fields_h;
     if let Some(err) = &form.error {
         f.render_widget(
@@ -3356,9 +3211,6 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     } else {
         let all = [buttons[0].clone(), test_button.clone(), buttons[1].clone()];
         draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &all);
-    }
-    if let Some((rect, sel)) = open_dropdown {
-        draw_select_dropdown(f, app, inner, rect, &sel);
     }
 
     // Clickable field rows
@@ -3687,10 +3539,6 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
             return Some(Modal::Form(form));
         }
         (KeyCode::Enter, _) => match form.focus {
-            F_CLEAR_PWD | F_CLEAR_PASS => {
-                app.select = open_form_select(&form, form.focus);
-                return Some(Modal::Form(form));
-            }
             BTN_SAVE => return submit_form(app, form),
             BTN_TEST => {
                 start_test_connection(app, &mut form);
@@ -3709,8 +3557,6 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
         },
         (KeyCode::Left, _) | (KeyCode::Right, _) => {
             match form.focus {
-                F_CLEAR_PWD => form.clear_password = !form.clear_password,
-                F_CLEAR_PASS => form.clear_passphrase = !form.clear_passphrase,
                 BTN_SAVE | BTN_TEST | BTN_CANCEL => {
                     if matches!(key.code, KeyCode::Left) {
                         cycle_form_focus(&mut form, -1);
@@ -3742,10 +3588,6 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
         }
         (KeyCode::Char(c), _) => {
             let focus = form.focus;
-            if c == ' ' && matches!(focus, F_CLEAR_PWD | F_CLEAR_PASS) {
-                app.select = open_form_select(&form, focus);
-                return Some(Modal::Form(form));
-            }
             if focus == F_PORT && !c.is_ascii_digit() {
                 return Some(Modal::Form(form));
             }
@@ -5689,34 +5531,6 @@ mod tests {
             Some(Modal::Settings(state)) => assert_eq!(state.language, "zh-CN"),
             _ => panic!("settings modal missing"),
         }
-
-        // Form clear-password toggle is a select box as well.
-        app.modal = Some(Modal::Form(FormState::new_blank(None, true)));
-        render_text(&mut app, 100, 30);
-        let (col, row) = app
-            .hits
-            .iter()
-            .find_map(|(rect, action)| match action {
-                HitAction::SelectField(F_CLEAR_PWD) => Some((rect.x, rect.y)),
-                _ => None,
-            })
-            .expect("clear password select box hit");
-        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), col, row);
-        render_text(&mut app, 100, 30);
-        let (col, row) = app
-            .hits
-            .iter()
-            .find_map(|(rect, action)| match action {
-                HitAction::SelectOption(1) => Some((rect.x, rect.y)),
-                _ => None,
-            })
-            .expect("on option hit");
-        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), col, row);
-        assert!(app.select.is_none());
-        match &app.modal {
-            Some(Modal::Form(form)) => assert!(form.clear_password),
-            _ => panic!("form modal missing"),
-        }
     }
 
     #[test]
@@ -5881,13 +5695,11 @@ mod tests {
             !t!("panel.form.password").to_string().contains('('),
             "parenthetical notes moved out of labels"
         );
-        let clear_boxes = text.lines().filter(|l| l.contains("[ off ▾ ]")).count();
-        assert_eq!(clear_boxes, 2, "{text}");
         let mut form = FormState::new_blank(None, true);
         assert_eq!(form.focus, F_ALIAS);
         form.focus = F_IDENTITY;
         cycle_form_focus(&mut form, 1);
-        assert_eq!(form.focus, F_PASSWORD);
+        assert_eq!(form.focus, F_PASSPHRASE);
         cycle_form_focus(&mut form, -1);
         assert_eq!(form.focus, F_IDENTITY);
     }
