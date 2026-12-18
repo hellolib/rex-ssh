@@ -1656,8 +1656,10 @@ fn input_spans(
     focused: bool,
     cursor_visible: bool,
 ) -> Vec<Span<'static>> {
-    let show_cursor = focused && cursor_visible && max_w > 4;
-    let text_max = max_w.saturating_sub(4 + usize::from(show_cursor));
+    // Reserve the cursor cell whenever the field is focused so the closing
+    // bracket stays put while the cursor blinks.
+    let reserve_cursor = focused && max_w > 4;
+    let text_max = max_w.saturating_sub(4 + usize::from(reserve_cursor));
     let shown = truncate_width(text, text_max);
     let mut spans = vec![Span::styled("[ ", theme::border())];
     spans.push(Span::styled(
@@ -1668,8 +1670,9 @@ fn input_spans(
             theme::text()
         },
     ));
-    if show_cursor {
-        spans.push(Span::styled("▏", theme::accent()));
+    if reserve_cursor {
+        let cursor = if cursor_visible { "▏" } else { " " };
+        spans.push(Span::styled(cursor, theme::accent()));
     }
     spans.push(Span::styled(" ]", theme::border()));
     spans
