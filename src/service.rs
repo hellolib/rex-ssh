@@ -24,7 +24,6 @@ pub struct ListedHost {
     pub user: Option<String>,
     pub port: Option<u16>,
     pub group: Option<String>,
-    pub tags: Vec<String>,
     pub notes: String,
     pub source: HostSource,
     pub source_label: String,
@@ -234,7 +233,6 @@ pub fn list_hosts(paths: &Paths) -> Result<HostList, String> {
             user: h.user.clone(),
             port: h.port,
             group: h.group.clone(),
-            tags: h.tags.clone(),
             notes: h.notes.clone(),
             source: HostSource::Managed,
             source_label: "managed".into(),
@@ -254,7 +252,6 @@ pub fn list_hosts(paths: &Paths) -> Result<HostList, String> {
             user: h.user.clone(),
             port: h.port,
             group: None,
-            tags: vec![],
             notes: String::new(),
             source: HostSource::External,
             source_label: h.source_file.clone(),
@@ -333,15 +330,6 @@ pub fn normalize_host_for_save(paths: &Paths, input: &HostRecord) -> HostRecord 
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let mut tags: Vec<String> = h
-        .tags
-        .iter()
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .collect();
-    tags.sort();
-    tags.dedup();
-    h.tags = tags;
     h.extra_options = h
         .extra_options
         .iter()

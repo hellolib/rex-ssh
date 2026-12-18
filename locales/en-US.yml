@@ -162,7 +162,6 @@ panel:
     identity_file: "Identity file"
     proxy_jump: "ProxyJump"
     group: "Group"
-    tags: "Tags"
     notes: "Notes"
     extra_options: "Extra ssh options"
     password: "Login password"
@@ -175,7 +174,6 @@ panel:
     error: "Error: %{error}"
     timeout: "  timeout"
     keyring_hint: "Hint: keyring is unavailable, passwords cannot be saved; use ssh-agent or a private key."
-    footer_hint: "Passwords/passphrases are stored in the system keyring; tags use commas; extra ssh options use semicolons."
   settings:
     title: "Settings"
     layout: "Panel layout"
@@ -215,7 +213,6 @@ panel:
     port: "Port"
     group: "Group"
     ungrouped: "(ungrouped)"
-    tags: "Tags"
     identity_file: "Identity file"
     proxy_jump: "ProxyJump"
     extra_options: "Extra options"

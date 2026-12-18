@@ -162,7 +162,6 @@ panel:
     identity_file: "私钥文件"
     proxy_jump: "ProxyJump"
     group: "分组"
-    tags: "标签"
     notes: "备注"
     extra_options: "额外 ssh 选项"
     password: "登录密码"
@@ -175,7 +174,6 @@ panel:
     error: "错误：%{error}"
     timeout: " 超时"
     keyring_hint: "提示：keyring 不可用，无法保存密码；可使用 ssh-agent 或私钥。"
-    footer_hint: "密码/口令保存在系统 keyring；标签用逗号分隔；额外 ssh 选项用分号分隔。"
   settings:
     title: "设置"
     layout: "面板布局"
@@ -215,7 +213,6 @@ panel:
     port: "端口"
     group: "分组"
     ungrouped: "未分组"
-    tags: "标签"
     identity_file: "私钥文件"
     proxy_jump: "ProxyJump"
     extra_options: "额外选项"

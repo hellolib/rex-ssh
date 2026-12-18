@@ -28,8 +28,6 @@ pub struct HostRecord {
     #[serde(default)]
     pub group: Option<String>,
     #[serde(default)]
-    pub tags: Vec<String>,
-    #[serde(default)]
     pub notes: String,
     #[serde(default)]
     pub credentials: CredentialsState,
@@ -47,7 +45,6 @@ impl HostRecord {
             proxy_jump: None,
             extra_options: Vec::new(),
             group: None,
-            tags: Vec::new(),
             notes: String::new(),
             credentials: CredentialsState::default(),
         }

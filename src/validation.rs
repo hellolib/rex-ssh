@@ -202,14 +202,6 @@ pub fn validate_host(host: &HostRecord) -> Result<(), String> {
             return Err(t!("validation.group_invalid").to_string());
         }
     }
-    for tag in &host.tags {
-        if tag.is_empty()
-            || tag.len() > 64
-            || tag.chars().any(|c| c.is_control() || c.is_whitespace())
-        {
-            return Err(t!("validation.tag_invalid", tag = format!("{tag:?}")).to_string());
-        }
-    }
     Ok(())
 }
 

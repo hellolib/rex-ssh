@@ -238,7 +238,6 @@ struct RowItem {
     user: Option<String>,
     port: Option<u16>,
     group: Option<String>,
-    tags: Vec<String>,
     notes: String,
     managed: bool,
     source_label: String,
@@ -327,7 +326,6 @@ struct FormState {
     identity_file: String,
     proxy_jump: String,
     group: String,
-    tags: String,
     notes: String,
     extra_options: String,
     password: String,
@@ -350,22 +348,21 @@ const F_PORT: usize = 3;
 const F_IDENTITY: usize = 4;
 const F_PROXY: usize = 5;
 const F_GROUP: usize = 6;
-const F_TAGS: usize = 7;
-const F_NOTES: usize = 8;
-const F_EXTRA: usize = 9;
-const F_PASSWORD: usize = 10;
-const F_PASSPHRASE: usize = 11;
-const F_CLEAR_PWD: usize = 12;
-const F_CLEAR_PASS: usize = 13;
-const FIELD_COUNT: usize = 14;
-const BTN_SAVE: usize = 14;
-const BTN_TEST: usize = 15;
-const BTN_CANCEL: usize = 16;
-const FORM_ITEMS: usize = 17;
+const F_NOTES: usize = 7;
+const F_EXTRA: usize = 8;
+const F_PASSWORD: usize = 9;
+const F_PASSPHRASE: usize = 10;
+const F_CLEAR_PWD: usize = 11;
+const F_CLEAR_PASS: usize = 12;
+const FIELD_COUNT: usize = 13;
+const BTN_SAVE: usize = 13;
+const BTN_TEST: usize = 14;
+const BTN_CANCEL: usize = 15;
+const FORM_ITEMS: usize = 16;
 
 fn form_snapshot(f: &FormState) -> String {
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         f.alias,
         f.hostname,
         f.user,
@@ -373,7 +370,6 @@ fn form_snapshot(f: &FormState) -> String {
         f.identity_file,
         f.proxy_jump,
         f.group,
-        f.tags,
         f.notes,
         f.extra_options,
         f.password.len(),
@@ -395,7 +391,6 @@ impl FormState {
             identity_file: String::new(),
             proxy_jump: String::new(),
             group: group.unwrap_or_default(),
-            tags: String::new(),
             notes: String::new(),
             extra_options: String::new(),
             password: String::new(),
@@ -424,7 +419,6 @@ impl FormState {
             identity_file: host.identity_file.clone().unwrap_or_default(),
             proxy_jump: host.proxy_jump.clone().unwrap_or_default(),
             group: host.group.clone().unwrap_or_default(),
-            tags: host.tags.join(", "),
             notes: host.notes.clone(),
             extra_options: host.extra_options.join("; "),
             password: String::new(),
@@ -456,7 +450,6 @@ impl FormState {
             F_IDENTITY => t!("panel.form.identity_file").to_string(),
             F_PROXY => t!("panel.form.proxy_jump").to_string(),
             F_GROUP => t!("panel.form.group").to_string(),
-            F_TAGS => t!("panel.form.tags").to_string(),
             F_NOTES => t!("panel.form.notes").to_string(),
             F_EXTRA => t!("panel.form.extra_options").to_string(),
             F_PASSWORD => t!("panel.form.password").to_string(),
@@ -476,7 +469,6 @@ impl FormState {
             F_IDENTITY => Some(&mut self.identity_file),
             F_PROXY => Some(&mut self.proxy_jump),
             F_GROUP => Some(&mut self.group),
-            F_TAGS => Some(&mut self.tags),
             F_NOTES => Some(&mut self.notes),
             F_EXTRA => Some(&mut self.extra_options),
             F_PASSWORD => Some(&mut self.password),
@@ -494,7 +486,6 @@ impl FormState {
             F_IDENTITY => &self.identity_file,
             F_PROXY => &self.proxy_jump,
             F_GROUP => &self.group,
-            F_TAGS => &self.tags,
             F_NOTES => &self.notes,
             F_EXTRA => &self.extra_options,
             F_PASSWORD => &self.password,
@@ -824,7 +815,6 @@ impl App {
                 user: h.user.clone(),
                 port: h.port,
                 group: h.group.clone().filter(|g| !g.trim().is_empty()),
-                tags: h.tags.clone(),
                 notes: h.notes.clone(),
                 managed: true,
                 source_label: "managed".into(),
@@ -844,7 +834,6 @@ impl App {
                 user: h.user.clone(),
                 port: h.port,
                 group: None,
-                tags: Vec::new(),
                 notes: String::new(),
                 managed: false,
                 source_label: h.source_file.clone(),
@@ -872,12 +861,11 @@ impl App {
             return true;
         }
         let hay = format!(
-            "{} {} {} {} {} {}",
+            "{} {} {} {} {}",
             row.alias,
             row.hostname,
             row.user.as_deref().unwrap_or(""),
             row.group.as_deref().unwrap_or(""),
-            row.tags.join(" "),
             row.notes
         )
         .to_lowercase();
@@ -1262,13 +1250,6 @@ fn parse_extra_options(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn parse_tags(raw: &str) -> Vec<String> {
-    raw.split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect()
-}
-
 fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
     let port = if form.port.trim().is_empty() {
         None
@@ -1296,7 +1277,6 @@ fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
         proxy_jump: Some(form.proxy_jump.trim().to_string()).filter(|s| !s.is_empty()),
         extra_options: parse_extra_options(&form.extra_options),
         group: Some(form.group.trim().to_string()).filter(|s| !s.is_empty()),
-        tags: parse_tags(&form.tags),
         notes: form.notes.trim().to_string(),
         credentials: existing
             .as_ref()
@@ -1968,14 +1948,6 @@ fn detail_lines(app: &App, row: &RowItem, width: usize) -> Vec<Line<'static>> {
         row.group
             .clone()
             .unwrap_or_else(|| t!("panel.detail.ungrouped").to_string()),
-    ));
-    fields.push((
-        t!("panel.detail.tags").to_string(),
-        if row.tags.is_empty() {
-            "—".to_string()
-        } else {
-            row.tags.join(", ")
-        },
     ));
     if row.managed {
         if let Some(h) = app.hosts_map.get(&row.id) {
@@ -3086,7 +3058,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let result_h: u16 = if form.test_result.is_some() { 3 } else { 0 };
     let fields_h = inner
         .height
-        .saturating_sub(button_rows + error_h + result_h + 2);
+        .saturating_sub(button_rows + error_h + result_h + 1);
     let label_w = if inner.width >= 64 {
         18usize
     } else if inner.width >= 44 {
@@ -3314,14 +3286,6 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     // Bottom-align the button rows: one blank row stays between them and the border.
     let btn_rows = button_rows_needed(inner.width, &buttons);
     let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
-    let footer = t!("panel.form.footer_hint").to_string();
-    let footer_y = btn_y.saturating_sub(1);
-    if footer_y >= y && footer_y < btn_y {
-        f.render_widget(
-            Paragraph::new(truncate_width(&footer, inner.width as usize)).style(theme::muted()),
-            Rect::new(inner.x, footer_y, inner.width, 1),
-        );
-    }
     let test_w = UnicodeWidthStr::width(test_button.1.as_str()) as u16;
     if test_w + 1 + buttons_row_width(&buttons) <= inner.width {
         // Test Connection sits on its own at the left, the rest stays right-aligned.
@@ -4976,7 +4940,6 @@ mod tests {
         prod.user = Some("deploy".into());
         prod.group = Some("web".into());
         prod.notes = "production db".into();
-        prod.tags = vec!["db".into(), "prod".into()];
         service::create_host(paths, &prod).unwrap();
         let mut stage = HostRecord::new("staging", "10.0.0.2");
         stage.group = Some("edge".into());
@@ -5877,14 +5840,8 @@ mod tests {
             "no asterisk marker in labels"
         );
         assert!(
-            !t!("panel.form.password").to_string().contains('(')
-                && !t!("panel.form.tags").to_string().contains('('),
+            !t!("panel.form.password").to_string().contains('('),
             "parenthetical notes moved out of labels"
-        );
-        let footer = t!("panel.form.footer_hint").to_string();
-        assert!(
-            text.contains(&footer) || text.contains(&footer[..footer.len().min(12)]),
-            "footer hint shown: {text}"
         );
         let clear_boxes = text.lines().filter(|l| l.contains("[ off ▾ ]")).count();
         assert_eq!(clear_boxes, 2, "{text}");
