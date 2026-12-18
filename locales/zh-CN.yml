@@ -194,7 +194,7 @@ panel:
     "off": "关"
     toggle_hint: "Enter/←→ 切换"
     source: "来源: %{source}"
-    layout_hint: "tab 模式: current | ssh | <自定义 label>；panel_ratio 范围 %{min}-%{max}。"
+    layout_hint: "tab 模式: current | ssh | <已有 session>；页签会话从 session 列表选择；panel_ratio 范围 %{min}-%{max}。"
     mode_hint: "Session 模式隐藏页签会话；language 可选 auto | zh-CN | en-US；auto_import_external 默认关，jump_on_open 默认开。"
     save_hint: "保存写 settings.json 并优先于 setup 参数；Reset 清除 settings.json。"
     error: "错误：%{error}"

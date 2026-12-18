@@ -297,6 +297,19 @@ function actions.health()
   }
 end
 
+function actions.sessions()
+  local list = {}
+  for _, s in ipairs(list_sessions()) do
+    if type(s) == "table" and type(s.label) == "string" and s.label ~= "" then
+      table.insert(list, {
+        id = s.session_id or "",
+        label = s.label,
+      })
+    end
+  end
+  return { sessions = list }
+end
+
 function actions.open_host(params)
   local alias = params.alias
   if type(alias) ~= "string" or alias == "" then
