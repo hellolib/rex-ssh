@@ -1927,11 +1927,36 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
         .split(vertical[1])[1]
 }
 
-fn row_action_label(action: RowAction, managed: bool) -> String {
+fn row_action_label(action: RowAction, managed: bool, show_text: bool) -> String {
+    if managed {
+        return match action {
+            RowAction::Edit => {
+                if show_text {
+                    format!("{} {} ", icons::EDIT, t!("panel.row.action_edit"))
+                } else {
+                    format!("{} ", icons::EDIT)
+                }
+            }
+            RowAction::Copy => {
+                if show_text {
+                    format!("{} {} ", icons::COPY, t!("panel.row.action_duplicate"))
+                } else {
+                    format!("{} ", icons::COPY)
+                }
+            }
+            RowAction::Delete => {
+                if show_text {
+                    format!("{} {} ", icons::DELETE, t!("panel.row.action_delete"))
+                } else {
+                    format!("{} ", icons::DELETE)
+                }
+            }
+            RowAction::Hide => t!("panel.row.action_hide").to_string(),
+        };
+    }
     match action {
         RowAction::Edit => icons::EDIT.to_string(),
         RowAction::Delete => format!("{} ", icons::DELETE),
-        RowAction::Copy if managed => icons::COPY.to_string(),
         RowAction::Copy => t!("panel.row.action_copy").to_string(),
         RowAction::Hide => t!("panel.row.action_hide").to_string(),
     }
@@ -1956,9 +1981,11 @@ fn row_line(
     } else {
         Vec::new()
     };
+    // Same responsive rule as the header bar: captions appear only when wide.
+    let show_text = width >= HEADER_LABEL_MIN_WIDTH as usize;
     let labels: Vec<String> = actions
         .iter()
-        .map(|action| format!(" {}", row_action_label(*action, row.managed)))
+        .map(|action| format!(" {}", row_action_label(*action, row.managed, show_text)))
         .collect();
     let actions_width: usize = labels
         .iter()
@@ -5486,6 +5513,26 @@ mod tests {
         assert!(!hovered_text.contains(copy.as_ref()), "{hovered_text}");
         assert_eq!(actions.len(), 3);
         assert_eq!(actions[1].2, RowAction::Copy);
+        // Wide rows show captions after the icons; narrow rows fall back to icons only.
+        let edit_label = t!("panel.row.action_edit");
+        let copy_label = t!("panel.row.action_duplicate");
+        let delete_label = t!("panel.row.action_delete");
+        assert!(hovered_text.contains(edit_label.as_ref()), "{hovered_text}");
+        assert!(hovered_text.contains(copy_label.as_ref()), "{hovered_text}");
+        assert!(
+            hovered_text.contains(delete_label.as_ref()),
+            "{hovered_text}"
+        );
+        let (narrow_line, _) = row_line(&row, true, true, 50);
+        let narrow_text: String = narrow_line
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(narrow_text.contains(icons::EDIT), "{narrow_text}");
+        assert!(narrow_text.contains(icons::COPY), "{narrow_text}");
+        assert!(!narrow_text.contains(edit_label.as_ref()), "{narrow_text}");
+        assert!(!narrow_text.contains(copy_label.as_ref()), "{narrow_text}");
 
         // Leftover external rows expose import/hide actions instead of edit/delete.
         app.manual_external_scan = true;

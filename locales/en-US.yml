@@ -231,6 +231,9 @@ panel:
     empty: "No hosts yet.\nPress n to create an SSH connection; hosts matching the config will also appear here."
     no_match: "No matching hosts.\nClick × or press Esc to clear filters, or g / x to change filters."
   row:
+    action_edit: "Edit"
+    action_duplicate: "Copy"
+    action_delete: "Delete"
     action_copy: "Import"
     action_hide: "Hide"
   main:

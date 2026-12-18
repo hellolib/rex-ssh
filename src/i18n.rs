@@ -10,12 +10,20 @@ pub fn init_locale() {
 /// Apply the persisted language setting. `auto` falls back to environment
 /// detection; explicit `zh-CN` / `en-US` values pin the locale.
 pub fn apply_configured_language(language: &str) {
-    let locale = match language.trim().to_ascii_lowercase().replace('_', "-") {
+    let locale = resolve_configured_locale(language, |key| std::env::var(key).ok());
+    rust_i18n::set_locale(locale);
+}
+
+/// Resolve the locale id a language setting maps to without touching global state.
+pub fn resolve_configured_locale<F>(language: &str, get: F) -> &'static str
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    match language.trim().to_ascii_lowercase().replace('_', "-") {
         v if v == "zh-cn" || v == "zh" => ZH_CN,
         v if v == "en-us" || v == "en" => EN_US,
-        _ => detect_locale_from(|key| std::env::var(key).ok()),
-    };
-    rust_i18n::set_locale(locale);
+        _ => detect_locale_from(get),
+    }
 }
 
 /// Resolve the locale from environment variables.
@@ -117,12 +125,18 @@ mod tests {
 
     #[test]
     fn configured_language_overrides_environment() {
-        let original = rust_i18n::locale().to_string();
-        apply_configured_language("zh_CN");
-        assert_eq!(rust_i18n::locale().to_string(), ZH_CN);
-        apply_configured_language("en-US");
-        assert_eq!(rust_i18n::locale().to_string(), EN_US);
-        rust_i18n::set_locale(&original);
+        assert_eq!(
+            resolve_configured_locale("zh_CN", |_| Some("en_US.UTF-8".into())),
+            ZH_CN
+        );
+        assert_eq!(
+            resolve_configured_locale("en-US", |_| Some("zh_CN.UTF-8".into())),
+            EN_US
+        );
+        assert_eq!(
+            resolve_configured_locale("auto", |key| (key == "LANG").then(|| "zh_CN.UTF-8".into())),
+            ZH_CN
+        );
     }
 
     #[test]

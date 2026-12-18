@@ -231,6 +231,9 @@ panel:
     empty: "还没有主机。\n按 n 新建 SSH 连接，符合配置的主机也会显示在这里。"
     no_match: "没有匹配的主机。\n点击 × 或按 Esc 清除筛选，或按 g / x 调整筛选。"
   row:
+    action_edit: "编辑"
+    action_duplicate: "复制"
+    action_delete: "删除"
     action_copy: "导入"
     action_hide: "隐藏"
   main:
