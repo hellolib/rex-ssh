@@ -3024,10 +3024,9 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
 }
 
 fn draw_error_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, message: &str) {
-    let area = centered_rect(64, 36, full_area);
+    let area = centered_rect(64, 30, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(title, area);
-    let block = block.border_style(theme::error());
     f.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
         return;
