@@ -981,6 +981,68 @@ impl App {
         self.rebuild_rows(None);
     }
 
+    fn copy_selected_row(&mut self) {
+        let Some(row) = self.selected_row_cloned() else {
+            return;
+        };
+        if row.managed {
+            self.duplicate_selected_managed();
+        } else {
+            self.copy_selected_external();
+        }
+    }
+
+    fn duplicate_selected_managed(&mut self) {
+        let Some(row) = self.selected_row_cloned() else {
+            return;
+        };
+        let Some(host) = self.hosts_map.get(&row.id).cloned() else {
+            return;
+        };
+        let alias = self.unique_copy_alias(&host.alias);
+        let mut record = host;
+        record.id = uuid::Uuid::new_v4().to_string();
+        record.alias = alias.clone();
+        record.credentials = CredentialsState::default();
+        match service::create_host(&self.paths, &record) {
+            Ok(saved) => {
+                self.refresh_data(Some(&saved.id));
+                self.toast(
+                    ToastLevel::Ok,
+                    t!("panel.toast.copy_host_done", alias = alias).to_string(),
+                );
+            }
+            Err(e) => self.toast(
+                ToastLevel::Error,
+                t!("panel.toast.copy_host_failed", error = e).to_string(),
+            ),
+        }
+    }
+
+    fn unique_copy_alias(&self, base: &str) -> String {
+        let taken: std::collections::BTreeSet<&str> = self
+            .hosts_map
+            .values()
+            .map(|h| h.alias.as_str())
+            .chain(self.external_map.keys().map(|k| k.as_str()))
+            .collect();
+        let mut n = 1usize;
+        loop {
+            let suffix = if n == 1 {
+                "-copy".to_string()
+            } else {
+                format!("-copy-{n}")
+            };
+            let max_base = 128usize.saturating_sub(suffix.chars().count());
+            let trimmed: String = base.chars().take(max_base).collect();
+            let candidate = format!("{trimmed}{suffix}");
+            if !taken.contains(candidate.as_str()) {
+                return candidate;
+            }
+            n += 1;
+        }
+    }
+
     fn copy_selected_external(&mut self) {
         let Some(row) = self.selected_row_cloned() else {
             return;
@@ -1005,7 +1067,7 @@ impl App {
             }
             Err(e) => self.toast(
                 ToastLevel::Error,
-                t!("panel.toast.copy_failed", error = e).to_string(),
+                t!("panel.toast.copy_host_failed", error = e).to_string(),
             ),
         }
     }
@@ -1839,10 +1901,11 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
         .split(vertical[1])[1]
 }
 
-fn row_action_label(action: RowAction) -> String {
+fn row_action_label(action: RowAction, managed: bool) -> String {
     match action {
         RowAction::Edit => icons::EDIT.to_string(),
         RowAction::Delete => format!("{} ", icons::DELETE),
+        RowAction::Copy if managed => icons::COPY.to_string(),
         RowAction::Copy => t!("panel.row.action_copy").to_string(),
         RowAction::Hide => t!("panel.row.action_hide").to_string(),
     }
@@ -1850,7 +1913,7 @@ fn row_action_label(action: RowAction) -> String {
 
 fn row_actions(row: &RowItem) -> Vec<RowAction> {
     if row.managed {
-        vec![RowAction::Edit, RowAction::Delete]
+        vec![RowAction::Edit, RowAction::Copy, RowAction::Delete]
     } else {
         vec![RowAction::Copy, RowAction::Hide]
     }
@@ -1869,7 +1932,7 @@ fn row_line(
     };
     let labels: Vec<String> = actions
         .iter()
-        .map(|action| format!(" {}", row_action_label(*action)))
+        .map(|action| format!(" {}", row_action_label(*action, row.managed)))
         .collect();
     let actions_width: usize = labels
         .iter()
@@ -4492,7 +4555,7 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                         match action {
                             RowAction::Edit => app.open_form_for_selected(),
                             RowAction::Delete => app.request_delete(),
-                            RowAction::Copy => app.copy_selected_external(),
+                            RowAction::Copy => app.copy_selected_row(),
                             RowAction::Hide => app.hide_selected_external(),
                         }
                     }
@@ -5052,7 +5115,10 @@ mod tests {
             text.contains("Alias") || text.contains("别名"),
             "form text: {text}"
         );
-        assert!(text.contains("HostName") || text.contains("主机名"));
+        assert!(
+            text.to_lowercase().contains("hostname") || text.contains("主机名"),
+            "form text: {text}"
+        );
         // Esc on clean form closes directly
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.modal.is_none());
@@ -5294,8 +5360,10 @@ mod tests {
         let hovered_text: String = hovered.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(hovered_text.contains(edit), "{hovered_text}");
         assert!(hovered_text.contains(delete), "{hovered_text}");
+        assert!(hovered_text.contains(icons::COPY), "{hovered_text}");
         assert!(!hovered_text.contains(copy.as_ref()), "{hovered_text}");
-        assert_eq!(actions.len(), 2);
+        assert_eq!(actions.len(), 3);
+        assert_eq!(actions[1].2, RowAction::Copy);
 
         // Leftover external rows expose import/hide actions instead of edit/delete.
         app.manual_external_scan = true;
@@ -5384,7 +5452,10 @@ mod tests {
             .find(|r| r.alias == ext_alias)
             .expect("imported row");
         assert!(row.managed, "imported host should be managed");
-        assert_eq!(row_actions(row), vec![RowAction::Edit, RowAction::Delete]);
+        assert_eq!(
+            row_actions(row),
+            vec![RowAction::Edit, RowAction::Copy, RowAction::Delete]
+        );
     }
 
     #[test]
@@ -5759,5 +5830,32 @@ mod tests {
             Some(Modal::Settings(state)) => assert_eq!(state.open_mode, "session"),
             _ => panic!("settings modal missing"),
         }
+    }
+
+    #[test]
+    fn copying_managed_host_duplicates_with_suffix() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        let idx = app
+            .rows
+            .iter()
+            .position(|r| r.managed && r.alias == "prod")
+            .expect("managed prod row");
+        app.selected = idx;
+        app.copy_selected_row();
+        let copy_row = app
+            .rows
+            .iter()
+            .find(|r| r.alias == "prod-copy")
+            .expect("duplicated row");
+        assert!(copy_row.managed);
+        assert_eq!(copy_row.hostname, "10.0.0.1");
+        assert_eq!(copy_row.group.as_deref(), Some("web"));
+        assert!(!copy_row.credentials.password_saved);
+        // Copying the original again picks the next free suffix.
+        app.selected = app.rows.iter().position(|r| r.alias == "prod").unwrap();
+        app.copy_selected_row();
+        assert!(app.rows.iter().any(|r| r.alias == "prod-copy-2"));
     }
 }
