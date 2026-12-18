@@ -253,6 +253,7 @@ panel:
     delete: "删除"
     layout: "布局"
     settings: "设置"
+    help_label: "帮助"
     help: "?"
     close: "关闭"
   host_key:

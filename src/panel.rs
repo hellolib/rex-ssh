@@ -2314,38 +2314,30 @@ fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
     let base_hint = t!("panel.main.bottom_hint").to_string();
-    let help_w = (UnicodeWidthStr::width(icons::HELP) as u16).saturating_add(2);
     let compact_header = app.search_mode || area.width < HEADER_LABEL_MIN_WIDTH;
-    let help_hovered = area.width >= help_w
-        && app.mouse_pos.is_some_and(|(c, r)| {
-            let hx = area.x + area.width.saturating_sub(help_w);
-            r == area.y && c >= hx && c < hx + help_w
-        });
-    let hint = if help_hovered {
-        t!("panel.main.hover_help").to_string()
-    } else if compact_header {
+    let hint = if compact_header {
         hovered_header_hint(app).unwrap_or(base_hint)
     } else {
         base_hint
     };
-    if area.width >= help_w {
-        let hint_w = area.width.saturating_sub(help_w);
-        let shown = truncate_width(&hint, hint_w as usize);
-        f.render_widget(
-            Paragraph::new(shown).style(theme::muted()),
-            Rect::new(area.x, area.y, hint_w, 1),
-        );
-        let help_rect = Rect::new(area.x + hint_w, area.y, help_w, 1);
-        f.render_widget(
-            Paragraph::new(format!(" {} ", icons::HELP)).style(theme::accent()),
-            help_rect,
-        );
-        app.hits.push((help_rect, HitAction::Button(Btn::Help)));
+    let version = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let version_w = UnicodeWidthStr::width(version.as_str()) as u16;
+    let show_version = area.width >= version_w + 8;
+    let hint_w = if show_version {
+        area.width.saturating_sub(version_w + 1)
     } else {
-        let shown = truncate_width(&hint, area.width as usize);
+        area.width
+    };
+    let shown = truncate_width(&hint, hint_w as usize);
+    f.render_widget(
+        Paragraph::new(shown).style(theme::muted()),
+        Rect::new(area.x, area.y, hint_w, 1),
+    );
+    if show_version {
+        // Small gray version label at the bottom-right corner.
         f.render_widget(
-            Paragraph::new(shown).style(theme::muted()),
-            Rect::new(area.x, area.y, area.width, 1),
+            Paragraph::new(version).style(theme::muted()),
+            Rect::new(area.x + area.width - version_w, area.y, version_w, 1),
         );
     }
 }
@@ -2457,6 +2449,12 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             format!("{} ", icons::SETTINGS)
         };
         let settings_w = UnicodeWidthStr::width(settings_text.as_str()) as u16;
+        let help_text = if show_labels {
+            format!("{} {}  ", icons::HELP, t!("panel.main.help_label"))
+        } else {
+            format!("{} ", icons::HELP)
+        };
+        let help_w = UnicodeWidthStr::width(help_text.as_str()) as u16;
         if inner.width >= 18 && app.search_mode {
             draw_search_control(f, app, left_x, y, right_limit, None);
         } else {
@@ -2472,6 +2470,12 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                 let rect = Rect::new(after_search, y, settings_w, 1);
                 f.render_widget(Paragraph::new(settings_text).style(theme::accent()), rect);
                 app.hits.push((rect, HitAction::Button(Btn::Settings)));
+                after_search = after_search.saturating_add(settings_w);
+            }
+            if inner.width >= 18 && after_search.saturating_add(help_w) <= right_limit {
+                let rect = Rect::new(after_search, y, help_w, 1);
+                f.render_widget(Paragraph::new(help_text).style(theme::accent()), rect);
+                app.hits.push((rect, HitAction::Button(Btn::Help)));
             }
         }
     }
@@ -3555,18 +3559,6 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         f.render_widget(Paragraph::new(help_text).style(style), help_rect);
         app.hits
             .push((help_rect, HitAction::Button(Btn::SettingsHelp)));
-        // Small gray version label next to the help icon on the left footer.
-        let version = format!("v{}", env!("CARGO_PKG_VERSION"));
-        let version_w = UnicodeWidthStr::width(version.as_str()) as u16;
-        let version_x = help_rect.x + help_w + 1;
-        let buttons_w = buttons_row_width(&buttons);
-        let limit = (inner.x + inner.width).saturating_sub(buttons_w + 2);
-        if version_w > 0 && version_x + version_w <= limit {
-            f.render_widget(
-                Paragraph::new(version).style(theme::muted()),
-                Rect::new(version_x, btn_y, version_w, 1),
-            );
-        }
     }
     if state.show_help {
         let modal_rect = if inner.width > 8 && inner.height > 4 {
@@ -5995,31 +5987,46 @@ mod tests {
     }
 
     #[test]
-    fn settings_modal_shows_version_next_to_help_icon() {
+    fn version_sits_bottom_right_and_help_button_in_header() {
         let (_dir, paths) = temp_paths();
         let mut app = test_app(paths);
         let version = format!("v{}", env!("CARGO_PKG_VERSION"));
-        let main_text = render_text(&mut app, 100, 24);
+        let text = render_text(&mut app, 100, 24);
+        let lines: Vec<&str> = text.lines().collect();
+        let (idx, bottom) = lines
+            .iter()
+            .enumerate()
+            .find(|(_, line)| line.contains(&version))
+            .unwrap_or_else(|| panic!("version missing: {text}"));
         assert!(
-            !main_text.contains(&version),
-            "version should not crowd the main bottom bar: {main_text}"
+            idx + 2 >= lines.len(),
+            "version should be in bottom bar: {bottom}"
         );
-        app.modal = Some(Modal::Help);
-        let help_text = render_text(&mut app, 100, 30);
         assert!(
-            !help_text.contains(&version),
-            "help modal no longer shows the version: {help_text}"
+            bottom
+                .trim_end_matches(|c| c == '│' || c == ' ')
+                .ends_with(&version),
+            "version should sit at the bottom-right: {bottom}"
         );
-        app.modal = None;
-        handle_button(&mut app, Btn::Settings);
-        let text = render_text(&mut app, 100, 30);
-        let line = text
-            .lines()
-            .find(|line| line.contains(&version))
-            .unwrap_or_else(|| panic!("settings modal should show version: {text}"));
         assert!(
-            line.contains(icons::HELP),
-            "version sits next to help icon: {line}"
+            !bottom.contains(icons::HELP),
+            "bottom bar no longer holds the help icon: {bottom}"
+        );
+        let header = text.lines().nth(1).expect("header row");
+        let settings_pos = header
+            .find(icons::SETTINGS)
+            .expect("settings icon in header");
+        let help_pos = header.find(icons::HELP).expect("help icon in header");
+        assert!(
+            settings_pos < help_pos,
+            "help button follows settings: {header}"
+        );
+        // Help button hit in header.
+        assert!(
+            app.hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, HitAction::Button(Btn::Help))),
+            "help button should be clickable in header"
         );
     }
 }

@@ -253,6 +253,7 @@ panel:
     delete: "Delete"
     layout: "Layout"
     settings: "Settings"
+    help_label: "Help"
     help: "?"
     close: "Close"
   host_key:
