@@ -31,6 +31,7 @@ impl ResolvedSettings {
             "auto_import_external" => self.file.auto_import_external.is_some(),
             "jump_on_open" => self.file.jump_on_open.is_some(),
             "language" => self.file.language.is_some(),
+            "icon_style" => self.file.icon_style.is_some(),
             _ => false,
         };
         if file_set {
@@ -43,6 +44,7 @@ impl ResolvedSettings {
             "auto_import_external" => self.setup.auto_import_external.is_some(),
             "jump_on_open" => self.setup.jump_on_open.is_some(),
             "language" => self.setup.language.is_some(),
+            "icon_style" => self.setup.icon_style.is_some(),
             _ => false,
         };
         if setup_set {
@@ -209,5 +211,66 @@ mod tests {
                 ..Default::default()
             })
             .is_err());
+    }
+
+    #[test]
+    fn icon_style_setting_validates_and_applies() {
+        let mut e = EffectiveSettings::default();
+        assert_eq!(e.icon_style, "unicode");
+        e.apply(&SettingsPatch {
+            icon_style: Some("ASCII".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(e.icon_style, "ascii");
+        e.apply(&SettingsPatch {
+            icon_style: Some("unicode-text".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(e.icon_style, "unicode");
+        assert!(e
+            .apply(&SettingsPatch {
+                icon_style: Some("nerd".into()),
+                ..Default::default()
+            })
+            .is_err());
+        assert_eq!(e.icon_style, "unicode");
+    }
+
+    #[test]
+    fn icon_style_precedence_default_setup_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let vars = vec![
+            ("HOME".into(), dir.path().to_string_lossy().into_owned()),
+            (
+                "REX_SSH_DATA_DIR".into(),
+                dir.path().join("data").to_string_lossy().into_owned(),
+            ),
+        ];
+        let paths = Paths::resolve(&vars);
+        let resolved = ResolvedSettings::load(&paths, SettingsPatch::default()).unwrap();
+        assert_eq!(resolved.effective.icon_style, "unicode");
+        assert_eq!(resolved.source_label("icon_style"), "default");
+
+        let setup = SettingsPatch {
+            icon_style: Some("ascii".into()),
+            ..Default::default()
+        };
+        let resolved = ResolvedSettings::load(&paths, setup).unwrap();
+        assert_eq!(resolved.effective.icon_style, "ascii");
+        assert_eq!(resolved.source_label("icon_style"), "setup");
+
+        crate::storage::save_settings_patch(
+            &paths,
+            &SettingsPatch {
+                icon_style: Some("unicode".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let resolved = ResolvedSettings::load(&paths, SettingsPatch::default()).unwrap();
+        assert_eq!(resolved.effective.icon_style, "unicode");
+        assert_eq!(resolved.source_label("icon_style"), "settings.json");
     }
 }

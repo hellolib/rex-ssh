@@ -100,6 +100,8 @@ pub struct SettingsPatch {
     pub jump_on_open: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_style: Option<String>,
 }
 
 impl Default for SettingsPatch {
@@ -111,6 +113,7 @@ impl Default for SettingsPatch {
             auto_import_external: None,
             jump_on_open: None,
             language: None,
+            icon_style: None,
         }
     }
 }
@@ -123,6 +126,7 @@ pub struct EffectiveSettings {
     pub auto_import_external: bool,
     pub jump_on_open: bool,
     pub language: String,
+    pub icon_style: String,
 }
 
 impl Default for EffectiveSettings {
@@ -134,6 +138,7 @@ impl Default for EffectiveSettings {
             auto_import_external: false,
             jump_on_open: true,
             language: "auto".to_string(),
+            icon_style: "unicode".to_string(),
         }
     }
 }
@@ -181,6 +186,12 @@ impl EffectiveSettings {
                 }
             };
             self.language = canonical.to_string();
+        }
+        if let Some(v) = &patch.icon_style {
+            let Some(style) = crate::icons::IconStyle::parse(v) else {
+                return Err(t!("model.invalid_icon_style", value = v).to_string());
+            };
+            self.icon_style = style.as_str().to_string();
         }
         Ok(())
     }

@@ -570,6 +570,9 @@ pub fn save_settings(paths: &Paths, patch: &SettingsPatch) -> Result<(), String>
     if patch.language.is_some() {
         merged.language = patch.language.clone();
     }
+    if patch.icon_style.is_some() {
+        merged.icon_style = patch.icon_style.clone();
+    }
     // Validate effective result before save.
     let setup = crate::settings::setup_patch_from_env();
     let mut eff = crate::model::EffectiveSettings::default();
