@@ -140,11 +140,16 @@ local function rex_bin()
     end
   end
   -- The Rex server often runs from a systemd unit whose PATH does not
-  -- include ~/.local/bin; fall back to the common install locations.
+  -- include ~/.local/bin, and on macOS the server app is launched with a
+  -- minimal PATH that may not include its bundled CLI; fall back to the
+  -- common install locations and the macOS app bundle.
   for _, candidate in ipairs({
     home_dir() .. "/.local/bin/rex",
     "/usr/local/bin/rex",
+    "/opt/homebrew/bin/rex",
     "/usr/bin/rex",
+    home_dir()
+      .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
   }) do
     local f = io.open(candidate, "r")
     if f then
@@ -406,7 +411,10 @@ function M.open_panel(ctx, opts)
   if not ensure_bridge(opts, ctx, session_id, window_id, sock, setup_json) then
     return false
   end
-
+  -- Another open_panel call may have won the race while the bridge started.
+  if find_panel(session_id, window_id) then
+    return true
+  end
   local layout_name, ratio = effective_layout(opts)
   local layout = panel_layout_node(opts, setup_json, sock)
   local created, err

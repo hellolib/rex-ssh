@@ -176,6 +176,13 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
         prune_pending(&pending);
         match listener.accept() {
             Ok((stream, _addr)) => {
+                // macOS/BSD accepted sockets inherit the listener's O_NONBLOCK
+                // flag; force client connections back to blocking mode so
+                // handle_client can wait for requests and responses.
+                if let Err(e) = stream.set_nonblocking(false) {
+                    eprintln!("rex-ssh bridge-helper: set client blocking failed: {e}");
+                    continue;
+                }
                 let client_id = next_client;
                 next_client += 1;
                 let pending = pending.clone();

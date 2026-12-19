@@ -529,8 +529,11 @@ local function on_helper_stderr(chunk)
   end
 end
 
-local function helper_pid()
+local function own_helper_pid()
   if helper and helper.pid then
+    return helper.pid
+  end
+  if helper then
     local ok, p = pcall(function()
       return helper:pid()
     end)
@@ -538,21 +541,39 @@ local function helper_pid()
       return p
     end
   end
+  return nil
+end
+
+local function helper_pid()
+  local own = own_helper_pid()
+  if own then
+    return own
+  end
   local content = read_file(sock .. ".pid")
   if content then
-    return tonumber(trim(content))
+    return tonumber(trim(content):match("^%d+"))
   end
   return nil
 end
 
 local function cleanup()
+  local own_pid = own_helper_pid()
   if helper and helper.kill then
     pcall(function()
       helper:kill()
     end)
   end
-  pcall(os.remove, sock)
-  pcall(os.remove, sock .. ".pid")
+  -- Only the bridge whose helper owns the socket may remove it. A duplicate
+  -- bridge that lost the bind race must leave the active socket and pid file
+  -- alone, otherwise it disconnects the live panel.
+  if own_pid then
+    local content = read_file(sock .. ".pid")
+    local recorded = content and tonumber(trim(content):match("^%d+"))
+    if recorded and tostring(recorded) == tostring(own_pid) then
+      pcall(os.remove, sock)
+      pcall(os.remove, sock .. ".pid")
+    end
+  end
 end
 
 local function tick()
@@ -561,7 +582,7 @@ local function tick()
     rex.stop(0)
     return
   end
-  local pid = helper_pid()
+  local pid = own_helper_pid() or helper_pid()
   if pid then
     local r = rex.exec({ "kill", "-0", tostring(pid) })
     if not r or not r.ok then

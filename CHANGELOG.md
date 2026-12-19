@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- macOS support: native Keychain credential storage via keyring `apple-native`, bundled Rex CLI discovery when `rex` is not on `PATH`, and macOS Keychain cleanup in `uninstall.sh`
+- Fix keyring probe to verify a write/read/delete round trip so a non-persistent fallback store is reported unavailable instead of silently dropping saved credentials
+- Add release workflow building Linux and macOS binaries with `SHA256SUMS`
+
 ## v0.1.0
 
 Initial release of rex-ssh: SSH connection manager panel for Rex.

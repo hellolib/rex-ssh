@@ -37,6 +37,25 @@ info() { printf '==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+find_rex_cli() {
+  if command -v rex >/dev/null 2>&1; then
+    command -v rex
+    return 0
+  fi
+  local candidate
+  for candidate in \
+    "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex" \
+    "$HOME/.local/bin/rex" \
+    "/usr/local/bin/rex" \
+    "/opt/homebrew/bin/rex"; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
 HOME_DIR="${HOME:?HOME is not set}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME_DIR/.config}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME_DIR/.local/share}"
@@ -182,9 +201,9 @@ info "initialize rex-ssh data and configuration"
 "$BIN_PATH" init
 
 if [ "${REX_SSH_NO_RELOAD:-0}" != "1" ]; then
-  if command -v rex >/dev/null 2>&1; then
-    if rex config check >/dev/null 2>&1; then
-      rex config reload >/dev/null 2>&1 || warn "could not reload the running Rex server; it will load the config on next start"
+  if REX_CLI="$(find_rex_cli)"; then
+    if "$REX_CLI" config check >/dev/null 2>&1; then
+      "$REX_CLI" config reload >/dev/null 2>&1 || warn "could not reload the running Rex server; it will load the config on next start"
     else
       warn "rex config check reported an issue; fix your config before using the plugin"
     fi

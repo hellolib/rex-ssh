@@ -10,17 +10,19 @@ keyring-backed credentials and one-key connect.
 - Managed hosts stored in `hosts.json`, exported to an `Include`d ssh_config fragment
 - Import / read-only view of existing `~/.ssh/config` hosts (including `Include` files)
 - Create, edit, copy and delete hosts with validation; optional group and notes
-- Password / passphrase storage in the system keyring (Linux Secret Service) with
-  `rex-ssh askpass`; works without saved credentials
+- Password / passphrase storage in the system keyring (Linux Secret Service,
+  macOS Keychain) with `rex-ssh askpass`; works without saved credentials
 - Test Connection uses unsaved form values and never modifies `known_hosts`
 - Sidecar (split) or overlay (floating) layout, switchable with `l` or in Settings
 - Bilingual UI (`en-US` / `zh-CN`), error dialogs and responsive layout
 
 ## Requirements
 
-- Rex server with a local Unix endpoint (Linux; macOS as client works, keyring is
-  currently Linux-only)
+- Rex server with a local Unix endpoint (Linux and macOS)
 - OpenSSH (`ssh`)
+- A system credential store for saved passwords: Secret Service on Linux, Keychain
+  on macOS. Without one, credentials can still be typed at the terminal prompt or
+  provided by `ssh-agent` / keys.
 - Rust toolchain only when building from source
 
 ## Install
@@ -43,6 +45,11 @@ the data directory, managed ssh_config fragment, managed `Include` in `~/.ssh/co
 and `require("rex-ssh").setup{}` block in `~/.config/rex/init.lua`, then reloads Rex.
 All steps are user-level and idempotent; modified configs are backed up under
 `~/.local/share/rex-ssh/backups/` (up to 5 per file).
+
+macOS: install from a checkout with `./install.sh --from-source`. If `rex` is not on
+`PATH`, the installer and the plugin fall back to the CLI bundled in
+`Rex Server.app`. Saved credentials go to the login Keychain under service `rex-ssh`;
+macOS may prompt for Keychain access the first time `rex-ssh` reads them.
 
 ## Configuration
 
@@ -116,7 +123,8 @@ connections.
 
 ## Security
 
-- Secrets are stored only in the system keyring, never in JSON or logs
+- Secrets are stored only in the system keyring (Secret Service on Linux, Keychain
+  on macOS), never in JSON or logs
 - Askpass answers only prompts matching the target host/credential; others fall back
   to `/dev/tty`
 - Test Connection uses `StrictHostKeyChecking=yes` and an explicit `UserKnownHostsFile`

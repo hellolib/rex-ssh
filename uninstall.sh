@@ -26,6 +26,25 @@ done
 info() { printf '==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 
+find_rex_cli() {
+  if command -v rex >/dev/null 2>&1; then
+    command -v rex
+    return 0
+  fi
+  local candidate
+  for candidate in \
+    "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex" \
+    "$HOME/.local/bin/rex" \
+    "/usr/local/bin/rex" \
+    "/opt/homebrew/bin/rex"; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
 HOME_DIR="${HOME:?HOME is not set}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME_DIR/.config}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME_DIR/.local/share}"
@@ -106,10 +125,17 @@ purge_keyring_fallback() {
   local hosts_file="$DATA_DIR/hosts.json"
   [ -f "$hosts_file" ] || return 0
   command -v python3 >/dev/null 2>&1 || { warn "python3 not found; remove keyring entries manually (service rex-ssh)"; return 1; }
-  if ! command -v secret-tool >/dev/null 2>&1; then
-    warn "secret-tool not found; remove keyring entries manually (service rex-ssh)"
-    return 1
-  fi
+  case "$(uname -s)" in
+    Darwin)
+      command -v security >/dev/null 2>&1 || { warn "security not found; remove keyring entries manually (service rex-ssh)"; return 1; }
+      ;;
+    *)
+      if ! command -v secret-tool >/dev/null 2>&1; then
+        warn "secret-tool not found; remove keyring entries manually (service rex-ssh)"
+        return 1
+      fi
+      ;;
+  esac
   local ids
   ids="$(python3 - "$hosts_file" <<'PY'
 import json, sys
@@ -126,13 +152,22 @@ for i in sorted(set(ids)):
     print(i)
 PY
 )"
-  local id kind failed=0
+  local id kind failed=0 out
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     for kind in password passphrase; do
-      if ! secret-tool clear service rex-ssh username "host:${id}:${kind}" 2>/dev/null; then
-        warn "failed to remove keyring entry for host:${id}:${kind}"
-        failed=1
+      if [ "$(uname -s)" = "Darwin" ]; then
+        if ! out="$(security delete-generic-password -s rex-ssh -a "host:${id}:${kind}" 2>&1)"; then
+          case "$out" in
+            *"could not be found"*) ;;
+            *) warn "failed to remove keyring entry for host:${id}:${kind}"; failed=1 ;;
+          esac
+        fi
+      else
+        if ! secret-tool clear service rex-ssh username "host:${id}:${kind}" 2>/dev/null; then
+          warn "failed to remove keyring entry for host:${id}:${kind}"
+          failed=1
+        fi
       fi
     done
   done <<< "$ids"
@@ -177,9 +212,11 @@ rm -rf "$CODE_DIR"
 rm -f "$BIN_PATH" "$ASKPASS_PATH"
 rm -f "${BIN_PATH}.tmp."*
 
-if [ "${REX_SSH_NO_RELOAD:-0}" != "1" ] && command -v rex >/dev/null 2>&1; then
-  if rex config check >/dev/null 2>&1; then
-    rex config reload >/dev/null 2>&1 || true
+if [ "${REX_SSH_NO_RELOAD:-0}" != "1" ]; then
+  if REX_CLI="$(find_rex_cli)"; then
+    if "$REX_CLI" config check >/dev/null 2>&1; then
+      "$REX_CLI" config reload >/dev/null 2>&1 || true
+    fi
   fi
 fi
 

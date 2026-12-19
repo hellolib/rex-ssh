@@ -149,13 +149,17 @@ pub struct KeyringStatus {
     pub message: String,
 }
 
-pub fn probe_keyring() -> KeyringStatus {
+/// Lightweight probe used on Linux, where the Secret Service backend is always
+/// compiled in and keyring cannot fall back to the in-memory mock store. Keeps
+/// the old read-only behavior so Linux does not write transient keyring items
+/// on every connection probe.
+#[cfg(target_os = "linux")]
+fn probe_keyring_read_only() -> KeyringStatus {
     let user = "__rex_ssh_healthcheck__".to_string();
     match run_blocking(DEFAULT_TIMEOUT, "keyring probe", move || {
         let entry = Entry::new(SERVICE, &user)?;
         match entry.get_password() {
-            Ok(_) => Ok(()),
-            Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(e),
         }
     }) {
@@ -167,6 +171,63 @@ pub fn probe_keyring() -> KeyringStatus {
             available: false,
             message: e.to_string(),
         },
+    }
+}
+
+/// Probes the credential store with a real write/read/delete round trip.
+///
+/// Checking only that a missing entry reports `NoEntry` is not enough: keyring
+/// falls back to an in-memory mock store on targets without an enabled native
+/// backend, and that mock reports `NoEntry` for entries it never saw. Separate
+/// `Entry` instances are used so a non-persistent store cannot pass the probe.
+#[cfg(any(test, not(target_os = "linux")))]
+fn probe_keyring_round_trip() -> KeyringStatus {
+    let user = format!("__rex_ssh_healthcheck__:{}", uuid::Uuid::new_v4());
+    let expected = uuid::Uuid::new_v4().to_string();
+    let value = expected.clone();
+    match run_blocking(DEFAULT_TIMEOUT, "keyring probe", move || {
+        let writer = Entry::new(SERVICE, &user)?;
+        writer.set_password(&value)?;
+        let reader = Entry::new(SERVICE, &user)?;
+        let read_result = reader.get_password();
+        let deleter = Entry::new(SERVICE, &user)?;
+        let delete_result = deleter.delete_credential();
+        let stored = match read_result {
+            Ok(v) if v == expected => Ok(()),
+            Ok(_) => Err(keyring::Error::PlatformFailure(
+                "keyring probe read back a different value".into(),
+            )),
+            Err(e) => Err(e),
+        };
+        let deleted = match delete_result {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e),
+        };
+        stored.and(deleted)
+    }) {
+        Ok(()) => KeyringStatus {
+            available: true,
+            message: "keyring available".into(),
+        },
+        Err(KeyringError::NoEntry) => KeyringStatus {
+            available: false,
+            message: "keyring probe: credential store is not persistent".into(),
+        },
+        Err(e) => KeyringStatus {
+            available: false,
+            message: e.to_string(),
+        },
+    }
+}
+
+pub fn probe_keyring() -> KeyringStatus {
+    #[cfg(target_os = "linux")]
+    {
+        probe_keyring_read_only()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        probe_keyring_round_trip()
     }
 }
 
@@ -204,5 +265,12 @@ mod tests {
             user_key("abc", &CredentialKind::Passphrase),
             "host:abc:passphrase"
         );
+    }
+
+    #[test]
+    fn probe_rejects_non_persistent_mock_store() {
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        let status = probe_keyring_round_trip();
+        assert!(!status.available, "mock store must not look available");
     }
 }
