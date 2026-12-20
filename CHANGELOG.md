@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.1
+
+- Refactor platform-specific behavior behind capability interfaces (`FileSystem`, `ProcessManager`, `CredentialStore`, `LocalIpc`, `TerminalInput`, `UrlOpener`, `SignalHandler`) so Linux and macOS changes stay isolated in platform implementations
+- Add the platform capability design document and direct unit tests for file-system permissions, symlinks, locking, process execution, timeouts, and local IPC
+- Harden process execution: stream stdin/stdout/stderr without deadlocks, kill the process group on timeout, reap failed children, and preserve spawn/wait error classification
+- Restore filesystem edge-case semantics: dangling symlinks are not treated as existing, private-directory creation no longer changes unrelated parent permissions, `known_hosts` appends in place, external config and askpass grants read without the 16 MiB cap, and unreadable directory entries are skipped
+- Propagate local IPC socket chmod failures with cleanup, reap URL-opener launcher processes, and route runtime directory policy through the platform abstraction
+
 ## v0.1.3
 
 - Add `overlay_ratio` to control floating-window size; the settings modal shows the sidecar ratio for Sidecar layout and the overlay ratio for Overlay layout
