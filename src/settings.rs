@@ -27,6 +27,7 @@ impl ResolvedSettings {
         let file_set = match field {
             "panel_layout" => self.file.panel_layout.is_some(),
             "panel_ratio" => self.file.panel_ratio.is_some(),
+            "overlay_ratio" => self.file.overlay_ratio.is_some(),
             "open_mode" => self.file.open_mode.is_some(),
             "auto_import_external" => self.file.auto_import_external.is_some(),
             "jump_on_open" => self.file.jump_on_open.is_some(),
@@ -39,6 +40,7 @@ impl ResolvedSettings {
         let setup_set = match field {
             "panel_layout" => self.setup.panel_layout.is_some(),
             "panel_ratio" => self.setup.panel_ratio.is_some(),
+            "overlay_ratio" => self.setup.overlay_ratio.is_some(),
             "open_mode" => self.setup.open_mode.is_some(),
             "auto_import_external" => self.setup.auto_import_external.is_some(),
             "jump_on_open" => self.setup.jump_on_open.is_some(),
@@ -161,6 +163,18 @@ mod tests {
                 ..Default::default()
             })
             .is_err());
+        assert!(e
+            .apply(&SettingsPatch {
+                overlay_ratio: Some(0.01),
+                ..Default::default()
+            })
+            .is_err());
+        e.apply(&SettingsPatch {
+            overlay_ratio: Some(0.75),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(e.overlay_ratio, 0.75);
     }
 
     #[test]

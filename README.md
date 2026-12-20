@@ -6,6 +6,12 @@ SSH connection manager plugin for [Rex](https://superlogical.com/rex/). It adds 
 terminal UI panel for managing SSH hosts, with a generated OpenSSH config fragment,
 keyring-backed credentials and one-key connect.
 
+## Screenshots
+
+| Overlay | Sidecar |
+| --- | --- |
+| ![Overlay layout](assets/screenshots/overlay.png) | ![Sidecar layout](assets/screenshots/sidecar.png) |
+
 ## Features
 
 - Host list with search, group filter and source filter; mouse and keyboard
@@ -62,6 +68,7 @@ require("rex-ssh").setup{
   key = "ctrl+alt+s",
   panel_layout = "overlay",     -- or "sidecar"
   panel_ratio = 0.30,           -- sidecar width ratio
+  overlay_ratio = 0.90,         -- overlay size ratio (width and height)
   open_mode = "tab",            -- or "session"
   auto_import_external = false, -- import unmanaged ~/.ssh/config hosts on open
   jump_on_open = true,          -- false: keep focus on background connect
@@ -149,7 +156,7 @@ cargo build --release
 
 For an isolated Rex integration test, set `HOME`/`XDG_*` to a temp dir and run
 `./install.sh --from-source`, then `rex server run --listen unix:///tmp/rex-ssh-test.sock`
-with the temp config. Version is defined in `Cargo.toml` (currently `v0.1.2`, tagged).
+with the temp config. Version is defined in `Cargo.toml` (currently `v0.1.3`, tagged).
 
 ## Uninstall
 

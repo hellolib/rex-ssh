@@ -182,7 +182,8 @@ panel:
     language: "语言"
     layout_sidecar: "侧边栏"
     layout_overlay: "浮层"
-    ratio: "面板比例（%{min}–%{max}）"
+    ratio: "侧边栏比例（%{min}–%{max}）"
+    overlay_ratio: "悬浮窗比例（%{min}–%{max}）"
     open_mode: "打开方式"
     open_mode_tab: "页签"
     open_mode_session: "会话"
@@ -195,11 +196,11 @@ panel:
     language_en_us: "English"
     toggle_hint: "Enter/←→ 切换"
     source: "来源: %{source}"
-    layout_hint: "tab 模式: current | ssh | <已有 session>；页签会话从 session 列表选择；panel_ratio 范围 %{min}-%{max}。"
+    layout_hint: "tab 模式: current | ssh | <已有 session>；页签会话从 session 列表选择；panel_ratio 和 overlay_ratio 范围 %{min}-%{max}。"
     mode_hint: "Session 模式隐藏页签会话；language 可选 auto | zh-CN | en-US；auto_import_external 默认关，jump_on_open 默认开。"
     save_hint: "保存写 settings.json 并优先于 setup 参数；Reset 清除 settings.json。"
     help_title: "设置说明"
-    help_body: "面板布局  侧边栏停靠在终端旁边；浮层覆盖在终端上。\n\n面板比例  侧边栏布局下面板的宽度占比，范围 0.05-0.90。\n\n打开方式  页签在新窗口/页签中打开；会话为每个主机新建 rex-ssh:<别名> 会话。\n\n自动导入外部主机  打开面板时自动把未受管的 ~/.ssh/config 主机导入为受管主机（默认关）。\n\n打开后跳转  连接后自动跳转到新页签/会话（默认开）。\n\n语言  界面语言：自动 | 简体中文 | English。\n\n保存  写入 settings.json，优先于 setup 参数。\n\n重置  清除 settings.json，恢复默认值。"
+    help_body: "面板布局  侧边栏停靠在终端旁边；浮层覆盖在终端上。\n\n侧边栏比例  侧边栏布局下面板的宽度占比，范围 0.05-0.90。\n\n悬浮窗比例  悬浮窗布局下的宽高占比，范围 0.05-0.90，居中显示。\n\n打开方式  页签在新窗口/页签中打开；会话为每个主机新建 rex-ssh:<别名> 会话。\n\n自动导入外部主机  打开面板时自动把未受管的 ~/.ssh/config 主机导入为受管主机（默认关）。\n\n打开后跳转  连接后自动跳转到新页签/会话（默认开）。\n\n语言  界面语言：自动 | 简体中文 | English。\n\n保存  写入 settings.json，优先于 setup 参数。\n\n重置  清除 settings.json，恢复默认值。"
     error: "错误：%{error}"
   detail:
     title: " 详情 "
@@ -353,6 +354,7 @@ panel:
   error:
     invalid_port: "端口必须是 1-65535 的数字"
     ratio_range: "panel_ratio 必须是 %{min} 到 %{max} 之间的数字"
+    overlay_ratio_range: "overlay_ratio 必须是 %{min} 到 %{max} 之间的数字"
     alias_conflict: "别名 %{alias} 冲突，请修改别名"
     no_session: "没有活动会话"
     missing_socket: "panel: 需要 --socket 参数"
@@ -365,6 +367,7 @@ panel:
 model:
   invalid_panel_layout: "panel_layout 无效：%{value}"
   invalid_panel_ratio: "panel_ratio 无效：%{ratio}"
+  invalid_overlay_ratio: "overlay_ratio 无效：%{ratio}"
   invalid_open_mode: "open_mode 无效：%{value}"
   invalid_language: "language 无效：%{value}"
 

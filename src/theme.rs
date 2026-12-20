@@ -37,7 +37,9 @@ pub fn active_filter() -> Style {
 }
 
 pub fn selected() -> Style {
-    Style::default().add_modifier(Modifier::BOLD)
+    Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD)
 }
 
 pub fn hovered() -> Style {

@@ -360,6 +360,13 @@ function actions.switch_layout(params)
   if ratio > 0.9 then
     ratio = 0.9
   end
+  local overlay_ratio = tonumber(params.overlay_ratio) or 0.90
+  if overlay_ratio < 0.05 then
+    overlay_ratio = 0.05
+  end
+  if overlay_ratio > 0.9 then
+    overlay_ratio = 0.9
+  end
 
   local view = get_view(session_id)
   local old = find_panel(view)
@@ -391,9 +398,10 @@ function actions.switch_layout(params)
   local new_layout = panel_layout()
   local created, err
   if layout == "overlay" then
+    local off = (1 - overlay_ratio) / 2
     created, err = rex.call("session.new_layer", {
       session_id = session_id,
-      bounds = { 0.04, 0.06, 0.92, 0.86 },
+      bounds = { off, off, overlay_ratio, overlay_ratio },
       focus = true,
       layout = new_layout,
     })

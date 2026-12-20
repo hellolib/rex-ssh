@@ -7,6 +7,7 @@
 --   key             shortcut to toggle the manager panel (default "ctrl+alt+s")
 --   panel_layout    "sidecar" | "overlay" (default "overlay")
 --   panel_ratio     sidecar width ratio when panel_layout = "sidecar" (default 0.30)
+--   overlay_ratio   overlay width/height ratio when panel_layout = "overlay" (default 0.90)
 --   open_mode       "tab" | "session" (default "tab")
 --   auto_import_external  show unmanaged hosts from ~/.ssh/config (default false)
 --   jump_on_open    focus/switch to the opened tab or session (default true)
@@ -194,6 +195,7 @@ local function settings_file_patch()
   for _, field in ipairs({
     "panel_layout",
     "panel_ratio",
+    "overlay_ratio",
     "open_mode",
     "auto_import_external",
     "jump_on_open",
@@ -211,6 +213,7 @@ local function setup_patch(opts)
   for _, field in ipairs({
     "panel_layout",
     "panel_ratio",
+    "overlay_ratio",
     "open_mode",
     "auto_import_external",
     "jump_on_open",
@@ -223,10 +226,27 @@ local function setup_patch(opts)
   return patch
 end
 
+local function clamp_ratio(value, default)
+  local ratio = tonumber(value) or default
+  if ratio < 0.05 then
+    ratio = 0.05
+  end
+  if ratio > 0.9 then
+    ratio = 0.9
+  end
+  return ratio
+end
+
+local function overlay_bounds(ratio)
+  local off = (1 - ratio) / 2
+  return { off, off, ratio, ratio }
+end
+
 local function effective_layout(opts)
   local file_patch = settings_file_patch()
   local layout = "overlay"
   local ratio = 0.30
+  local overlay_ratio = 0.90
   if opts.panel_layout ~= nil then
     layout = opts.panel_layout
   end
@@ -234,21 +254,21 @@ local function effective_layout(opts)
     layout = file_patch.panel_layout
   end
   if opts.panel_ratio ~= nil then
-    ratio = tonumber(opts.panel_ratio) or 0.30
+    ratio = clamp_ratio(opts.panel_ratio, 0.30)
   end
   if file_patch.panel_ratio ~= nil then
-    ratio = tonumber(file_patch.panel_ratio) or 0.30
+    ratio = clamp_ratio(file_patch.panel_ratio, 0.30)
+  end
+  if opts.overlay_ratio ~= nil then
+    overlay_ratio = clamp_ratio(opts.overlay_ratio, 0.90)
+  end
+  if file_patch.overlay_ratio ~= nil then
+    overlay_ratio = clamp_ratio(file_patch.overlay_ratio, 0.90)
   end
   if layout ~= "sidecar" and layout ~= "overlay" then
     layout = "overlay"
   end
-  if ratio < 0.05 then
-    ratio = 0.05
-  end
-  if ratio > 0.9 then
-    ratio = 0.9
-  end
-  return layout, ratio
+  return layout, ratio, overlay_ratio
 end
 
 local function server_endpoint()
@@ -415,13 +435,13 @@ function M.open_panel(ctx, opts)
   if find_panel(session_id, window_id) then
     return true
   end
-  local layout_name, ratio = effective_layout(opts)
+  local layout_name, ratio, overlay_ratio = effective_layout(opts)
   local layout = panel_layout_node(opts, setup_json, sock)
   local created, err
   if layout_name == "overlay" then
     created, err = rex.call("session.new_layer", {
       session_id = session_id,
-      bounds = { 0.04, 0.06, 0.92, 0.86 },
+      bounds = overlay_bounds(overlay_ratio),
       focus = true,
       layout = layout,
     })

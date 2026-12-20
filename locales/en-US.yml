@@ -182,7 +182,8 @@ panel:
     language: "Language"
     layout_sidecar: "sidecar"
     layout_overlay: "overlay"
-    ratio: "Panel ratio (%{min}–%{max})"
+    ratio: "Sidecar ratio (%{min}–%{max})"
+    overlay_ratio: "Overlay ratio (%{min}–%{max})"
     open_mode: "Open mode"
     open_mode_tab: "tab"
     open_mode_session: "session"
@@ -195,11 +196,11 @@ panel:
     language_en_us: "English"
     toggle_hint: "Enter/←→ to toggle"
     source: "Source: %{source}"
-    layout_hint: "tab mode: current | ssh | <existing session>; the tab session field picks from the session list; panel_ratio range %{min}-%{max}."
+    layout_hint: "tab mode: current | ssh | <existing session>; the tab session field picks from the session list; panel_ratio and overlay_ratio range %{min}-%{max}."
     mode_hint: "Session mode hides the tab session; language is auto | zh-CN | en-US; auto_import_external defaults off, jump_on_open defaults on."
     save_hint: "Save writes settings.json and takes precedence over setup arguments; Reset clears settings.json."
     help_title: "Settings help"
-    help_body: "panel_layout  sidecar docks the panel beside the terminal; overlay floats it over the terminal.\n\npanel_ratio  sidecar width ratio, 0.05-0.90.\n\nopen_mode  tab opens a new window/tab; session creates a dedicated rex-ssh:<alias> session.\n\nauto_import_external  import unmanaged ~/.ssh/config hosts when the panel opens (default off).\n\njump_on_open  focus the new tab/session after connecting (default on).\n\nlanguage  interface language: auto | zh-CN | en-US.\n\nSave  writes settings.json and overrides setup arguments.\n\nReset  clears settings.json back to defaults."
+    help_body: "panel_layout  sidecar docks the panel beside the terminal; overlay floats it over the terminal.\n\npanel_ratio  sidecar width ratio, 0.05-0.90.\n\noverlay_ratio  overlay width and height ratio, 0.05-0.90, centered.\n\nopen_mode  tab opens a new window/tab; session creates a dedicated rex-ssh:<alias> session.\n\nauto_import_external  import unmanaged ~/.ssh/config hosts when the panel opens (default off).\n\njump_on_open  focus the new tab/session after connecting (default on).\n\nlanguage  interface language: auto | zh-CN | en-US.\n\nSave  writes settings.json and overrides setup arguments.\n\nReset  clears settings.json back to defaults."
     error: "Error: %{error}"
   detail:
     title: " Details "
@@ -353,6 +354,7 @@ panel:
   error:
     invalid_port: "Port must be a number between 1 and 65535"
     ratio_range: "panel_ratio must be a number between %{min} and %{max}"
+    overlay_ratio_range: "overlay_ratio must be a number between %{min} and %{max}"
     alias_conflict: "Alias %{alias} conflicts; change the alias"
     no_session: "No active session"
     missing_socket: "panel: --socket is required"
@@ -365,6 +367,7 @@ panel:
 model:
   invalid_panel_layout: "invalid panel_layout: %{value}"
   invalid_panel_ratio: "invalid panel_ratio: %{ratio}"
+  invalid_overlay_ratio: "invalid overlay_ratio: %{ratio}"
   invalid_open_mode: "invalid open_mode: %{value}"
   invalid_language: "invalid language: %{value}"
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.3
+
+- Add `overlay_ratio` to control floating-window size; the settings modal shows the sidecar ratio for Sidecar layout and the overlay ratio for Overlay layout
+- Highlight the selected host with the accent color
+- Show the Search label in the header and hide it while the search input is active
+- Add layout screenshots to the README
+
 ## v0.1.2
 
 - Close the About dialog by clicking anywhere, including the repository link

@@ -93,6 +93,8 @@ pub struct SettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel_ratio: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_ratio: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_import_external: Option<bool>,
@@ -107,6 +109,7 @@ impl Default for SettingsPatch {
         Self {
             panel_layout: None,
             panel_ratio: None,
+            overlay_ratio: None,
             open_mode: None,
             auto_import_external: None,
             jump_on_open: None,
@@ -119,6 +122,7 @@ impl Default for SettingsPatch {
 pub struct EffectiveSettings {
     pub panel_layout: String,
     pub panel_ratio: f64,
+    pub overlay_ratio: f64,
     pub open_mode: String,
     pub auto_import_external: bool,
     pub jump_on_open: bool,
@@ -130,6 +134,7 @@ impl Default for EffectiveSettings {
         Self {
             panel_layout: "overlay".to_string(),
             panel_ratio: 0.30,
+            overlay_ratio: 0.90,
             open_mode: "tab".to_string(),
             auto_import_external: false,
             jump_on_open: true,
@@ -156,6 +161,12 @@ impl EffectiveSettings {
                 return Err(t!("model.invalid_panel_ratio", ratio = r).to_string());
             }
             self.panel_ratio = r;
+        }
+        if let Some(r) = patch.overlay_ratio {
+            if !(0.05..=0.9).contains(&r) {
+                return Err(t!("model.invalid_overlay_ratio", ratio = r).to_string());
+            }
+            self.overlay_ratio = r;
         }
         if let Some(v) = &patch.open_mode {
             let v = normalize_lower(v);

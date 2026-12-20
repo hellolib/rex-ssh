@@ -526,6 +526,7 @@ impl FormState {
 struct SettingsState {
     panel_layout: String,
     panel_ratio: String,
+    overlay_ratio: String,
     open_mode: String,
     auto_import_external: bool,
     jump_on_open: bool,
@@ -538,13 +539,14 @@ struct SettingsState {
 
 const S_LAYOUT: usize = 0;
 const S_RATIO: usize = 1;
-const S_OPEN_MODE: usize = 2;
-const S_AUTO_IMPORT: usize = 3;
-const S_JUMP_ON_OPEN: usize = 4;
-const S_LANGUAGE: usize = 5;
-const S_BTN_SAVE: usize = 6;
-const S_BTN_RESET: usize = 7;
-const S_BTN_CANCEL: usize = 8;
+const S_OVERLAY_RATIO: usize = 2;
+const S_OPEN_MODE: usize = 3;
+const S_AUTO_IMPORT: usize = 4;
+const S_JUMP_ON_OPEN: usize = 5;
+const S_LANGUAGE: usize = 6;
+const S_BTN_SAVE: usize = 7;
+const S_BTN_RESET: usize = 8;
+const S_BTN_CANCEL: usize = 9;
 
 #[derive(Debug, Clone)]
 enum Modal {
@@ -1287,9 +1289,11 @@ impl App {
         }
         .to_string();
         let ratio = self.settings.effective.panel_ratio;
+        let overlay_ratio = self.settings.effective.overlay_ratio;
         let patch = SettingsPatch {
             panel_layout: Some(new_layout.clone()),
             panel_ratio: None,
+            overlay_ratio: None,
             open_mode: None,
             auto_import_external: None,
             jump_on_open: None,
@@ -1302,7 +1306,11 @@ impl App {
             );
             return;
         }
-        let params = serde_json::json!({"layout": new_layout, "ratio": ratio});
+        let params = serde_json::json!({
+            "layout": new_layout,
+            "ratio": ratio,
+            "overlay_ratio": overlay_ratio
+        });
         match self.bridge.call("switch_layout", params) {
             Ok(_) => {
                 self.quit = true;
@@ -1312,6 +1320,7 @@ impl App {
                 let restore = SettingsPatch {
                     panel_layout: Some(old_layout),
                     panel_ratio: None,
+                    overlay_ratio: None,
                     open_mode: None,
                     auto_import_external: None,
                     jump_on_open: None,
@@ -1537,9 +1546,21 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
             ));
         }
     };
+    let overlay_ratio: f64 = match state.overlay_ratio.trim().parse() {
+        Ok(r) => r,
+        Err(_) => {
+            let msg = t!("panel.error.overlay_ratio_range", min = 0.05, max = 0.90).to_string();
+            return Some(error_modal(
+                error_title(),
+                msg,
+                Some(Modal::Settings(state.clone())),
+            ));
+        }
+    };
     let was_reset = state.reset_pending;
     let old_layout = app.settings.effective.panel_layout.clone();
     let old_ratio = app.settings.effective.panel_ratio;
+    let old_overlay_ratio = app.settings.effective.overlay_ratio;
     if was_reset {
         if let Err(e) = service::reset_settings(&app.paths) {
             return Some(error_modal(
@@ -1560,6 +1581,8 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
     let patch = SettingsPatch {
         panel_layout: (state.panel_layout != eff.panel_layout).then(|| state.panel_layout.clone()),
         panel_ratio: ((ratio - eff.panel_ratio).abs() > f64::EPSILON).then_some(ratio),
+        overlay_ratio: ((overlay_ratio - eff.overlay_ratio).abs() > f64::EPSILON)
+            .then_some(overlay_ratio),
         open_mode: (state.open_mode != eff.open_mode).then(|| state.open_mode.clone()),
         auto_import_external: (state.auto_import_external != eff.auto_import_external)
             .then_some(state.auto_import_external),
@@ -1587,13 +1610,20 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
     app.refresh_data(None);
     let new_layout = app.settings.effective.panel_layout.clone();
     let new_ratio = app.settings.effective.panel_ratio;
+    let new_overlay_ratio = app.settings.effective.overlay_ratio;
     let pure_reset = was_reset && patch == SettingsPatch::default();
     let layout_changed = old_layout != new_layout
-        || (new_layout == "sidecar" && (old_ratio - new_ratio).abs() > f64::EPSILON);
+        || (new_layout == "sidecar" && (old_ratio - new_ratio).abs() > f64::EPSILON)
+        || (new_layout == "overlay"
+            && (old_overlay_ratio - new_overlay_ratio).abs() > f64::EPSILON);
     if layout_changed {
         match app.bridge.call(
             "switch_layout",
-            serde_json::json!({"layout": new_layout, "ratio": new_ratio}),
+            serde_json::json!({
+                "layout": new_layout,
+                "ratio": new_ratio,
+                "overlay_ratio": new_overlay_ratio
+            }),
         ) {
             Ok(_) => {
                 app.quit = true;
@@ -1635,6 +1665,7 @@ fn stage_settings_reset(app: &mut App, state: &SettingsState) -> Option<Modal> {
     let mut next = state.clone();
     next.panel_layout = base.panel_layout;
     next.panel_ratio = format!("{:.2}", base.panel_ratio);
+    next.overlay_ratio = format!("{:.2}", base.overlay_ratio);
     next.open_mode = base.open_mode;
     next.auto_import_external = base.auto_import_external;
     next.jump_on_open = base.jump_on_open;
@@ -1798,7 +1829,7 @@ fn modal_input_focused(app: &App) -> bool {
         return false;
     }
     match &app.modal {
-        Some(Modal::Settings(state)) => state.focus == S_RATIO,
+        Some(Modal::Settings(state)) => state.focus == S_RATIO || state.focus == S_OVERLAY_RATIO,
         Some(Modal::Form(form)) => form.focus < FIELD_COUNT,
         _ => false,
     }
@@ -2227,7 +2258,14 @@ fn draw_compact_text(
     x + w
 }
 
-fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16) -> u16 {
+fn draw_search_control(
+    f: &mut Frame,
+    app: &mut App,
+    x: u16,
+    y: u16,
+    max_x: u16,
+    show_label: bool,
+) -> u16 {
     if x >= max_x {
         return x;
     }
@@ -2325,7 +2363,11 @@ fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16)
         return max_x;
     }
     if app.search.is_empty() {
-        let text = format!("{search_icon}  ");
+        let text = if show_label {
+            format!("{search_icon} {}  ", t!("panel.main.search_label"))
+        } else {
+            format!("{search_icon}  ")
+        };
         return draw_compact_text(
             f,
             app,
@@ -2492,7 +2534,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         };
         let settings_w = UnicodeWidthStr::width(settings_text.as_str()) as u16;
         if inner.width >= HEADER_CONTROL_MIN_WIDTH && app.search_mode {
-            draw_search_control(f, app, left_x, y, right_limit);
+            draw_search_control(f, app, left_x, y, right_limit, show_labels);
         } else {
             let mut after = left_x;
             if inner.width >= HEADER_CONTROL_MIN_WIDTH
@@ -2511,7 +2553,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                 app.hits.push((rect, HitAction::Button(Btn::Settings)));
                 after = after.saturating_add(settings_w);
             }
-            draw_search_control(f, app, after, y, right_limit);
+            draw_search_control(f, app, after, y, right_limit, show_labels);
         }
     }
 
@@ -2808,7 +2850,10 @@ fn settings_select_value_label(state: &SettingsState, field: usize) -> Option<St
 
 fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
     match field {
-        S_LAYOUT => state.panel_layout = value.to_string(),
+        S_LAYOUT => {
+            state.panel_layout = value.to_string();
+            settings_fix_focus(state);
+        }
         S_OPEN_MODE => {
             state.open_mode = value.to_string();
             settings_fix_focus(state);
@@ -3619,17 +3664,25 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             t!("panel.settings.off").to_string()
         }
     };
-    let fields = [
-        (
-            S_LAYOUT,
-            t!("panel.settings.layout").to_string(),
-            settings_select_value_label(state, S_LAYOUT).unwrap_or_default(),
-        ),
-        (
+    let mut fields = vec![(
+        S_LAYOUT,
+        t!("panel.settings.layout").to_string(),
+        settings_select_value_label(state, S_LAYOUT).unwrap_or_default(),
+    )];
+    if state.panel_layout == "sidecar" {
+        fields.push((
             S_RATIO,
             t!("panel.settings.ratio", min = 0.05, max = 0.90).to_string(),
             state.panel_ratio.clone(),
-        ),
+        ));
+    } else {
+        fields.push((
+            S_OVERLAY_RATIO,
+            t!("panel.settings.overlay_ratio", min = 0.05, max = 0.90).to_string(),
+            state.overlay_ratio.clone(),
+        ));
+    }
+    fields.extend([
         (
             S_OPEN_MODE,
             t!("panel.settings.open_mode").to_string(),
@@ -3650,7 +3703,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             t!("panel.settings.language").to_string(),
             settings_select_value_label(state, S_LANGUAGE).unwrap_or_default(),
         ),
-    ];
+    ]);
     let longest_name = fields
         .iter()
         .map(|(_, display, _)| UnicodeWidthStr::width(display.as_str()))
@@ -4026,10 +4079,15 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
     Some(Modal::Form(form))
 }
 
-fn settings_visible_items(_open_mode: &str) -> Vec<usize> {
+fn settings_visible_items(state: &SettingsState) -> Vec<usize> {
+    let ratio_field = if state.panel_layout == "sidecar" {
+        S_RATIO
+    } else {
+        S_OVERLAY_RATIO
+    };
     vec![
         S_LAYOUT,
-        S_RATIO,
+        ratio_field,
         S_OPEN_MODE,
         S_AUTO_IMPORT,
         S_JUMP_ON_OPEN,
@@ -4041,7 +4099,7 @@ fn settings_visible_items(_open_mode: &str) -> Vec<usize> {
 }
 
 fn settings_fix_focus(state: &mut SettingsState) {
-    let items = settings_visible_items(&state.open_mode);
+    let items = settings_visible_items(state);
     if !items.contains(&state.focus) {
         state.focus = items
             .iter()
@@ -4052,7 +4110,7 @@ fn settings_fix_focus(state: &mut SettingsState) {
 }
 
 fn settings_move_focus(state: &mut SettingsState, delta: isize) {
-    let items = settings_visible_items(&state.open_mode);
+    let items = settings_visible_items(state);
     let n = items.len() as isize;
     let next = match items.iter().position(|idx| *idx == state.focus) {
         Some(pos) => (pos as isize + delta).rem_euclid(n) as usize,
@@ -4077,6 +4135,7 @@ fn settings_toggle_focus(state: &mut SettingsState) {
                 "sidecar"
             }
             .into();
+            settings_fix_focus(state);
         }
         S_OPEN_MODE => {
             state.open_mode = if state.open_mode == "tab" {
@@ -4151,7 +4210,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
             return Some(Modal::Settings(state));
         }
         KeyCode::Char(' ') => {
-            if state.focus != S_RATIO {
+            if state.focus != S_RATIO && state.focus != S_OVERLAY_RATIO {
                 app.select = open_settings_select(&state, state.focus);
             }
             return Some(Modal::Settings(state));
@@ -4171,7 +4230,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                 }
             };
         }
-        KeyCode::Char(c) if state.focus == S_RATIO => {
+        KeyCode::Char(c) if state.focus == S_RATIO || state.focus == S_OVERLAY_RATIO => {
             if !(c.is_ascii_digit() || c == '.') {
                 return Some(Modal::Settings(state));
             }
@@ -4194,6 +4253,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
 fn settings_text_mut(state: &mut SettingsState) -> Option<&mut String> {
     match state.focus {
         S_RATIO => Some(&mut state.panel_ratio),
+        S_OVERLAY_RATIO => Some(&mut state.overlay_ratio),
         _ => None,
     }
 }
@@ -4612,7 +4672,7 @@ fn handle_settings_field_click(
     mut state: SettingsState,
     idx: usize,
 ) -> Option<Modal> {
-    if !settings_visible_items(&state.open_mode).contains(&idx) {
+    if !settings_visible_items(&state).contains(&idx) {
         return Some(Modal::Settings(state));
     }
     state.focus = idx;
@@ -4635,6 +4695,7 @@ fn open_settings_modal(app: &mut App) {
     let state = SettingsState {
         panel_layout: eff.panel_layout.clone(),
         panel_ratio: format!("{:.2}", eff.panel_ratio),
+        overlay_ratio: format!("{:.2}", eff.overlay_ratio),
         open_mode: eff.open_mode.clone(),
         auto_import_external: eff.auto_import_external,
         jump_on_open: eff.jump_on_open,
@@ -4805,7 +4866,7 @@ fn apply_select_choice(app: &mut App, modal: Modal, option_idx: usize) -> Option
 fn open_select_field(app: &mut App, modal: Modal, field: usize) -> Option<Modal> {
     match modal {
         Modal::Settings(mut state) => {
-            if settings_visible_items(&state.open_mode).contains(&field) {
+            if settings_visible_items(&state).contains(&field) {
                 state.focus = field;
                 settings_fix_focus(&mut state);
                 app.select = open_settings_select(&state, field);
@@ -5353,8 +5414,8 @@ mod tests {
             assert!(header.contains(&label), "missing {key}: {header}");
         }
         assert!(
-            !header.contains(&t!("panel.main.search_label").to_string()),
-            "search should be icon-only: {header}"
+            header.contains(&t!("panel.main.search_label").to_string()),
+            "search button should show its label like other header buttons: {header}"
         );
         for icon in [Icon::New, Icon::LayoutOverlay, Icon::Settings, Icon::Search] {
             assert!(
@@ -5385,6 +5446,11 @@ mod tests {
         assert!(header.contains(test_icons().get(Icon::Close)), "{header}");
         assert!(header.contains(']'), "{header}");
         assert!(!header.contains("rex-ssh"), "{header}");
+        let before_input = header.split('[').next().unwrap_or(header);
+        assert!(
+            !before_input.contains(&t!("panel.main.search_label").to_string()),
+            "search label should hide once the input is active: {header}"
+        );
         app.search = "production".into();
         app.rebuild_rows(None);
         app.search_cursor_visible = true;
@@ -5539,6 +5605,40 @@ mod tests {
         };
         assert!(app.select.is_none());
         assert_eq!(state.language, "zh-CN");
+    }
+
+    #[test]
+    fn settings_ratio_field_follows_layout() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        handle_button(&mut app, Btn::Settings);
+        let sidecar_label = t!("panel.settings.ratio", min = 0.05, max = 0.90).to_string();
+        let overlay_label = t!("panel.settings.overlay_ratio", min = 0.05, max = 0.90).to_string();
+        let text = render_text(&mut app, 100, 30);
+        assert!(text.contains(&overlay_label), "{text}");
+        assert!(!text.contains(&sidecar_label), "{text}");
+
+        // Overlay layout: layout -> overlay ratio -> open mode.
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        match &app.modal {
+            Some(Modal::Settings(state)) => assert_eq!(state.focus, S_OPEN_MODE),
+            _ => panic!("settings modal missing"),
+        }
+
+        // Switch to sidecar: only the sidecar ratio row is shown and in tab order.
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.focus = S_LAYOUT;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        let text = render_text(&mut app, 100, 30);
+        assert!(text.contains(&sidecar_label), "{text}");
+        assert!(!text.contains(&overlay_label), "{text}");
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        match &app.modal {
+            Some(Modal::Settings(state)) => assert_eq!(state.focus, S_RATIO),
+            _ => panic!("settings modal missing"),
+        }
     }
 
     #[test]
@@ -5759,6 +5859,7 @@ mod tests {
                 assert!(state.reset_pending);
                 assert_eq!(state.open_mode, "tab");
                 assert_eq!(state.panel_ratio, "0.30");
+                assert_eq!(state.overlay_ratio, "0.90");
             }
             _ => panic!("settings modal missing after reset"),
         }
@@ -5789,6 +5890,7 @@ mod tests {
         assert!(app.modal.is_none());
         assert_eq!(app.settings.effective.open_mode, "tab");
         assert_eq!(app.settings.effective.panel_ratio, 0.30);
+        assert_eq!(app.settings.effective.overlay_ratio, 0.90);
         let saved = storage::load_settings_patch(&app.paths).unwrap();
         assert_eq!(saved, SettingsPatch::default());
     }
@@ -5829,6 +5931,16 @@ mod tests {
             selected_text.chars().position(|c| c == 'p'),
             text.chars().position(|c| c == 'p'),
             "selected={selected_text} unselected={text}"
+        );
+        let selected_alias = selected_only
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == "prod")
+            .expect("selected alias span");
+        assert_eq!(
+            selected_alias.style,
+            theme::accent(),
+            "selected host should match the header color"
         );
 
         let edit_label = t!("panel.row.action_edit");
@@ -6228,6 +6340,12 @@ mod tests {
         // Settings: text inputs are boxed, focused one shows a cursor, hints wrap.
         handle_button(&mut app, Btn::Settings);
         if let Some(Modal::Settings(st)) = &mut app.modal {
+            st.focus = S_OVERLAY_RATIO;
+        }
+        let text = render_text(&mut app, 80, 30);
+        assert!(text.contains("[ 0.90▏ ]"), "{text}");
+        if let Some(Modal::Settings(st)) = &mut app.modal {
+            st.panel_layout = "sidecar".into();
             st.focus = S_RATIO;
         }
         let text = render_text(&mut app, 80, 30);

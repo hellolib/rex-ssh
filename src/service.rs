@@ -558,6 +558,9 @@ pub fn save_settings(paths: &Paths, patch: &SettingsPatch) -> Result<(), String>
     if patch.panel_ratio.is_some() {
         merged.panel_ratio = patch.panel_ratio;
     }
+    if patch.overlay_ratio.is_some() {
+        merged.overlay_ratio = patch.overlay_ratio;
+    }
     if patch.open_mode.is_some() {
         merged.open_mode = patch.open_mode.clone();
     }

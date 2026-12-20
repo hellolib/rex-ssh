@@ -4,6 +4,12 @@
 
 [Rex](https://superlogical.com/rex/) 的 SSH 连接管理插件。它提供一个终端 UI 面板来管理 SSH 主机，并自动生成 OpenSSH 配置片段、使用系统钥匙串保存凭据，支持一键连接。
 
+## 界面截图
+
+| 浮层（Overlay） | 侧边栏（Sidecar） |
+| --- | --- |
+| ![浮层布局](assets/screenshots/overlay.png) | ![侧边栏布局](assets/screenshots/sidecar.png) |
+
 ## 功能
 
 - 主机列表，支持搜索、分组筛选和来源筛选；支持鼠标和键盘操作
@@ -49,6 +55,7 @@ require("rex-ssh").setup{
   key = "ctrl+alt+s",
   panel_layout = "overlay",     -- 或 "sidecar"
   panel_ratio = 0.30,           -- sidecar 布局宽度比例
+  overlay_ratio = 0.90,         -- overlay 悬浮窗大小比例（宽高）
   open_mode = "tab",            -- 或 "session"
   auto_import_external = false, -- 打开时自动导入未托管的 ~/.ssh/config 主机
   jump_on_open = true,          -- false：保持焦点在后台连接
@@ -114,7 +121,7 @@ cargo test
 cargo build --release
 ```
 
-如需在隔离环境做 Rex 集成测试，可把 `HOME`/`XDG_*` 指向临时目录并运行 `./install.sh --from-source`，然后使用临时配置执行 `rex server run --listen unix:///tmp/rex-ssh-test.sock`。版本号定义在 `Cargo.toml`（当前为 `v0.1.2`，已打标签）。
+如需在隔离环境做 Rex 集成测试，可把 `HOME`/`XDG_*` 指向临时目录并运行 `./install.sh --from-source`，然后使用临时配置执行 `rex server run --listen unix:///tmp/rex-ssh-test.sock`。版本号定义在 `Cargo.toml`（当前为 `v0.1.3`，已打标签）。
 
 ## 卸载
 
