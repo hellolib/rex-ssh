@@ -180,9 +180,6 @@ panel:
     title: "Settings"
     layout: "Panel layout"
     language: "Language"
-    icon_style: "Icon style"
-    icon_unicode: "Unicode text"
-    icon_ascii: "ASCII fallback"
     layout_sidecar: "sidecar"
     layout_overlay: "overlay"
     ratio: "Panel ratio (%{min}–%{max})"
@@ -196,10 +193,10 @@ panel:
     toggle_hint: "Enter/←→ to toggle"
     source: "Source: %{source}"
     layout_hint: "tab mode: current | ssh | <existing session>; the tab session field picks from the session list; panel_ratio range %{min}-%{max}."
-    mode_hint: "Session mode hides the tab session; language is auto | zh-CN | en-US; icon_style is unicode | ascii; auto_import_external defaults off, jump_on_open defaults on."
+    mode_hint: "Session mode hides the tab session; language is auto | zh-CN | en-US; auto_import_external defaults off, jump_on_open defaults on."
     save_hint: "Save writes settings.json and takes precedence over setup arguments; Reset clears settings.json."
     help_title: "Settings help"
-    help_body: "panel_layout  sidecar docks the panel beside the terminal; overlay floats it over the terminal.\n\npanel_ratio  sidecar width ratio, 0.05-0.90.\n\nopen_mode  tab opens a new window/tab; session creates a dedicated rex-ssh:<alias> session.\n\nauto_import_external  import unmanaged ~/.ssh/config hosts when the panel opens (default off).\n\njump_on_open  focus the new tab/session after connecting (default on).\n\nlanguage  interface language: auto | zh-CN | en-US.\n\nicon_style  unicode uses text-only Unicode symbols; ascii uses a pure ASCII fallback for terminals with missing glyphs or unexpected widths.\n\nSave  writes settings.json and overrides setup arguments.\n\nReset  clears settings.json back to defaults."
+    help_body: "panel_layout  sidecar docks the panel beside the terminal; overlay floats it over the terminal.\n\npanel_ratio  sidecar width ratio, 0.05-0.90.\n\nopen_mode  tab opens a new window/tab; session creates a dedicated rex-ssh:<alias> session.\n\nauto_import_external  import unmanaged ~/.ssh/config hosts when the panel opens (default off).\n\njump_on_open  focus the new tab/session after connecting (default on).\n\nlanguage  interface language: auto | zh-CN | en-US.\n\nSave  writes settings.json and overrides setup arguments.\n\nReset  clears settings.json back to defaults."
     error: "Error: %{error}"
   detail:
     title: " Details "
@@ -300,7 +297,7 @@ panel:
     about_version: "Version"
     about_repo: "Repository"
     about_github: "GitHub"
-    help_body: "Shortcuts\n  j/k or ↑/↓    select host\n  Enter         connect\n  /             search (Esc clears, Enter keeps filter)\n  n             new host\n  i             scan and import external ~/.ssh/config hosts\n  e             edit\n  d             delete\n  c             import external host as managed\n  h / H         hide selected external / restore hidden\n  g / x         group / source filter\n  s             settings\n  l             switch panel layout\n  ?             about\n  Esc           clear filters / close\n\nMouse\n  Click a host to select it; double-click to connect.\n  Click the row-tail actions to edit, delete, copy, or hide.\n  Scroll to move the selection; click buttons to act.\n\nIcons\n  [[HOST]] host   [[SELECTED]] selection\n  [[EDIT]] edit   [[DELETE]] delete\n  [[NEW]] new   [[OVERLAY]]/[[SIDECAR]] layout   [[SETTINGS]] settings   [[HELP]] help   [[CLOSE]] close\n  [[SEARCH]] search   [[COPY]] copy\n\nNotes\n  Enter creates a new tab every time.\n  External ssh config hosts are not auto-imported by default.\n"
+    help_body: "Shortcuts\n  j/k or ↑/↓    select host\n  Enter         connect\n  /             search (Esc clears, Enter keeps filter)\n  n             new host\n  i             scan and import external ~/.ssh/config hosts\n  e             edit\n  d             delete\n  c             import external host as managed\n  h / H         hide selected external / restore hidden\n  g / x         group / source filter\n  s             settings\n  l             switch panel layout\n  ?             about\n  Esc           clear filters / close\n\nMouse\n  Click a host to select it; double-click to connect.\n  Click the row-tail actions to edit, delete, copy, or hide.\n  Scroll to move the selection; click buttons to act.\n\nIcons\n  [[SELECTED]] selection\n  [[NEW]] new   [[HELP]] about   [[CLOSE]] close\n  [[LAYOUT]] layout   [[SETTINGS]] settings   [[SEARCH]] search\n  Edit, Copy, Delete show icons with text.\n\nNotes\n  Enter creates a new tab every time.\n  External ssh config hosts are not auto-imported by default.\n"
     help_close: "Close"
   toast:
     copy_host_done: "copied host as %{alias}"
@@ -367,7 +364,6 @@ model:
   invalid_panel_ratio: "invalid panel_ratio: %{ratio}"
   invalid_open_mode: "invalid open_mode: %{value}"
   invalid_language: "invalid language: %{value}"
-  invalid_icon_style: "invalid icon_style: %{value}"
 
 settings:
   invalid_setup_json: "invalid setup JSON: %{error}"

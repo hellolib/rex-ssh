@@ -1,5 +1,5 @@
 use crate::external::ExternalHost;
-use crate::icons::{self, Icon, IconSet, IconStyle};
+use crate::icons::{self, Icon, IconSet};
 use crate::keyring_store::{self, CredentialKind, KeyringStatus};
 use crate::model::{CredentialsState, HostRecord, SettingsPatch};
 use crate::paths::Paths;
@@ -23,7 +23,10 @@ use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+    Wrap,
+};
 use ratatui::{Frame, Terminal};
 use rust_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
@@ -526,7 +529,6 @@ struct SettingsState {
     auto_import_external: bool,
     jump_on_open: bool,
     language: String,
-    icon_style: String,
     show_help: bool,
     focus: usize,
     error: Option<String>,
@@ -538,10 +540,9 @@ const S_OPEN_MODE: usize = 2;
 const S_AUTO_IMPORT: usize = 3;
 const S_JUMP_ON_OPEN: usize = 4;
 const S_LANGUAGE: usize = 5;
-const S_ICON_STYLE: usize = 6;
-const S_BTN_SAVE: usize = 7;
-const S_BTN_RESET: usize = 8;
-const S_BTN_CANCEL: usize = 9;
+const S_BTN_SAVE: usize = 6;
+const S_BTN_RESET: usize = 7;
+const S_BTN_CANCEL: usize = 8;
 
 #[derive(Debug, Clone)]
 enum Modal {
@@ -637,9 +638,7 @@ struct App {
 
 impl App {
     fn icons(&self) -> &'static IconSet {
-        IconStyle::parse(&self.settings.effective.icon_style)
-            .unwrap_or(IconStyle::UnicodeText)
-            .icons()
+        &icons::UNICODE_TEXT
     }
 
     fn new(paths: Paths, socket: &str, label: &str) -> Self {
@@ -1293,7 +1292,6 @@ impl App {
             auto_import_external: None,
             jump_on_open: None,
             language: None,
-            icon_style: None,
         };
         if let Err(e) = service::save_settings(&self.paths, &patch) {
             self.toast(
@@ -1316,7 +1314,6 @@ impl App {
                     auto_import_external: None,
                     jump_on_open: None,
                     language: None,
-                    icon_style: None,
                 };
                 let _ = service::save_settings(&self.paths, &restore);
                 let _ = self.refresh_settings();
@@ -1547,7 +1544,6 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
             .then_some(state.auto_import_external),
         jump_on_open: (state.jump_on_open != eff.jump_on_open).then_some(state.jump_on_open),
         language: (state.language != eff.language).then(|| state.language.clone()),
-        icon_style: (state.icon_style != eff.icon_style).then(|| state.icon_style.clone()),
     };
     if let Err(e) = service::save_settings(&app.paths, &patch) {
         return Some(error_modal(
@@ -1936,44 +1932,36 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
         .split(vertical[1])[1]
 }
 
-fn row_action_label(action: RowAction, managed: bool, show_text: bool, icons: &IconSet) -> String {
+fn row_action_label(action: RowAction, managed: bool, compact: bool, icons: &IconSet) -> String {
     if managed {
+        if compact {
+            return match action {
+                RowAction::Edit => format!("{} ", icons.get(Icon::Edit)),
+                RowAction::Copy => format!("{} ", icons.get(Icon::Copy)),
+                RowAction::Delete => format!("{} ", icons.get(Icon::Delete)),
+                RowAction::Hide => t!("panel.row.action_hide").to_string(),
+            };
+        }
         return match action {
             RowAction::Edit => {
-                if show_text {
-                    format!("{} {} ", icons.get(Icon::Edit), t!("panel.row.action_edit"))
-                } else {
-                    format!("{} ", icons.get(Icon::Edit))
-                }
+                format!("{} {} ", icons.get(Icon::Edit), t!("panel.row.action_edit"))
             }
-            RowAction::Copy => {
-                if show_text {
-                    format!(
-                        "{} {} ",
-                        icons.get(Icon::Copy),
-                        t!("panel.row.action_duplicate")
-                    )
-                } else {
-                    format!("{} ", icons.get(Icon::Copy))
-                }
-            }
-            RowAction::Delete => {
-                if show_text {
-                    format!(
-                        "{} {} ",
-                        icons.get(Icon::Delete),
-                        t!("panel.row.action_delete")
-                    )
-                } else {
-                    format!("{} ", icons.get(Icon::Delete))
-                }
-            }
+            RowAction::Copy => format!(
+                "{} {} ",
+                icons.get(Icon::Copy),
+                t!("panel.row.action_duplicate")
+            ),
+            RowAction::Delete => format!(
+                "{} {} ",
+                icons.get(Icon::Delete),
+                t!("panel.row.action_delete")
+            ),
             RowAction::Hide => t!("panel.row.action_hide").to_string(),
         };
     }
     match action {
-        RowAction::Edit => icons.get(Icon::Edit).to_string(),
-        RowAction::Delete => format!("{} ", icons.get(Icon::Delete)),
+        RowAction::Edit => format!("{} ", t!("panel.row.action_edit")),
+        RowAction::Delete => format!("{} ", t!("panel.row.action_delete")),
         RowAction::Copy => t!("panel.row.action_copy").to_string(),
         RowAction::Hide => t!("panel.row.action_hide").to_string(),
     }
@@ -1992,6 +1980,7 @@ fn row_line(
     selected: bool,
     hovered: bool,
     width: usize,
+    panel_width: u16,
     icons: &IconSet,
 ) -> (Line<'static>, Vec<(usize, usize, RowAction)>) {
     let actions = if selected || hovered {
@@ -1999,22 +1988,32 @@ fn row_line(
     } else {
         Vec::new()
     };
-    // Same responsive rule as the header bar: captions appear only when wide.
-    let show_text = width >= HEADER_LABEL_MIN_WIDTH as usize;
-    let labels: Vec<String> = actions
+    let full_labels: Vec<String> = actions
         .iter()
-        .map(|action| {
-            format!(
-                " {}",
-                row_action_label(*action, row.managed, show_text, icons)
-            )
-        })
+        .map(|action| format!(" {}", row_action_label(*action, row.managed, false, icons)))
         .collect();
-    let actions_width: usize = labels
+    let compact_labels: Vec<String> = actions
+        .iter()
+        .map(|action| format!(" {}", row_action_label(*action, row.managed, true, icons)))
+        .collect();
+    let full_width: usize = full_labels
         .iter()
         .map(|label| UnicodeWidthStr::width(label.as_str()))
         .sum();
-    let show_actions = !labels.is_empty() && width >= actions_width + 12;
+    let compact_width: usize = compact_labels
+        .iter()
+        .map(|label| UnicodeWidthStr::width(label.as_str()))
+        .sum();
+    let header_labels = panel_width >= HEADER_LABEL_MIN_WIDTH;
+    let header_icons = panel_width >= HEADER_CONTROL_MIN_WIDTH;
+    let (labels, actions_width, show_actions) =
+        if header_labels && !full_labels.is_empty() && width >= full_width + 4 {
+            (full_labels, full_width, true)
+        } else if header_icons && compact_width < full_width && width >= compact_width + 7 {
+            (compact_labels, compact_width, true)
+        } else {
+            (Vec::new(), 0, false)
+        };
     let left_width = if show_actions {
         width.saturating_sub(actions_width)
     } else {
@@ -2036,16 +2035,6 @@ fn row_line(
         },
     ));
     let mut used = UnicodeWidthStr::width(mark.as_str());
-    let host_icon = format!(
-        "{} ",
-        if selected {
-            icons.get(Icon::HostActive)
-        } else {
-            icons.get(Icon::Host)
-        }
-    );
-    used += UnicodeWidthStr::width(host_icon.as_str());
-    spans.push(Span::styled(host_icon, theme::text()));
 
     let alias_style = if selected {
         theme::selected()
@@ -2161,10 +2150,7 @@ fn detail_lines(app: &App, row: &RowItem, width: usize) -> Vec<Line<'static>> {
         .unwrap_or(0);
     let icons = app.icons();
     let mut lines: Vec<Line<'static>> = Vec::new();
-    lines.push(Line::from(vec![
-        Span::styled(format!("{} ", icons.get(Icon::Host)), theme::accent()),
-        Span::styled(row.alias.clone(), theme::title()),
-    ]));
+    lines.push(Line::from(Span::styled(row.alias.clone(), theme::title())));
     if width > 0 {
         lines.push(Line::from(Span::styled(
             icons.get(Icon::Separator).repeat(width),
@@ -2238,12 +2224,14 @@ fn draw_search_control(
     x: u16,
     y: u16,
     max_x: u16,
-    label: Option<&str>,
+    show_label: bool,
 ) -> u16 {
     if x >= max_x {
         return x;
     }
     let width = max_x - x;
+    let search_label = t!("panel.main.search_label").to_string();
+    let search_icon = app.icons().get(Icon::Search);
     if app.search_mode {
         if width < 8 {
             return draw_compact_text(
@@ -2252,7 +2240,7 @@ fn draw_search_control(
                 x,
                 y,
                 max_x,
-                &format!(" {} ", app.icons().get(Icon::Search)),
+                &format!(" {search_icon} {search_label} "),
                 theme::accent(),
                 Some(HitAction::Button(Btn::Search)),
             );
@@ -2274,9 +2262,15 @@ fn draw_search_control(
             Paragraph::new("]").style(theme::border()),
             Rect::new(right_border_x, y, 1, 1),
         );
-        let prefix_w = 3u16.min(inner_right.saturating_sub(inner_x));
+        let prefix = if width >= 20 {
+            format!(" {search_icon} {search_label} ")
+        } else {
+            format!(" {search_icon} ")
+        };
+        let prefix_w = (UnicodeWidthStr::width(prefix.as_str()) as u16)
+            .min(inner_right.saturating_sub(inner_x));
         f.render_widget(
-            Paragraph::new(format!(" {} ", app.icons().get(Icon::Search))).style(theme::accent()),
+            Paragraph::new(prefix).style(theme::accent()),
             Rect::new(inner_x, y, prefix_w, 1),
         );
         app.hits.push((
@@ -2334,10 +2328,10 @@ fn draw_search_control(
         return max_x;
     }
     if app.search.is_empty() {
-        let search_icon = app.icons().get(Icon::Search);
-        let text = match label {
-            Some(label) => format!("{search_icon} {label}  "),
-            None => format!("{search_icon} "),
+        let text = if show_label {
+            format!("{search_icon} {search_label}  ")
+        } else {
+            format!("{search_icon}  ")
         };
         return draw_compact_text(
             f,
@@ -2352,7 +2346,12 @@ fn draw_search_control(
     }
     let clear_w = 3u16.min(max_x - x);
     let text_max = max_x.saturating_sub(x + clear_w);
-    let chip = format!("{} {} ", app.icons().get(Icon::Search), app.search);
+    let title = if show_label {
+        format!("{search_icon} {search_label}")
+    } else {
+        search_icon.to_string()
+    };
+    let chip = format!("{title} {} ", app.search);
     let shown = truncate_width(&chip, text_max as usize);
     let w = (UnicodeWidthStr::width(shown.as_str()) as u16).min(text_max);
     if w > 0 {
@@ -2399,6 +2398,16 @@ fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 const HEADER_LABEL_MIN_WIDTH: u16 = 72;
+const HEADER_CONTROL_MIN_WIDTH: u16 = 18;
+const HELP_WHEEL_STEP: u16 = 3;
+
+fn panel_layout_icon(app: &App) -> Icon {
+    if app.settings.effective.panel_layout == "sidecar" {
+        Icon::Layout
+    } else {
+        Icon::LayoutOverlay
+    }
+}
 
 fn hovered_header_hint(app: &App) -> Option<String> {
     let (col, row) = app.mouse_pos?;
@@ -2420,6 +2429,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     app.hits.clear();
     let layout = app.settings.effective.panel_layout.clone();
     let is_sidecar = layout == "sidecar";
+    let layout_icon = panel_layout_icon(app);
     let inner = if is_sidecar {
         area
     } else {
@@ -2462,17 +2472,12 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
 
         let icons = app.icons();
 
-        let layout_icon = if app.settings.effective.panel_layout == "sidecar" {
-            icons.get(Icon::Overlay)
-        } else {
-            icons.get(Icon::Sidecar)
-        };
         let mut left_x = inner.x.saturating_add(1).min(right_limit);
-        if inner.width >= 18 && !app.search_mode {
+        if inner.width >= HEADER_CONTROL_MIN_WIDTH && !app.search_mode {
             let text = if show_labels {
                 format!("{} {}  ", icons.get(Icon::New), t!("panel.main.new"))
             } else {
-                format!("{} ", icons.get(Icon::New))
+                format!("{}  ", icons.get(Icon::New))
             };
             let w = UnicodeWidthStr::width(text.as_str()) as u16;
             if left_x.saturating_add(w) <= right_limit {
@@ -2482,11 +2487,10 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                 left_x = left_x.saturating_add(w);
             }
         }
-        let search_label = show_labels.then(|| t!("panel.main.search_label").to_string());
         let layout_text = if show_labels {
-            format!("{layout_icon} {}  ", t!("panel.main.layout"))
+            format!("{} {}  ", icons.get(layout_icon), t!("panel.main.layout"))
         } else {
-            format!("{layout_icon} ")
+            format!("{}  ", icons.get(layout_icon))
         };
         let layout_w = UnicodeWidthStr::width(layout_text.as_str()) as u16;
         let settings_text = if show_labels {
@@ -2496,26 +2500,30 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                 t!("panel.main.settings")
             )
         } else {
-            format!("{} ", icons.get(Icon::Settings))
+            format!("{}  ", icons.get(Icon::Settings))
         };
         let settings_w = UnicodeWidthStr::width(settings_text.as_str()) as u16;
-        if inner.width >= 18 && app.search_mode {
-            draw_search_control(f, app, left_x, y, right_limit, None);
+        if inner.width >= HEADER_CONTROL_MIN_WIDTH && app.search_mode {
+            draw_search_control(f, app, left_x, y, right_limit, show_labels);
         } else {
             let mut after = left_x;
-            if inner.width >= 18 && after.saturating_add(layout_w) <= right_limit {
+            if inner.width >= HEADER_CONTROL_MIN_WIDTH
+                && after.saturating_add(layout_w) <= right_limit
+            {
                 let rect = Rect::new(after, y, layout_w, 1);
                 f.render_widget(Paragraph::new(layout_text).style(theme::accent()), rect);
                 app.hits.push((rect, HitAction::Button(Btn::Layout)));
                 after = after.saturating_add(layout_w);
             }
-            if inner.width >= 18 && after.saturating_add(settings_w) <= right_limit {
+            if inner.width >= HEADER_CONTROL_MIN_WIDTH
+                && after.saturating_add(settings_w) <= right_limit
+            {
                 let rect = Rect::new(after, y, settings_w, 1);
                 f.render_widget(Paragraph::new(settings_text).style(theme::accent()), rect);
                 app.hits.push((rect, HitAction::Button(Btn::Settings)));
                 after = after.saturating_add(settings_w);
             }
-            draw_search_control(f, app, after, y, right_limit, search_label.as_deref());
+            draw_search_control(f, app, after, y, right_limit, show_labels);
         }
     }
 
@@ -2574,7 +2582,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             content
         };
         if is_sidecar || inner.width < 64 {
-            draw_list(f, app, content);
+            draw_list(f, app, content, inner.width);
         } else {
             let detail_w = ((content.width as u32 * 48 / 100) as u16)
                 .clamp(28, 42)
@@ -2588,7 +2596,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                     Constraint::Length(detail_w),
                 ])
                 .split(content);
-            draw_list(f, app, chunks[0]);
+            draw_list(f, app, chunks[0], inner.width);
             let sep = Block::default()
                 .borders(Borders::LEFT)
                 .border_style(theme::border());
@@ -2615,7 +2623,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     draw_bottom_bar(f, app, Rect::new(inner.x, bottom_bar_y, inner.width, 1));
 }
 
-fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
+fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16) {
     if area.height == 0 || area.width == 0 {
         return;
     }
@@ -2657,7 +2665,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect) {
         let hovered = app.mouse_pos.is_some_and(|(c, r)| {
             c >= rect.x && c < rect.x + rect.width && r >= rect.y && r < rect.y + rect.height
         });
-        let (line, action_hits) = row_line(&row, selected, hovered, width, icons);
+        let (line, action_hits) = row_line(&row, selected, hovered, width, panel_width, icons);
         f.render_widget(Paragraph::new(Text::from(vec![line])), rect);
         for (offset, len, action) in action_hits {
             let ax = rect.x.saturating_add(offset as u16);
@@ -2780,23 +2788,6 @@ fn settings_select_options(
                 .unwrap_or(0);
             Some((options, current))
         }
-        S_ICON_STYLE => {
-            let options = vec![
-                (
-                    "unicode".to_string(),
-                    t!("panel.settings.icon_unicode").to_string(),
-                ),
-                (
-                    "ascii".to_string(),
-                    t!("panel.settings.icon_ascii").to_string(),
-                ),
-            ];
-            let current = options
-                .iter()
-                .position(|(v, _)| v == &state.icon_style)
-                .unwrap_or(0);
-            Some((options, current))
-        }
         _ => None,
     }
 }
@@ -2811,7 +2802,6 @@ fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
         S_AUTO_IMPORT => state.auto_import_external = value == "on",
         S_JUMP_ON_OPEN => state.jump_on_open = value == "on",
         S_LANGUAGE => state.language = value.to_string(),
-        S_ICON_STYLE => state.icon_style = value.to_string(),
         _ => {}
     }
 }
@@ -3106,19 +3096,15 @@ fn error_title() -> String {
     t!("panel.modal.error_title").to_string()
 }
 
-fn help_body_text(icons: &IconSet) -> String {
+fn help_body_text(icons: &IconSet, layout_icon: Icon) -> String {
     let mut body = t!("panel.modal.help_body").to_string();
     for (placeholder, icon) in [
         ("[[HOST]]", Icon::Host),
         ("[[SELECTED]]", Icon::Selected),
-        ("[[EDIT]]", Icon::Edit),
-        ("[[COPY]]", Icon::Copy),
-        ("[[DELETE]]", Icon::Delete),
         ("[[NEW]]", Icon::New),
-        ("[[OVERLAY]]", Icon::Overlay),
-        ("[[SIDECAR]]", Icon::Sidecar),
-        ("[[SETTINGS]]", Icon::Settings),
         ("[[HELP]]", Icon::Help),
+        ("[[LAYOUT]]", layout_icon),
+        ("[[SETTINGS]]", Icon::Settings),
         ("[[SEARCH]]", Icon::Search),
         ("[[CLOSE]]", Icon::Close),
     ] {
@@ -3234,22 +3220,49 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     f.render_widget(help_block, help_area);
     let mut max_scroll = 0u16;
     if help_inner.height > 0 && help_inner.width > 0 {
-        let raw = help_body_text(app.icons());
-        let all_lines: Vec<Line<'static>> = raw
-            .lines()
-            .map(|line| {
-                Line::from(Span::styled(
-                    truncate_width(line, help_inner.width as usize),
-                    theme::text(),
-                ))
-            })
-            .collect();
+        let raw = help_body_text(app.icons(), panel_layout_icon(app));
+        let build_lines = |wrap_cols: usize| -> Vec<Line<'static>> {
+            raw.lines()
+                .flat_map(|line| wrap_width(line, wrap_cols))
+                .map(|line| Line::from(Span::styled(line, theme::text())))
+                .collect()
+        };
         let msg_h = help_inner.height as usize;
-        max_scroll = all_lines.len().saturating_sub(msg_h) as u16;
+        let mut all_lines = build_lines(help_inner.width as usize);
+        let show_scrollbar = all_lines.len() > msg_h && help_inner.width > 1;
+        let content_w = if show_scrollbar {
+            let wrapped_w = help_inner.width - 1;
+            all_lines = build_lines(wrapped_w as usize);
+            wrapped_w
+        } else {
+            help_inner.width
+        };
+        let total_lines = all_lines.len();
+        max_scroll = total_lines.saturating_sub(msg_h) as u16;
         app.help_scroll = app.help_scroll.min(max_scroll);
         let start = app.help_scroll as usize;
         let visible: Vec<Line<'static>> = all_lines.into_iter().skip(start).take(msg_h).collect();
-        f.render_widget(Paragraph::new(Text::from(visible)), help_inner);
+        let help_view = Rect::new(help_inner.x, help_inner.y, content_w, help_inner.height);
+        f.render_widget(Paragraph::new(Text::from(visible)), help_view);
+        if show_scrollbar {
+            let scrollbar_area = Rect::new(
+                help_inner.x + help_inner.width - 1,
+                help_inner.y,
+                1,
+                help_inner.height,
+            );
+            let mut state = ScrollbarState::new(total_lines)
+                .position(start)
+                .viewport_content_length(msg_h);
+            let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(Some("↑"))
+                .end_symbol(Some("↓"))
+                .track_symbol(Some("│"))
+                .thumb_symbol("█")
+                .style(theme::muted())
+                .thumb_style(theme::accent());
+            f.render_stateful_widget(scrollbar, scrollbar_area, &mut state);
+        }
     }
 
     let y = inner.y + inner.height.saturating_sub(1);
@@ -3594,7 +3607,6 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         ),
         (S_JUMP_ON_OPEN, "jump_on_open", on_off(state.jump_on_open)),
         (S_LANGUAGE, "language", state.language.clone()),
-        (S_ICON_STYLE, "icon_style", state.icon_style.clone()),
     ];
     let name_w = if inner.width >= 64 {
         20usize
@@ -3968,7 +3980,6 @@ fn settings_visible_items(_open_mode: &str) -> Vec<usize> {
         S_AUTO_IMPORT,
         S_JUMP_ON_OPEN,
         S_LANGUAGE,
-        S_ICON_STYLE,
         S_BTN_SAVE,
         S_BTN_RESET,
         S_BTN_CANCEL,
@@ -4029,14 +4040,6 @@ fn settings_toggle_focus(state: &mut SettingsState) {
                 "auto" => "zh-CN",
                 "zh-CN" => "en-US",
                 _ => "auto",
-            }
-            .to_string();
-        }
-        S_ICON_STYLE => {
-            state.icon_style = if state.icon_style == "ascii" {
-                "unicode"
-            } else {
-                "ascii"
             }
             .to_string();
         }
@@ -4104,8 +4107,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                 S_BTN_SAVE => save_settings_modal(app, &state),
                 S_BTN_RESET => reset_settings_modal(app, &state),
                 S_BTN_CANCEL => None,
-                S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_LANGUAGE
-                | S_ICON_STYLE => {
+                S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_LANGUAGE => {
                     app.select = open_settings_select(&state, state.focus);
                     Some(Modal::Settings(state))
                 }
@@ -4192,6 +4194,12 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
                     }
                     KeyCode::PageDown => {
                         app.help_scroll = app.help_scroll.saturating_add(10);
+                    }
+                    KeyCode::Home => {
+                        app.help_scroll = 0;
+                    }
+                    KeyCode::End => {
+                        app.help_scroll = u16::MAX;
                     }
                     _ => {}
                 }
@@ -4573,7 +4581,6 @@ fn open_settings_modal(app: &mut App) {
         auto_import_external: eff.auto_import_external,
         jump_on_open: eff.jump_on_open,
         language: eff.language.clone(),
-        icon_style: eff.icon_style.clone(),
         show_help: false,
         focus: 0,
         error: None,
@@ -4761,16 +4768,20 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
     app.mouse_pos = Some((col, row));
     match kind {
         MouseEventKind::Moved => {}
-        MouseEventKind::ScrollDown => {
-            if app.modal.is_none() {
-                app.move_selection(1);
+        MouseEventKind::ScrollDown => match app.modal.as_ref() {
+            None => app.move_selection(1),
+            Some(Modal::Help) => {
+                app.help_scroll = app.help_scroll.saturating_add(HELP_WHEEL_STEP);
             }
-        }
-        MouseEventKind::ScrollUp => {
-            if app.modal.is_none() {
-                app.move_selection(-1);
+            Some(_) => {}
+        },
+        MouseEventKind::ScrollUp => match app.modal.as_ref() {
+            None => app.move_selection(-1),
+            Some(Modal::Help) => {
+                app.help_scroll = app.help_scroll.saturating_sub(HELP_WHEEL_STEP);
             }
-        }
+            Some(_) => {}
+        },
         MouseEventKind::Down(MouseButton::Left) => {
             let hit = hit_at(app, col, row);
             if app.modal.is_none() && app.search_mode {
@@ -5080,7 +5091,7 @@ mod tests {
     use super::*;
 
     fn test_icons() -> &'static IconSet {
-        IconStyle::UnicodeText.icons()
+        &icons::UNICODE_TEXT
     }
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
@@ -5265,9 +5276,10 @@ mod tests {
         seed_hosts(&paths);
         let mut app = test_app(paths);
         let text = render_text(&mut app, 100, 30);
+        let search_label = t!("panel.main.search_label").to_string();
         let header = text
             .lines()
-            .find(|line| line.contains(test_icons().get(Icon::Search)))
+            .find(|line| line.contains(&search_label))
             .expect("header row");
         for key in [
             "panel.main.search_label",
@@ -5282,6 +5294,12 @@ mod tests {
                 _ => t!("panel.main.settings").to_string(),
             };
             assert!(header.contains(&label), "missing {key}: {header}");
+        }
+        for icon in [Icon::New, Icon::LayoutOverlay, Icon::Settings, Icon::Search] {
+            assert!(
+                header.contains(test_icons().get(icon)),
+                "missing header icon {icon:?}: {header}"
+            );
         }
         let close_label = t!("panel.main.close").to_string();
         assert!(!header.contains(&close_label), "{header}");
@@ -5302,7 +5320,7 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         let header_idx = lines
             .iter()
-            .position(|line| line.contains('[') && line.contains(test_icons().get(Icon::Search)))
+            .position(|line| line.contains('[') && line.contains(&search_label))
             .expect("header row");
         let header = lines[header_idx];
         assert!(header.contains(test_icons().get(Icon::Close)), "{header}");
@@ -5318,7 +5336,7 @@ mod tests {
             .expect("header search input");
         assert!(!header.contains("rex-ssh"), "{header}");
         assert!(header.contains("production▏"), "{header}");
-        assert!(header.contains(test_icons().get(Icon::Search)), "{header}");
+        assert!(header.contains(&search_label), "{header}");
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
         let header = text
@@ -5327,6 +5345,57 @@ mod tests {
             .expect("header search input");
         assert!(!header.contains('▏'), "{header}");
         assert!(header.contains("production"), "{header}");
+    }
+
+    #[test]
+    fn header_layout_icon_tracks_panel_layout() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        let search_label = t!("panel.main.search_label").to_string();
+
+        app.settings.effective.panel_layout = "sidecar".into();
+        let text = render_text(&mut app, 100, 30);
+        let header = text
+            .lines()
+            .find(|line| line.contains(&search_label))
+            .expect("header row");
+        assert!(header.contains(test_icons().get(Icon::Layout)), "{header}");
+        assert!(
+            !header.contains(test_icons().get(Icon::LayoutOverlay)),
+            "{header}"
+        );
+
+        app.settings.effective.panel_layout = "overlay".into();
+        let text = render_text(&mut app, 100, 30);
+        let header = text
+            .lines()
+            .find(|line| line.contains(&search_label))
+            .expect("header row");
+        assert!(
+            header.contains(test_icons().get(Icon::LayoutOverlay)),
+            "{header}"
+        );
+        assert!(!header.contains(test_icons().get(Icon::Layout)), "{header}");
+    }
+
+    #[test]
+    fn compact_header_spacing_matches_all_controls() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        let text = render_text(&mut app, 60, 30);
+        let expected = format!(
+            "{}  {}  {}  {}",
+            test_icons().get(Icon::New),
+            test_icons().get(Icon::LayoutOverlay),
+            test_icons().get(Icon::Settings),
+            test_icons().get(Icon::Search)
+        );
+        assert!(
+            text.contains(&expected),
+            "missing compact header {expected:?}:\n{text}"
+        );
     }
 
     #[test]
@@ -5618,13 +5687,14 @@ mod tests {
             .find(|r| r.alias == "prod")
             .cloned()
             .unwrap();
-        let (line, _) = row_line(&row, false, false, 80, test_icons());
+        let (line, _) = row_line(&row, false, false, 80, 100, test_icons());
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(text.contains("prod"), "{text}");
         assert!(!text.contains("10.0.0.1"), "{text}");
         assert!(!text.contains("web"), "{text}");
-        assert!(text.contains(test_icons().get(Icon::Host)), "{text}");
-        let (selected_only, _) = row_line(&row, true, false, 80, test_icons());
+        assert!(!text.contains(test_icons().get(Icon::Host)), "{text}");
+        assert!(!text.contains(test_icons().get(Icon::HostActive)), "{text}");
+        let (selected_only, _) = row_line(&row, true, false, 80, 100, test_icons());
         let selected_text: String = selected_only
             .spans
             .iter()
@@ -5634,20 +5704,9 @@ mod tests {
             selected_text.starts_with(&format!("{} ", test_icons().get(Icon::Selected))),
             "{selected_text}"
         );
-
         assert!(
-            selected_text.contains(test_icons().get(Icon::HostActive)),
+            !selected_text.contains(test_icons().get(Icon::HostActive)),
             "{selected_text}"
-        );
-        assert!(text.contains(test_icons().get(Icon::Host)), "{text}");
-        assert!(!text.contains(test_icons().get(Icon::HostActive)), "{text}");
-        assert_eq!(
-            selected_text
-                .find(test_icons().get(Icon::HostActive))
-                .map(|i| selected_text[..i].chars().count()),
-            text.find(test_icons().get(Icon::Host))
-                .map(|i| text[..i].chars().count()),
-            "selected={selected_text} unselected={text}"
         );
         assert_eq!(
             selected_text.chars().position(|c| c == 'p'),
@@ -5655,52 +5714,120 @@ mod tests {
             "selected={selected_text} unselected={text}"
         );
 
-        let edit = test_icons().get(Icon::Edit);
-        let delete = test_icons().get(Icon::Delete);
-        let copy = t!("panel.row.action_copy");
-        let (hovered, actions) = row_line(&row, true, true, 100, test_icons());
-        let hovered_text: String = hovered.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(hovered_text.contains(edit), "{hovered_text}");
-        assert!(hovered_text.contains(delete), "{hovered_text}");
-        assert!(
-            hovered_text.contains(test_icons().get(Icon::Copy)),
-            "{hovered_text}"
-        );
-        assert!(!hovered_text.contains(copy.as_ref()), "{hovered_text}");
-        assert_eq!(actions.len(), 3);
-        assert_eq!(actions[1].2, RowAction::Copy);
-        // Wide rows show captions after the icons; narrow rows fall back to icons only.
         let edit_label = t!("panel.row.action_edit");
         let copy_label = t!("panel.row.action_duplicate");
         let delete_label = t!("panel.row.action_delete");
+        let copy = t!("panel.row.action_copy");
+        let (hovered, actions) = row_line(&row, true, true, 100, 100, test_icons());
+        let hovered_text: String = hovered.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(hovered_text.contains(edit_label.as_ref()), "{hovered_text}");
-        assert!(hovered_text.contains(copy_label.as_ref()), "{hovered_text}");
+        assert!(
+            hovered_text.contains(test_icons().get(Icon::Edit)),
+            "{hovered_text}"
+        );
         assert!(
             hovered_text.contains(delete_label.as_ref()),
             "{hovered_text}"
         );
-        let (narrow_line, _) = row_line(&row, true, true, 50, test_icons());
+        assert!(
+            hovered_text.contains(test_icons().get(Icon::Delete)),
+            "{hovered_text}"
+        );
+        assert!(
+            hovered_text.contains(test_icons().get(Icon::Copy)),
+            "{hovered_text}"
+        );
+        assert!(hovered_text.contains(copy_label.as_ref()), "{hovered_text}");
+        assert!(!hovered_text.contains(copy.as_ref()), "{hovered_text}");
+        assert_eq!(actions.len(), 3);
+        assert_eq!(actions[1].2, RowAction::Copy);
+        // Full labels stay visible while there is room for them.
+        let (narrow_line, _) = row_line(&row, true, true, 50, 100, test_icons());
         let narrow_text: String = narrow_line
             .spans
             .iter()
             .map(|s| s.content.as_ref())
             .collect();
+        assert!(narrow_text.contains(edit_label.as_ref()), "{narrow_text}");
         assert!(
             narrow_text.contains(test_icons().get(Icon::Edit)),
+            "{narrow_text}"
+        );
+        assert!(
+            narrow_text.contains(test_icons().get(Icon::Delete)),
             "{narrow_text}"
         );
         assert!(
             narrow_text.contains(test_icons().get(Icon::Copy)),
             "{narrow_text}"
         );
-        assert!(!narrow_text.contains(edit_label.as_ref()), "{narrow_text}");
-        assert!(!narrow_text.contains(copy_label.as_ref()), "{narrow_text}");
+        assert!(narrow_text.contains(copy_label.as_ref()), "{narrow_text}");
+        assert!(narrow_text.contains(delete_label.as_ref()), "{narrow_text}");
+
+        // Header label breakpoint controls whether rows use labels or icons.
+        let (header_compact_line, _) = row_line(&row, true, true, 50, 71, test_icons());
+        let header_compact_text: String = header_compact_line
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(
+            !header_compact_text.contains(edit_label.as_ref()),
+            "{header_compact_text}"
+        );
+        let (header_full_line, _) = row_line(&row, true, true, 50, 72, test_icons());
+        let header_full_text: String = header_full_line
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert!(
+            header_full_text.contains(edit_label.as_ref()),
+            "{header_full_text}"
+        );
+
+        // Narrower rows keep the actions as icon-only buttons.
+        let (compact_line, compact_actions) = row_line(&row, true, true, 24, 24, test_icons());
+        let compact_text: String = compact_line
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(compact_actions.len(), 3);
+        assert!(
+            compact_text.contains(test_icons().get(Icon::Edit)),
+            "{compact_text}"
+        );
+        assert!(
+            compact_text.contains(test_icons().get(Icon::Copy)),
+            "{compact_text}"
+        );
+        assert!(
+            compact_text.contains(test_icons().get(Icon::Delete)),
+            "{compact_text}"
+        );
+        assert!(
+            !compact_text.contains(edit_label.as_ref()),
+            "{compact_text}"
+        );
+        assert!(
+            !compact_text.contains(copy_label.as_ref()),
+            "{compact_text}"
+        );
+        assert!(
+            !compact_text.contains(delete_label.as_ref()),
+            "{compact_text}"
+        );
+
+        let (tiny_line, tiny_actions) = row_line(&row, true, true, 10, 10, test_icons());
+        let tiny_text: String = tiny_line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(tiny_actions.is_empty(), "{tiny_text}");
 
         // Leftover external rows expose import/hide actions instead of edit/delete.
         app.manual_external_scan = true;
         app.refresh_data(None);
         let ext = app.rows.iter().find(|r| !r.managed).cloned().unwrap();
-        let (ext_line, ext_actions) = row_line(&ext, true, true, 100, test_icons());
+        let (ext_line, ext_actions) = row_line(&ext, true, true, 100, 100, test_icons());
         let ext_text: String = ext_line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(ext_text.contains(copy.as_ref()), "{ext_text}");
         let hide = t!("panel.row.action_hide");
@@ -5891,12 +6018,19 @@ mod tests {
     }
 
     #[test]
-    fn help_body_uses_panel_icons() {
-        let body = help_body_text(test_icons());
-        assert!(body.contains(test_icons().get(Icon::Search)), "{body}");
+    fn help_body_uses_remaining_panel_icons() {
+        let body = help_body_text(test_icons(), Icon::Layout);
         assert!(body.contains(test_icons().get(Icon::Help)), "{body}");
-        assert!(body.contains(test_icons().get(Icon::Delete)), "{body}");
-        assert!(body.contains(test_icons().get(Icon::Overlay)), "{body}");
+        assert!(body.contains(test_icons().get(Icon::New)), "{body}");
+        assert!(body.contains(test_icons().get(Icon::Layout)), "{body}");
+        assert!(body.contains(test_icons().get(Icon::Settings)), "{body}");
+        assert!(body.contains(test_icons().get(Icon::Search)), "{body}");
+        assert!(body.contains(test_icons().get(Icon::Close)), "{body}");
+        let overlay_body = help_body_text(test_icons(), Icon::LayoutOverlay);
+        assert!(
+            overlay_body.contains(test_icons().get(Icon::LayoutOverlay)),
+            "{overlay_body}"
+        );
     }
 
     #[test]
@@ -6210,6 +6344,60 @@ mod tests {
     }
 
     #[test]
+    fn about_help_layout_icon_tracks_panel_layout() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        app.modal = Some(Modal::Help);
+        let layout_label = t!("panel.main.layout").to_lowercase();
+        let settings_label = t!("panel.main.settings").to_lowercase();
+
+        app.settings.effective.panel_layout = "sidecar".into();
+        let sidecar = render_text(&mut app, 71, 120);
+        let row = sidecar
+            .lines()
+            .find(|line| {
+                let lower = line.to_lowercase();
+                lower.contains(&layout_label) && lower.contains(&settings_label)
+            })
+            .unwrap_or_else(|| panic!("about help layout legend row missing:\n{sidecar}"));
+        assert!(row.contains(test_icons().get(Icon::Layout)), "{row}");
+        assert!(
+            !row.contains(test_icons().get(Icon::LayoutOverlay)),
+            "{row}"
+        );
+
+        app.settings.effective.panel_layout = "overlay".into();
+        let overlay = render_text(&mut app, 71, 120);
+        let row = overlay
+            .lines()
+            .find(|line| {
+                let lower = line.to_lowercase();
+                lower.contains(&layout_label) && lower.contains(&settings_label)
+            })
+            .expect("about help layout legend row");
+        assert!(row.contains(test_icons().get(Icon::LayoutOverlay)), "{row}");
+        assert!(!row.contains(test_icons().get(Icon::Layout)), "{row}");
+    }
+
+    #[test]
+    fn help_modal_shows_scrollbar_and_scrolls_with_mouse_wheel() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        app.modal = Some(Modal::Help);
+        let text = render_text(&mut app, 60, 18);
+        assert!(
+            text.contains('█'),
+            "scrollbar thumb should be visible:\n{text}"
+        );
+        assert_eq!(app.help_scroll, 0);
+
+        handle_mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
+        assert_eq!(app.help_scroll, HELP_WHEEL_STEP);
+        handle_mouse(&mut app, MouseEventKind::ScrollUp, 10, 10);
+        assert_eq!(app.help_scroll, 0);
+    }
+
+    #[test]
     fn about_modal_shows_version_repo_and_help_panels() {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
@@ -6217,12 +6405,6 @@ mod tests {
         let version = format!("v{}", env!("CARGO_PKG_VERSION"));
         let text = render_text(&mut app, 100, 24);
         let lines: Vec<&str> = text.lines().collect();
-        let header = lines.get(1).copied().expect("header row");
-        let help_icon = test_icons().get(Icon::Help);
-        assert!(
-            !header.contains(help_icon),
-            "help icon should not be in header: {header}"
-        );
         assert!(
             !text.contains(&version),
             "version should move out of the main view: {text}"
@@ -6321,15 +6503,12 @@ mod tests {
             ("zh-CN", include_str!("../locales/zh-CN.yml")),
         ] {
             for placeholder in [
-                "[[HOST]]",
                 "[[SELECTED]]",
-                "[[EDIT]]",
-                "[[DELETE]]",
                 "[[NEW]]",
-                "[[OVERLAY]]",
-                "[[SIDECAR]]",
-                "[[SETTINGS]]",
                 "[[HELP]]",
+                "[[LAYOUT]]",
+                "[[SETTINGS]]",
+                "[[SEARCH]]",
                 "[[CLOSE]]",
             ] {
                 assert!(
@@ -6344,68 +6523,39 @@ mod tests {
                 );
             }
         }
-        let unicode = help_body_text(IconStyle::UnicodeText.icons());
-        let ascii = help_body_text(IconStyle::Ascii.icons());
+        let unicode = help_body_text(&icons::UNICODE_TEXT, Icon::Layout);
         assert!(!unicode.contains("[["));
-        assert!(!ascii.contains("[["));
-        assert!(unicode.contains(IconStyle::UnicodeText.icons().get(Icon::Host)));
-        assert!(ascii.contains(IconStyle::Ascii.icons().get(Icon::Host)));
-        assert!(!ascii.contains('○'));
     }
 
     #[test]
-    fn settings_modal_icon_style_switches_and_persists() {
+    fn settings_modal_has_no_icon_style_option() {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths);
         handle_button(&mut app, Btn::Settings);
-        let Some(Modal::Settings(mut state)) = app.modal.clone() else {
-            panic!("settings modal should be open");
-        };
         let text = render_text(&mut app, 100, 30);
-        assert!(text.contains("icon_style"), "{text}");
-        state.focus = S_ICON_STYLE;
-        settings_toggle_focus(&mut state);
-        assert_eq!(state.icon_style, "ascii");
-        settings_toggle_focus(&mut state);
-        assert_eq!(state.icon_style, "unicode");
-        settings_toggle_focus(&mut state);
-        assert_eq!(state.icon_style, "ascii");
-        state.focus = S_BTN_SAVE;
-        let modal = save_settings_modal(&mut app, &state);
-        assert!(modal.is_none());
-        assert_eq!(app.settings.effective.icon_style, "ascii");
-        let saved = storage::load_settings_patch(&app.paths).unwrap();
-        assert_eq!(saved.icon_style.as_deref(), Some("ascii"));
-        let text = render_text(&mut app, 100, 30);
-        let header = text.lines().nth(1).expect("header row");
+        assert!(!text.contains("icon_style"), "{text}");
+        assert!(!text.contains("ASCII"), "{text}");
         assert!(
-            header.contains(IconStyle::Ascii.icons().get(Icon::Settings)),
-            "{header}"
-        );
-        assert!(
-            !header.contains(IconStyle::UnicodeText.icons().get(Icon::Settings)),
-            "{header}"
+            !text.contains(icons::UNICODE_TEXT.get(Icon::Host)),
+            "{text}"
         );
     }
 
     #[test]
-    fn icon_styles_render_at_multiple_widths() {
-        for style in ["unicode", "ascii"] {
-            let (_dir, paths) = temp_paths();
-            seed_hosts(&paths);
-            let mut app = test_app(paths);
-            app.settings.effective.icon_style = style.to_string();
-            for (width, height) in [(24u16, 10u16), (40, 20), (80, 30), (120, 40)] {
-                let text = render_text(&mut app, width, height);
-                assert!(!text.is_empty(), "{style} {width}x{height}");
-                for (rect, _) in &app.hits {
-                    assert!(
-                        rect.x.saturating_add(rect.width) <= width
-                            && rect.y.saturating_add(rect.height) <= height,
-                        "{style} hitbox out of bounds at {width}x{height}: {rect:?}"
-                    );
-                }
+    fn panel_renders_at_multiple_widths() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        for (width, height) in [(24u16, 10u16), (40, 20), (80, 30), (120, 40)] {
+            let text = render_text(&mut app, width, height);
+            assert!(!text.is_empty(), "{width}x{height}");
+            for (rect, _) in &app.hits {
+                assert!(
+                    rect.x.saturating_add(rect.width) <= width
+                        && rect.y.saturating_add(rect.height) <= height,
+                    "hitbox out of bounds at {width}x{height}: {rect:?}"
+                );
             }
         }
     }

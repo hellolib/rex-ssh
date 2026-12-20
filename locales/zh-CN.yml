@@ -180,9 +180,6 @@ panel:
     title: "设置"
     layout: "面板布局"
     language: "语言"
-    icon_style: "图标样式"
-    icon_unicode: "Unicode 文本"
-    icon_ascii: "ASCII 兼容"
     layout_sidecar: "sidecar"
     layout_overlay: "overlay"
     ratio: "面板比例（%{min}–%{max}）"
@@ -196,10 +193,10 @@ panel:
     toggle_hint: "Enter/←→ 切换"
     source: "来源: %{source}"
     layout_hint: "tab 模式: current | ssh | <已有 session>；页签会话从 session 列表选择；panel_ratio 范围 %{min}-%{max}。"
-    mode_hint: "Session 模式隐藏页签会话；language 可选 auto | zh-CN | en-US；icon_style 可选 unicode | ascii；auto_import_external 默认关，jump_on_open 默认开。"
+    mode_hint: "Session 模式隐藏页签会话；language 可选 auto | zh-CN | en-US；auto_import_external 默认关，jump_on_open 默认开。"
     save_hint: "保存写 settings.json 并优先于 setup 参数；Reset 清除 settings.json。"
     help_title: "设置说明"
-    help_body: "panel_layout  sidecar 停靠在终端旁边；overlay 以浮层覆盖在终端上。\n\npanel_ratio  sidecar 布局下面板的宽度占比，范围 0.05-0.90。\n\nopen_mode  tab 在新窗口/页签中打开；session 为每个主机新建 rex-ssh:<别名> session。\n\nauto_import_external  打开面板时自动把未受管的 ~/.ssh/config 主机导入为受管主机（默认关）。\n\njump_on_open  连接后自动跳转到新页签/session（默认开）。\n\nlanguage  界面语言：auto | zh-CN | en-US。\n\nicon_style  unicode 使用文本型 Unicode 符号；ascii 使用纯 ASCII 兼容模式，避免字体缺字或宽度异常。\n\nSave  写入 settings.json，优先于 setup 参数。\n\nReset  清除 settings.json，恢复默认值。"
+    help_body: "panel_layout  sidecar 停靠在终端旁边；overlay 以浮层覆盖在终端上。\n\npanel_ratio  sidecar 布局下面板的宽度占比，范围 0.05-0.90。\n\nopen_mode  tab 在新窗口/页签中打开；session 为每个主机新建 rex-ssh:<别名> session。\n\nauto_import_external  打开面板时自动把未受管的 ~/.ssh/config 主机导入为受管主机（默认关）。\n\njump_on_open  连接后自动跳转到新页签/session（默认开）。\n\nlanguage  界面语言：auto | zh-CN | en-US。\n\nSave  写入 settings.json，优先于 setup 参数。\n\nReset  清除 settings.json，恢复默认值。"
     error: "错误：%{error}"
   detail:
     title: " 详情 "
@@ -300,7 +297,7 @@ panel:
     about_version: "版本号"
     about_repo: "仓库地址"
     about_github: "GitHub"
-    help_body: "快捷键\n  j/k 或 ↑/↓   选择主机\n  Enter         连接\n  /             搜索（Esc 清除，Enter 保留筛选）\n  n             新建主机\n  i             扫描并导入外部 ~/.ssh/config 主机\n  e             编辑\n  d             删除\n  c             导入外部主机为受管主机\n  h / H         隐藏选中外部主机 / 恢复已隐藏\n  g / x         分组 / 来源筛选\n  s             设置\n  l             切换面板布局\n  ?             关于\n  Esc           清除筛选 / 关闭\n\n鼠标\n  左键单击选择主机，双击连接。\n  点击行尾操作可编辑、删除、复制或隐藏。\n  滚轮移动选择，点击按钮执行操作。\n\n图标\n  [[HOST]] 主机   [[SELECTED]] 选中\n  [[EDIT]] 编辑   [[DELETE]] 删除\n  [[NEW]] 新建   [[OVERLAY]]/[[SIDECAR]] 布局   [[SETTINGS]] 设置   [[HELP]] 帮助   [[CLOSE]] 关闭\n  [[SEARCH]] 搜索   [[COPY]] 复制\n\n说明\n  Enter 每次新建页签。\n  外部 ssh config 主机默认不自动导入。\n"
+    help_body: "快捷键\n  j/k 或 ↑/↓   选择主机\n  Enter         连接\n  /             搜索（Esc 清除，Enter 保留筛选）\n  n             新建主机\n  i             扫描并导入外部 ~/.ssh/config 主机\n  e             编辑\n  d             删除\n  c             导入外部主机为受管主机\n  h / H         隐藏选中外部主机 / 恢复已隐藏\n  g / x         分组 / 来源筛选\n  s             设置\n  l             切换面板布局\n  ?             关于\n  Esc           清除筛选 / 关闭\n\n鼠标\n  左键单击选择主机，双击连接。\n  点击行尾操作可编辑、删除、复制或隐藏。\n  滚轮移动选择，点击按钮执行操作。\n\n图标\n  [[SELECTED]] 选中\n  [[NEW]] 新建   [[HELP]] 关于   [[CLOSE]] 关闭\n  [[LAYOUT]] 布局   [[SETTINGS]] 设置   [[SEARCH]] 搜索\n  编辑、复制、删除显示图标和文字。\n\n说明\n  Enter 每次新建页签。\n  外部 ssh config 主机默认不自动导入。\n"
     help_close: "关闭"
   toast:
     copy_host_done: "已复制主机为 %{alias}"
@@ -367,7 +364,6 @@ model:
   invalid_panel_ratio: "panel_ratio 无效：%{ratio}"
   invalid_open_mode: "open_mode 无效：%{value}"
   invalid_language: "language 无效：%{value}"
-  invalid_icon_style: "icon_style 无效：%{value}"
 
 settings:
   invalid_setup_json: "setup JSON 无效：%{error}"

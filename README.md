@@ -64,7 +64,6 @@ require("rex-ssh").setup{
   auto_import_external = false, -- import unmanaged ~/.ssh/config hosts on open
   jump_on_open = true,          -- false: keep focus on background connect
   language = "auto",            -- "auto", "zh-CN", or "en-US"
-  icon_style = "unicode",       -- "unicode" text icons or "ascii" fallback
 }
 ```
 
@@ -78,16 +77,18 @@ Environment overrides: `REX_CONFIG`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
 Language: `auto` resolves from `REX_SSH_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG`
 (`zh*` → `zh-CN`, others → `en-US`); explicit values pin the locale.
 
-Icons: the panel uses text-only Unicode symbols by default and never requires a
-Nerd Font or color emoji font. Set `icon_style = "ascii"` (or change it in
-Settings) for a complete ASCII fallback on terminals with missing glyphs or
-unexpected character widths. Icons are not switched by operating system.
+Icons: the panel uses text-only Unicode symbols and never requires a Nerd Font
+or color emoji font. Layout, Settings and Search are shown as text labels
+instead of icons; Edit, Copy and Delete use `✎`, `⎘` and `×` icons before their
+text labels. Icons are not switched by operating system, and there is no ASCII
+fallback mode.
 
 ## Usage
 
 Open the panel with `ctrl+alt+s` or the `rex_ssh_open` action. Header buttons:
-New, Layout, Settings, Search. The Help / About button sits at the bottom-right
-and shows the version, repository link and usage help.
+New, Layout, Settings, Search; Layout, Settings and Search use text labels. The
+About button at the bottom-right uses a simple `i` symbol and shows the version,
+repository link and usage help.
 
 | Key | Action |
 | --- | --- |
@@ -102,10 +103,10 @@ and shows the version, repository link and usage help.
 | `q` / `Ctrl-C` | Close panel |
 | `Ctrl-S` / `Ctrl-C` in forms | Save / cancel |
 
-Mouse: click to select, double-click to connect, click row-tail icons to edit / copy /
-delete (wide rows also show captions), click buttons and select boxes, scroll to move.
-Version and the repository link are shown in About (bottom-right Help button);
-field explanations live in Settings (`?`).
+Mouse: click to select, double-click to connect, click row-tail actions to edit /
+copy / delete, click buttons and select boxes, scroll to move. Version and the
+repository link are shown in About (bottom-right `i` button); field explanations
+live in Settings (`i`).
 
 ### Open modes
 

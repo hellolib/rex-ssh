@@ -5,8 +5,12 @@
 - macOS support: native Keychain credential storage via keyring `apple-native`, bundled Rex CLI discovery when `rex` is not on `PATH`, and macOS Keychain cleanup in `uninstall.sh`
 - Fix keyring probe to verify a write/read/delete round trip so a non-persistent fallback store is reported unavailable instead of silently dropping saved credentials
 - Add release workflow building Linux and macOS binaries with `SHA256SUMS`
-- Replace platform-dependent emoji icons with a semantic text-only `IconSet` (`icon_style = "unicode" | "ascii"`), ASCII fallback, and placeholder-based localized help text
+- Replace platform-dependent emoji icons with a semantic text-only Unicode `IconSet` and placeholder-based localized help text
 - Move Help to the bottom-right as an About dialog with Software and Usage help panels, version and clickable repository link; add inline search clear button and remove the header close button
+- Replace Layout, Settings and Search icons with text labels; keep `✎`, `⎘` and `×` icons before Edit, Copy and Delete labels, and use a simple `i` symbol for the bottom-right About button
+- Remove the `icon_style` setting and ASCII icon fallback; use Unicode text icons only
+- Sync the header and About layout icon with the active layout, remove the row host marker, and align responsive row actions with header breakpoints
+- Wrap About usage help lines and add a visible vertical scrollbar plus mouse wheel, Home and End scrolling
 
 ## v0.1.0
 

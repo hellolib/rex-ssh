@@ -1,39 +1,7 @@
 //! Semantic terminal glyphs used by the panel UI.
 //!
 //! Icons are text-only and never depend on emoji fonts, Nerd Font glyphs, or
-//! operating-system branches. The default set uses conservative Unicode text
-//! symbols; the ASCII set is a complete fallback for terminals where glyph
-//! coverage or cell width differs.
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IconStyle {
-    UnicodeText,
-    Ascii,
-}
-
-impl IconStyle {
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "unicode" | "unicode-text" | "unicodetext" => Some(Self::UnicodeText),
-            "ascii" => Some(Self::Ascii),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::UnicodeText => "unicode",
-            Self::Ascii => "ascii",
-        }
-    }
-
-    pub fn icons(self) -> &'static IconSet {
-        match self {
-            Self::UnicodeText => &UNICODE_TEXT,
-            Self::Ascii => &ASCII,
-        }
-    }
-}
+//! operating-system branches. The set uses conservative Unicode text symbols.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -45,10 +13,10 @@ pub enum Icon {
     Delete,
     Close,
     New,
-    Overlay,
-    Sidecar,
-    Settings,
     Help,
+    Layout,
+    LayoutOverlay,
+    Settings,
     Search,
     Expand,
     Collapse,
@@ -68,10 +36,10 @@ pub struct IconSet {
     pub delete: &'static str,
     pub close: &'static str,
     pub new: &'static str,
-    pub overlay: &'static str,
-    pub sidecar: &'static str,
-    pub settings: &'static str,
     pub help: &'static str,
+    pub layout: &'static str,
+    pub layout_overlay: &'static str,
+    pub settings: &'static str,
     pub search: &'static str,
     pub expand: &'static str,
     pub collapse: &'static str,
@@ -93,10 +61,10 @@ impl IconSet {
             Icon::Delete => self.delete,
             Icon::Close => self.close,
             Icon::New => self.new,
-            Icon::Overlay => self.overlay,
-            Icon::Sidecar => self.sidecar,
-            Icon::Settings => self.settings,
             Icon::Help => self.help,
+            Icon::Layout => self.layout,
+            Icon::LayoutOverlay => self.layout_overlay,
+            Icon::Settings => self.settings,
             Icon::Search => self.search,
             Icon::Expand => self.expand,
             Icon::Collapse => self.collapse,
@@ -114,14 +82,14 @@ pub static UNICODE_TEXT: IconSet = IconSet {
     host: "○",
     host_active: "●",
     edit: "✎",
-    copy: "⧉",
+    copy: "⎘",
     delete: "×",
     close: "×",
     new: "+",
-    overlay: "▣",
-    sidecar: "▤",
+    help: "i",
+    layout: "⊞",
+    layout_overlay: "⊡",
     settings: "⚙",
-    help: "ⓘ",
     search: "⌕",
     expand: "▾",
     collapse: "▴",
@@ -130,29 +98,6 @@ pub static UNICODE_TEXT: IconSet = IconSet {
     progress: "●",
     separator: "─",
     cursor: "▏",
-};
-
-pub static ASCII: IconSet = IconSet {
-    selected: ">",
-    host: "o",
-    host_active: "*",
-    edit: "E",
-    copy: "C",
-    delete: "x",
-    close: "x",
-    new: "+",
-    overlay: "O",
-    sidecar: "S",
-    settings: "G",
-    help: "i",
-    search: "/",
-    expand: "v",
-    collapse: "^",
-    success: "+",
-    failure: "!",
-    progress: ".",
-    separator: "-",
-    cursor: "|",
 };
 
 #[cfg(test)]
@@ -170,10 +115,10 @@ mod tests {
             ("delete", Icon::Delete),
             ("close", Icon::Close),
             ("new", Icon::New),
-            ("overlay", Icon::Overlay),
-            ("sidecar", Icon::Sidecar),
-            ("settings", Icon::Settings),
             ("help", Icon::Help),
+            ("layout", Icon::Layout),
+            ("layout_overlay", Icon::LayoutOverlay),
+            ("settings", Icon::Settings),
             ("search", Icon::Search),
             ("expand", Icon::Expand),
             ("collapse", Icon::Collapse),
@@ -183,18 +128,6 @@ mod tests {
             ("separator", Icon::Separator),
             ("cursor", Icon::Cursor),
         ]
-    }
-
-    #[test]
-    fn ascii_set_is_pure_ascii_and_single_width() {
-        for (name, icon) in all_icons() {
-            let glyph = ASCII.get(icon);
-            assert!(
-                glyph.is_ascii(),
-                "ascii icon {name} must be ASCII, got {glyph:?}"
-            );
-            assert_eq!(UnicodeWidthStr::width(glyph), 1, "ascii icon {name}");
-        }
     }
 
     #[test]
@@ -216,32 +149,25 @@ mod tests {
     }
 
     #[test]
-    fn header_icons_are_distinct() {
-        for style in [IconStyle::UnicodeText, IconStyle::Ascii] {
-            let icons = style.icons();
-            let header = [
-                Icon::New,
-                Icon::Search,
-                Icon::Overlay,
-                Icon::Sidecar,
-                Icon::Settings,
-                Icon::Close,
-            ]
-            .map(|icon| icons.get(icon));
-            for (i, a) in header.iter().enumerate() {
-                for b in header.iter().skip(i + 1) {
-                    assert_ne!(a, b, "header icons collide in {style:?}");
-                }
+    fn core_icons_are_distinct() {
+        let core = [
+            Icon::Selected,
+            Icon::Host,
+            Icon::HostActive,
+            Icon::Copy,
+            Icon::New,
+            Icon::Help,
+            Icon::Layout,
+            Icon::LayoutOverlay,
+            Icon::Settings,
+            Icon::Search,
+            Icon::Close,
+        ]
+        .map(|icon| UNICODE_TEXT.get(icon));
+        for (i, a) in core.iter().enumerate() {
+            for b in core.iter().skip(i + 1) {
+                assert_ne!(a, b, "core icons collide");
             }
         }
-    }
-
-    #[test]
-    fn icon_style_parses_stable_values() {
-        assert_eq!(IconStyle::parse("unicode"), Some(IconStyle::UnicodeText));
-        assert_eq!(IconStyle::parse("ASCII"), Some(IconStyle::Ascii));
-        assert_eq!(IconStyle::parse("unknown"), None);
-        assert_eq!(IconStyle::UnicodeText.as_str(), "unicode");
-        assert_eq!(IconStyle::Ascii.as_str(), "ascii");
     }
 }
