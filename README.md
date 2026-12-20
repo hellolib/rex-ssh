@@ -164,3 +164,7 @@ with the temp config.
 ./uninstall.sh           # keep data and keyring credentials
 ./uninstall.sh --purge   # also remove data, backups and keyring entries
 ```
+
+## License
+
+MIT

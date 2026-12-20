@@ -129,3 +129,7 @@ cargo build --release
 ./uninstall.sh           # 保留数据和钥匙串凭据
 ./uninstall.sh --purge   # 同时删除数据、备份和钥匙串条目
 ```
+
+## 许可证
+
+MIT
