@@ -267,6 +267,7 @@ enum Btn {
     SettingsReset,
     SettingsCancel,
     SettingsHelp,
+    SettingsHelpClose,
     DeleteConfirm,
     DeleteCancel,
     HostKeyConfirm,
@@ -2224,13 +2225,11 @@ fn draw_search_control(
     x: u16,
     y: u16,
     max_x: u16,
-    show_label: bool,
 ) -> u16 {
     if x >= max_x {
         return x;
     }
     let width = max_x - x;
-    let search_label = t!("panel.main.search_label").to_string();
     let search_icon = app.icons().get(Icon::Search);
     if app.search_mode {
         if width < 8 {
@@ -2240,7 +2239,7 @@ fn draw_search_control(
                 x,
                 y,
                 max_x,
-                &format!(" {search_icon} {search_label} "),
+                &format!(" {search_icon} "),
                 theme::accent(),
                 Some(HitAction::Button(Btn::Search)),
             );
@@ -2262,11 +2261,7 @@ fn draw_search_control(
             Paragraph::new("]").style(theme::border()),
             Rect::new(right_border_x, y, 1, 1),
         );
-        let prefix = if width >= 20 {
-            format!(" {search_icon} {search_label} ")
-        } else {
-            format!(" {search_icon} ")
-        };
+        let prefix = format!(" {search_icon} ");
         let prefix_w = (UnicodeWidthStr::width(prefix.as_str()) as u16)
             .min(inner_right.saturating_sub(inner_x));
         f.render_widget(
@@ -2328,11 +2323,7 @@ fn draw_search_control(
         return max_x;
     }
     if app.search.is_empty() {
-        let text = if show_label {
-            format!("{search_icon} {search_label}  ")
-        } else {
-            format!("{search_icon}  ")
-        };
+        let text = format!("{search_icon}  ");
         return draw_compact_text(
             f,
             app,
@@ -2346,12 +2337,7 @@ fn draw_search_control(
     }
     let clear_w = 3u16.min(max_x - x);
     let text_max = max_x.saturating_sub(x + clear_w);
-    let title = if show_label {
-        format!("{search_icon} {search_label}")
-    } else {
-        search_icon.to_string()
-    };
-    let chip = format!("{title} {} ", app.search);
+    let chip = format!("{search_icon} {} ", app.search);
     let shown = truncate_width(&chip, text_max as usize);
     let w = (UnicodeWidthStr::width(shown.as_str()) as u16).min(text_max);
     if w > 0 {
@@ -2504,7 +2490,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         };
         let settings_w = UnicodeWidthStr::width(settings_text.as_str()) as u16;
         if inner.width >= HEADER_CONTROL_MIN_WIDTH && app.search_mode {
-            draw_search_control(f, app, left_x, y, right_limit, show_labels);
+            draw_search_control(f, app, left_x, y, right_limit);
         } else {
             let mut after = left_x;
             if inner.width >= HEADER_CONTROL_MIN_WIDTH
@@ -2523,7 +2509,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                 app.hits.push((rect, HitAction::Button(Btn::Settings)));
                 after = after.saturating_add(settings_w);
             }
-            draw_search_control(f, app, after, y, right_limit, show_labels);
+            draw_search_control(f, app, after, y, right_limit);
         }
     }
 
@@ -3176,6 +3162,7 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     let (block, inner) = modal_block(&t!("panel.modal.about_title"), area);
     f.render_widget(block, area);
     if inner.height < 7 || inner.width < 20 {
+        app.hits.push((full_area, HitAction::Button(Btn::HelpClose)));
         return;
     }
     let content_h = inner.height.saturating_sub(1);
@@ -3325,6 +3312,8 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
             )],
         );
     }
+    // Clicking anywhere dismisses the About dialog.
+    app.hits.push((full_area, HitAction::Button(Btn::HelpClose)));
 }
 fn draw_host_key_confirm(
     f: &mut Frame,
@@ -3853,9 +3842,35 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             }
             f.render_widget(Paragraph::new(Text::from(lines)), text_area);
         }
+        // Close button at the bottom-right of the help overlay.
+        if body.height > 2 && body.width > 2 {
+            let close_label = t!("panel.modal.help_close").to_string();
+            let close_w = UnicodeWidthStr::width(close_label.as_str()) as u16;
+            let close_y = body.y + body.height.saturating_sub(1);
+            let close_x = (body.x + body.width).saturating_sub(close_w);
+            draw_button(
+                f,
+                app,
+                close_x,
+                close_y,
+                body.x + body.width,
+                &close_label,
+                Btn::SettingsHelpClose,
+                true,
+                false,
+            );
+        }
         // Any click while the help overlay is open closes it.
         app.hits
             .insert(0, (inner, HitAction::Button(Btn::SettingsHelp)));
+        if let Some(pos) = app
+            .hits
+            .iter()
+            .position(|(_, hit)| matches!(hit, HitAction::Button(Btn::SettingsHelpClose)))
+        {
+            let close_hit = app.hits.remove(pos);
+            app.hits.insert(0, close_hit);
+        }
     }
     for (idx, line_no) in field_rows {
         if line_no < fields_h {
@@ -4555,6 +4570,10 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
                 state.show_help = !state.show_help;
                 Some(Modal::Settings(state))
             }
+            Btn::SettingsHelpClose => {
+                state.show_help = false;
+                Some(Modal::Settings(state))
+            }
             _ => Some(Modal::Settings(state)),
         },
         Modal::Form(mut form) => match btn {
@@ -4864,7 +4883,11 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                     }
                     HitAction::OpenRepo => {
                         open_repo_url();
-                        app.modal = Some(modal);
+                        app.modal = if matches!(&modal, Modal::Help) {
+                            None
+                        } else {
+                            Some(modal)
+                        };
                     }
                     HitAction::RowAction(_, _) => {
                         app.modal = Some(modal);
@@ -5313,25 +5336,27 @@ mod tests {
         seed_hosts(&paths);
         let mut app = test_app(paths);
         let text = render_text(&mut app, 100, 30);
-        let search_label = t!("panel.main.search_label").to_string();
+        let search_icon = test_icons().get(Icon::Search);
         let header = text
             .lines()
-            .find(|line| line.contains(&search_label))
+            .find(|line| line.contains(search_icon))
             .expect("header row");
         for key in [
-            "panel.main.search_label",
             "panel.main.new",
             "panel.main.layout",
             "panel.main.settings",
         ] {
             let label = match key {
-                "panel.main.search_label" => t!("panel.main.search_label").to_string(),
                 "panel.main.new" => t!("panel.main.new").to_string(),
                 "panel.main.layout" => t!("panel.main.layout").to_string(),
                 _ => t!("panel.main.settings").to_string(),
             };
             assert!(header.contains(&label), "missing {key}: {header}");
         }
+        assert!(
+            !header.contains(&t!("panel.main.search_label").to_string()),
+            "search should be icon-only: {header}"
+        );
         for icon in [Icon::New, Icon::LayoutOverlay, Icon::Settings, Icon::Search] {
             assert!(
                 header.contains(test_icons().get(icon)),
@@ -5344,9 +5369,7 @@ mod tests {
         let settings_pos = header
             .find(&t!("panel.main.settings").to_string())
             .expect("settings label");
-        let search_pos = header
-            .find(&t!("panel.main.search_label").to_string())
-            .expect("search label");
+        let search_pos = header.find(search_icon).expect("search icon");
         assert!(
             settings_pos < search_pos,
             "search should follow settings: {header}"
@@ -5357,7 +5380,7 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         let header_idx = lines
             .iter()
-            .position(|line| line.contains('[') && line.contains(&search_label))
+            .position(|line| line.contains('[') && line.contains(search_icon))
             .expect("header row");
         let header = lines[header_idx];
         assert!(header.contains(test_icons().get(Icon::Close)), "{header}");
@@ -5373,7 +5396,7 @@ mod tests {
             .expect("header search input");
         assert!(!header.contains("rex-ssh"), "{header}");
         assert!(header.contains("production▏"), "{header}");
-        assert!(header.contains(&search_label), "{header}");
+        assert!(!header.contains(&t!("panel.main.search_label").to_string()), "{header}");
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
         let header = text
@@ -5389,13 +5412,13 @@ mod tests {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths);
-        let search_label = t!("panel.main.search_label").to_string();
+        let header_label = t!("panel.main.layout").to_string();
 
         app.settings.effective.panel_layout = "sidecar".into();
         let text = render_text(&mut app, 100, 30);
         let header = text
             .lines()
-            .find(|line| line.contains(&search_label))
+            .find(|line| line.contains(&header_label))
             .expect("header row");
         assert!(header.contains(test_icons().get(Icon::Layout)), "{header}");
         assert!(
@@ -5407,7 +5430,7 @@ mod tests {
         let text = render_text(&mut app, 100, 30);
         let header = text
             .lines()
-            .find(|line| line.contains(&search_label))
+            .find(|line| line.contains(&header_label))
             .expect("header row");
         assert!(
             header.contains(test_icons().get(Icon::LayoutOverlay)),
@@ -5531,6 +5554,14 @@ mod tests {
         let text = render_text(&mut app, 100, 30);
         assert!(text.contains("Help") || text.contains("帮助") || text.contains("Enter"));
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        // Clicking anywhere closes the About dialog.
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('?'), KeyModifiers::NONE),
+        );
+        let _ = render_text(&mut app, 100, 30);
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 1, 1);
         assert!(app.modal.is_none());
 
         // New form

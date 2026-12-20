@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.2
+
+- Close the About dialog by clicking anywhere, including the repository link
+- Add a Close button at the bottom-right of the settings help overlay
+- Show only the search icon in the search control instead of the Search label
+
 ## v0.1.1
 
 - macOS support: native Keychain credential storage via keyring `apple-native`, bundled Rex CLI discovery when `rex` is not on `PATH`, and macOS Keychain cleanup in `uninstall.sh`
