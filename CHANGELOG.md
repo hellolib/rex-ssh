@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.2
+
+- Wrap message modal content to the modal width instead of truncating long warning lines
+- Clarify the Remote Control warning and docs to show `Settings → General → Remote Control` in Rex
+
 ## v0.2.1
 
 - Refactor platform-specific behavior behind capability interfaces (`FileSystem`, `ProcessManager`, `CredentialStore`, `LocalIpc`, `TerminalInput`, `UrlOpener`, `SignalHandler`) so Linux and macOS changes stay isolated in platform implementations
