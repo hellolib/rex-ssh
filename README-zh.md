@@ -121,7 +121,7 @@ cargo test
 cargo build --release
 ```
 
-如需在隔离环境做 Rex 集成测试，可把 `HOME`/`XDG_*` 指向临时目录并运行 `./install.sh --from-source`，然后使用临时配置执行 `rex server run --listen unix:///tmp/rex-ssh-test.sock`。版本号定义在 `Cargo.toml`（当前为 `v0.1.3`，已打标签）。
+如需在隔离环境做 Rex 集成测试，可把 `HOME`/`XDG_*` 指向临时目录并运行 `./install.sh --from-source`，然后使用临时配置执行 `rex server run --listen unix:///tmp/rex-ssh-test.sock`。
 
 ## 卸载
 
