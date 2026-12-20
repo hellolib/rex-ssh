@@ -1,5 +1,7 @@
 # rex-ssh
 
+[English](README.md) | [中文](README-zh.md)
+
 SSH connection manager plugin for [Rex](https://superlogical.com/rex/). It adds a
 terminal UI panel for managing SSH hosts, with a generated OpenSSH config fragment,
 keyring-backed credentials and one-key connect.
