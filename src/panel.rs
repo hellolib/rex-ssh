@@ -1,7 +1,7 @@
 use crate::external::ExternalHost;
 use crate::icons::{self, Icon, IconSet};
 use crate::keyring_store::{self, CredentialKind, KeyringStatus};
-use crate::model::{CredentialsState, HostRecord, SettingsPatch};
+use crate::model::{CredentialsState, EffectiveSettings, HostRecord, SettingsPatch};
 use crate::paths::Paths;
 use crate::service::{self, SaveError};
 use crate::settings::{self, ResolvedSettings};
@@ -531,6 +531,7 @@ struct SettingsState {
     jump_on_open: bool,
     language: String,
     show_help: bool,
+    reset_pending: bool,
     focus: usize,
     error: Option<String>,
 }
@@ -1536,6 +1537,25 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
             ));
         }
     };
+    let was_reset = state.reset_pending;
+    let old_layout = app.settings.effective.panel_layout.clone();
+    let old_ratio = app.settings.effective.panel_ratio;
+    if was_reset {
+        if let Err(e) = service::reset_settings(&app.paths) {
+            return Some(error_modal(
+                error_title(),
+                e,
+                Some(Modal::Settings(state.clone())),
+            ));
+        }
+        if let Err(e) = app.refresh_settings() {
+            return Some(error_modal(
+                error_title(),
+                e,
+                Some(Modal::Settings(state.clone())),
+            ));
+        }
+    }
     let eff = &app.settings.effective;
     let patch = SettingsPatch {
         panel_layout: (state.panel_layout != eff.panel_layout).then(|| state.panel_layout.clone()),
@@ -1553,8 +1573,6 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
             Some(Modal::Settings(state.clone())),
         ));
     }
-    let old_layout = app.settings.effective.panel_layout.clone();
-    let old_ratio = app.settings.effective.panel_ratio;
     if let Err(e) = app.refresh_settings() {
         return Some(error_modal(
             error_title(),
@@ -1568,51 +1586,8 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
     }
     app.refresh_data(None);
     let new_layout = app.settings.effective.panel_layout.clone();
-    let layout_changed = old_layout != new_layout
-        || (new_layout == "sidecar" && (old_ratio - ratio).abs() > f64::EPSILON);
-    if layout_changed {
-        match app.bridge.call(
-            "switch_layout",
-            serde_json::json!({"layout": new_layout, "ratio": ratio}),
-        ) {
-            Ok(_) => {
-                app.quit = true;
-                None
-            }
-            Err(e) => Some(error_modal(
-                error_title(),
-                t!("panel.toast.layout_save_switch_failed", error = e).to_string(),
-                Some(Modal::Settings(state.clone())),
-            )),
-        }
-    } else {
-        app.toast(ToastLevel::Ok, t!("panel.toast.settings_saved").to_string());
-        None
-    }
-}
-
-fn reset_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
-    if let Err(e) = service::reset_settings(&app.paths) {
-        return Some(error_modal(
-            error_title(),
-            e,
-            Some(Modal::Settings(state.clone())),
-        ));
-    }
-    let old_layout = app.settings.effective.panel_layout.clone();
-    let old_ratio = app.settings.effective.panel_ratio;
-    if let Err(e) = app.refresh_settings() {
-        return Some(error_modal(
-            error_title(),
-            e,
-            Some(Modal::Settings(state.clone())),
-        ));
-    }
-    apply_panel_language(&app.settings.effective.language);
-    app.manual_external_scan = false;
-    app.refresh_data(None);
-    let new_layout = app.settings.effective.panel_layout.clone();
     let new_ratio = app.settings.effective.panel_ratio;
+    let pure_reset = was_reset && patch == SettingsPatch::default();
     let layout_changed = old_layout != new_layout
         || (new_layout == "sidecar" && (old_ratio - new_ratio).abs() > f64::EPSILON);
     if layout_changed {
@@ -1624,16 +1599,49 @@ fn reset_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
                 app.quit = true;
                 None
             }
-            Err(e) => Some(error_modal(
-                error_title(),
-                t!("panel.toast.layout_reset_switch_failed", error = e).to_string(),
-                Some(Modal::Settings(state.clone())),
-            )),
+            Err(e) => {
+                let key = if pure_reset {
+                    "panel.toast.layout_reset_switch_failed"
+                } else {
+                    "panel.toast.layout_save_switch_failed"
+                };
+                Some(error_modal(
+                    error_title(),
+                    t!(key, error = e).to_string(),
+                    Some(Modal::Settings(state.clone())),
+                ))
+            }
         }
     } else {
-        app.toast(ToastLevel::Ok, t!("panel.toast.settings_reset").to_string());
+        let key = if pure_reset {
+            "panel.toast.settings_reset"
+        } else {
+            "panel.toast.settings_saved"
+        };
+        app.toast(ToastLevel::Ok, t!(key).to_string());
         None
     }
+}
+
+fn stage_settings_reset(app: &mut App, state: &SettingsState) -> Option<Modal> {
+    let mut base = EffectiveSettings::default();
+    if let Err(e) = base.apply(&app.settings.setup) {
+        return Some(error_modal(
+            error_title(),
+            e,
+            Some(Modal::Settings(state.clone())),
+        ));
+    }
+    let mut next = state.clone();
+    next.panel_layout = base.panel_layout;
+    next.panel_ratio = format!("{:.2}", base.panel_ratio);
+    next.open_mode = base.open_mode;
+    next.auto_import_external = base.auto_import_external;
+    next.jump_on_open = base.jump_on_open;
+    next.language = base.language;
+    next.reset_pending = true;
+    next.error = None;
+    Some(Modal::Settings(next))
 }
 
 /* ------------------------------------------------------------------ */
@@ -2219,13 +2227,7 @@ fn draw_compact_text(
     x + w
 }
 
-fn draw_search_control(
-    f: &mut Frame,
-    app: &mut App,
-    x: u16,
-    y: u16,
-    max_x: u16,
-) -> u16 {
+fn draw_search_control(f: &mut Frame, app: &mut App, x: u16, y: u16, max_x: u16) -> u16 {
     if x >= max_x {
         return x;
     }
@@ -3162,7 +3164,8 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     let (block, inner) = modal_block(&t!("panel.modal.about_title"), area);
     f.render_widget(block, area);
     if inner.height < 7 || inner.width < 20 {
-        app.hits.push((full_area, HitAction::Button(Btn::HelpClose)));
+        app.hits
+            .push((full_area, HitAction::Button(Btn::HelpClose)));
         return;
     }
     let content_h = inner.height.saturating_sub(1);
@@ -3313,7 +3316,8 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
         );
     }
     // Clicking anywhere dismisses the About dialog.
-    app.hits.push((full_area, HitAction::Button(Btn::HelpClose)));
+    app.hits
+        .push((full_area, HitAction::Button(Btn::HelpClose)));
 }
 fn draw_host_key_confirm(
     f: &mut Frame,
@@ -3658,9 +3662,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     let mut select_rows: Vec<(usize, u16, String)> = Vec::new();
     for (idx, display_name, shown) in fields {
         let focused = state.focus == idx;
-        let value_w = (inner.width as usize)
-            .saturating_sub(3 + name_w)
-            .max(4);
+        let value_w = (inner.width as usize).saturating_sub(3 + name_w).max(4);
         let mut spans = vec![
             Span::styled(
                 if focused {
@@ -4157,7 +4159,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
         KeyCode::Enter => {
             return match state.focus {
                 S_BTN_SAVE => save_settings_modal(app, &state),
-                S_BTN_RESET => reset_settings_modal(app, &state),
+                S_BTN_RESET => stage_settings_reset(app, &state),
                 S_BTN_CANCEL => None,
                 S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_LANGUAGE => {
                     app.select = open_settings_select(&state, state.focus);
@@ -4564,7 +4566,7 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
         },
         Modal::Settings(mut state) => match btn {
             Btn::SettingsSave => save_settings_modal(app, &state),
-            Btn::SettingsReset => reset_settings_modal(app, &state),
+            Btn::SettingsReset => stage_settings_reset(app, &state),
             Btn::SettingsCancel => None,
             Btn::SettingsHelp => {
                 state.show_help = !state.show_help;
@@ -4638,6 +4640,7 @@ fn open_settings_modal(app: &mut App) {
         jump_on_open: eff.jump_on_open,
         language: eff.language.clone(),
         show_help: false,
+        reset_pending: false,
         focus: 0,
         error: None,
     };
@@ -5341,11 +5344,7 @@ mod tests {
             .lines()
             .find(|line| line.contains(search_icon))
             .expect("header row");
-        for key in [
-            "panel.main.new",
-            "panel.main.layout",
-            "panel.main.settings",
-        ] {
+        for key in ["panel.main.new", "panel.main.layout", "panel.main.settings"] {
             let label = match key {
                 "panel.main.new" => t!("panel.main.new").to_string(),
                 "panel.main.layout" => t!("panel.main.layout").to_string(),
@@ -5396,7 +5395,10 @@ mod tests {
             .expect("header search input");
         assert!(!header.contains("rex-ssh"), "{header}");
         assert!(header.contains("production▏"), "{header}");
-        assert!(!header.contains(&t!("panel.main.search_label").to_string()), "{header}");
+        assert!(
+            !header.contains(&t!("panel.main.search_label").to_string()),
+            "{header}"
+        );
         app.search_cursor_visible = false;
         let text = render_text(&mut app, 100, 30);
         let header = text
@@ -5750,6 +5752,38 @@ mod tests {
         );
         if let Some(Modal::Settings(state)) = &mut app.modal {
             state.focus = S_BTN_RESET;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        match &app.modal {
+            Some(Modal::Settings(state)) => {
+                assert!(state.reset_pending);
+                assert_eq!(state.open_mode, "tab");
+                assert_eq!(state.panel_ratio, "0.30");
+            }
+            _ => panic!("settings modal missing after reset"),
+        }
+        let saved = storage::load_settings_patch(&app.paths).unwrap();
+        assert_eq!(saved.open_mode.as_deref(), Some("session"));
+        assert_eq!(app.settings.effective.open_mode, "session");
+
+        // Cancelling after clicking Reset must leave the persisted settings untouched.
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        assert_eq!(app.settings.effective.open_mode, "session");
+        let saved = storage::load_settings_patch(&app.paths).unwrap();
+        assert_eq!(saved.open_mode.as_deref(), Some("session"));
+
+        // Clicking Reset and then Save applies the reset.
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
+        );
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.focus = S_BTN_RESET;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.focus = S_BTN_SAVE;
         }
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.modal.is_none());
