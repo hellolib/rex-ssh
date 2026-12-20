@@ -95,7 +95,7 @@ require("rex-ssh").setup{
 - `open_mode = "tab"`：在当前会话中打开新窗口/标签页
 - `open_mode = "session"`：创建 `rex-ssh:<alias>` 会话并尝试切换过去
 
-`jump_on_open = true`（默认）会聚焦新标签页/会话；设为 `false` 则保持当前焦点。切换会话需要在 Rex Rune 中启用 Remote Control（Settings → Remote Hosts）；未启用时会话仍会创建，并显示如何切换的警告。
+`jump_on_open = true`（默认）会聚焦新标签页/会话；设为 `false` 则保持当前焦点。切换会话需要在 Rex 中启用 Remote Control（Settings → General → Remote Control）；未启用时会话仍会创建，并显示如何切换的警告。
 
 ## 文件
 

@@ -44,7 +44,7 @@ bridge:
     method_required: "缺少 method"
     unknown_method: "未知方法: %{method}"
   warn:
-    remote_control_disabled: "已在目标 session 打开，但无法自动切换：请在 Rex 设置中开启 Remote Control 后重试（%{error}）"
+    remote_control_disabled: "已在目标 session 打开，但无法自动切换：请开启 Rex 的 Settings → General → Remote Control 后重试（%{error}）"
 validation:
   alias_empty: "alias 不能为空"
   alias_too_long: "alias 过长（最多 %{max} 字符）"
@@ -150,7 +150,7 @@ panel:
     connection_closed: "bridge 连接已关闭"
     id_mismatch: "bridge response id 不匹配"
     timeout: "bridge 请求超时"
-    remote_control_warning: "已在目标 session 打开，但无法自动切换：请在 Rex 设置中开启 Remote Control 后重试（%{error}）"
+    remote_control_warning: "已在目标 session 打开，但无法自动切换：请开启 Rex 的 Settings → General → Remote Control 后重试（%{error}）"
   source:
     all: "全部"
     managed: "受管"

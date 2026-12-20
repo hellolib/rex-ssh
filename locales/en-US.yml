@@ -44,7 +44,7 @@ bridge:
     method_required: "method is required"
     unknown_method: "unknown method: %{method}"
   warn:
-    remote_control_disabled: "Opened in the target session, but could not switch automatically: enable Remote Control in Rex settings and try again (%{error})"
+    remote_control_disabled: "Opened in the target session, but could not switch automatically: enable Settings → General → Remote Control in Rex and try again (%{error})"
 validation:
   alias_empty: "alias cannot be empty"
   alias_too_long: "alias is too long (max %{max} characters)"
@@ -150,7 +150,7 @@ panel:
     connection_closed: "bridge connection closed"
     id_mismatch: "bridge response id mismatch"
     timeout: "bridge request timed out"
-    remote_control_warning: "Opened in the target session, but could not switch automatically: enable Remote Control in Rex settings and try again (%{error})"
+    remote_control_warning: "Opened in the target session, but could not switch automatically: enable Settings → General → Remote Control in Rex and try again (%{error})"
   source:
     all: "All"
     managed: "Managed"

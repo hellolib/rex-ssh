@@ -123,8 +123,8 @@ live in Settings (`i`).
 - `open_mode = "session"`: create a `rex-ssh:<alias>` session and try to switch to it
 
 `jump_on_open = true` (default) focuses the new tab/session; `false` keeps focus.
-Switching sessions requires Remote Control enabled in Rex Rune (Settings → Remote
-Hosts); without it the target is still created and a warning explains how to switch.
+Switching sessions requires Remote Control enabled in Rex (Settings → General →
+Remote Control); without it the target is still created and a warning explains how to switch.
 
 ## Files
 

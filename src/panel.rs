@@ -3077,10 +3077,12 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
     let (block, inner) = modal_block(title, area);
     f.render_widget(block, area);
     let msg_h = inner.height.saturating_sub(2);
-    f.render_widget(
-        Paragraph::new(truncate_multiline(message, inner.width as usize)).style(theme::text()),
-        Rect::new(inner.x, inner.y, inner.width, msg_h),
-    );
+    if inner.width > 0 && msg_h > 0 {
+        f.render_widget(
+            Paragraph::new(wrapped_text(message, inner.width as usize)),
+            Rect::new(inner.x, inner.y, inner.width, msg_h),
+        );
+    }
     let y = inner.y + inner.height.saturating_sub(1);
     draw_button_flow(
         f,
@@ -3107,16 +3109,8 @@ fn draw_error_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, 
     }
     let msg_h = inner.height.saturating_sub(1);
     if msg_h > 0 {
-        let lines: Vec<Line<'static>> = message
-            .lines()
-            .flat_map(|line| {
-                wrap_width(line, inner.width as usize)
-                    .into_iter()
-                    .map(|part| Line::from(Span::styled(part, theme::text())))
-            })
-            .collect();
         f.render_widget(
-            Paragraph::new(Text::from(lines)),
+            Paragraph::new(wrapped_text(message, inner.width as usize)),
             Rect::new(inner.x, inner.y, inner.width, msg_h),
         );
     }
@@ -3134,6 +3128,18 @@ fn draw_error_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, 
             false,
         )],
     );
+}
+
+fn wrapped_text(message: &str, width: usize) -> Text<'static> {
+    let lines: Vec<Line<'static>> = message
+        .lines()
+        .flat_map(|line| {
+            wrap_width(line, width)
+                .into_iter()
+                .map(|part| Line::from(Span::styled(part, theme::text())))
+        })
+        .collect();
+    Text::from(lines)
 }
 
 fn error_modal(title: impl Into<String>, message: impl Into<String>, back: Option<Modal>) -> Modal {
