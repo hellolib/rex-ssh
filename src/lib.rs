@@ -9,6 +9,7 @@ pub mod keyring_store;
 pub mod model;
 pub mod panel;
 pub mod paths;
+pub mod platform;
 pub mod service;
 pub mod settings;
 pub mod ssh;

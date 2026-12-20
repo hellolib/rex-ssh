@@ -1,112 +1,31 @@
 use crate::model::{HostsFile, SettingsPatch};
-use crate::paths::{set_mode, Paths};
+use crate::paths::Paths;
+use crate::platform::current;
+use crate::platform::traits::FileLock;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub struct DataLock {
-    file: File,
-}
-
-impl Drop for DataLock {
-    fn drop(&mut self) {
-        unsafe {
-            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
-        }
-    }
+    _lock: Box<dyn FileLock>,
 }
 
 impl DataLock {
     pub fn acquire(lock_path: &Path) -> std::io::Result<Self> {
-        if let Some(parent) = lock_path.parent() {
-            std::fs::create_dir_all(parent)?;
-            let _ = set_mode(parent, 0o700);
-        }
-        let file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .mode(0o600)
-            .open(lock_path)?;
-        let _ = set_mode(lock_path, 0o600);
-        let start = std::time::Instant::now();
-        loop {
-            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-            if rc == 0 {
-                return Ok(Self { file });
-            }
-            let err = std::io::Error::last_os_error();
-            if err.kind() != std::io::ErrorKind::WouldBlock {
-                return Err(err);
-            }
-            if start.elapsed() >= std::time::Duration::from_secs(3) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "timed out waiting for data lock",
-                ));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        let lock = current()
+            .fs()
+            .lock_exclusive(lock_path, Duration::from_secs(3))?;
+        Ok(Self { _lock: lock })
     }
 }
 
 pub fn read_to_string_if_exists(path: &Path) -> std::io::Result<Option<String>> {
-    match File::open(path) {
-        Ok(mut f) => {
-            let meta = f.metadata()?;
-            if meta.len() > 16 * 1024 * 1024 {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("file too large: {}", path.display()),
-                ));
-            }
-            let mut s = String::new();
-            f.read_to_string(&mut s)?;
-            Ok(Some(s))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
+    current().fs().read_to_string_if_exists(path)
 }
 
 pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
-    let resolved = resolve_symlink_target(path);
-    let path = resolved.as_path();
-    let parent = path.parent().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
-    })?;
-    std::fs::create_dir_all(parent)?;
-    let tmp_name = format!(
-        ".{}.tmp-{}-{}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    );
-    let tmp_path = parent.join(tmp_name);
-    let result = (|| -> std::io::Result<()> {
-        let mut f = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(mode)
-            .open(&tmp_path)?;
-        set_mode(&tmp_path, mode)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp_path, path)?;
-        if let Ok(dir) = File::open(parent) {
-            let _ = dir.sync_all();
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp_path);
-    }
-    result
+    current().fs().write_atomic(path, data, mode)
 }
 
 pub fn json_atomic_write<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -201,23 +120,7 @@ pub fn save_settings_patch(paths: &Paths, patch: &SettingsPatch) -> Result<(), S
 
 /// Resolve existing symlinks for a path that may not exist yet.
 pub fn resolve_symlink_target(path: &Path) -> PathBuf {
-    let mut current = path.to_path_buf();
-    for _ in 0..16 {
-        match std::fs::symlink_metadata(&current) {
-            Ok(meta) if meta.file_type().is_symlink() => match std::fs::read_link(&current) {
-                Ok(target) => {
-                    current = if target.is_absolute() {
-                        target
-                    } else {
-                        current.parent().map(|p| p.join(&target)).unwrap_or(target)
-                    };
-                }
-                Err(_) => break,
-            },
-            _ => break,
-        }
-    }
-    current
+    current().fs().resolve_symlink_target(path)
 }
 
 #[cfg(test)]
@@ -258,9 +161,10 @@ mod tests {
         save_hosts(&paths, &hosts).unwrap();
         let loaded = load_hosts(&paths).unwrap();
         assert_eq!(loaded.hosts.len(), 1);
-        let meta = std::fs::metadata(&paths.hosts_file).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            current().fs().mode(&paths.hosts_file).map(|m| m & 0o777),
+            Some(0o600)
+        );
         let content = std::fs::read_to_string(&paths.hosts_file).unwrap();
         assert!(!content.contains(".tmp-"));
     }

@@ -1,8 +1,9 @@
 use crate::external::ExternalHost;
 use crate::icons::{self, Icon, IconSet};
-use crate::keyring_store::{self, CredentialKind, KeyringStatus};
+use crate::keyring_store::{CredentialKind, KeyringStatus};
 use crate::model::{CredentialsState, EffectiveSettings, HostRecord, SettingsPatch};
 use crate::paths::Paths;
+use crate::platform::current;
 use crate::service::{self, SaveError};
 use crate::settings::{self, ResolvedSettings};
 use crate::ssh::{self, TestResult};
@@ -31,18 +32,10 @@ use ratatui::{Frame, Terminal};
 use rust_i18n::t;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-
-static STOP_FLAG: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn handle_signal(_sig: libc::c_int) {
-    STOP_FLAG.store(true, Ordering::SeqCst);
-}
 
 /* ------------------------------------------------------------------ */
 /* Bridge client                                                       */
@@ -50,7 +43,7 @@ extern "C" fn handle_signal(_sig: libc::c_int) {
 
 struct BridgeClient {
     socket: PathBuf,
-    reader: Option<BufReader<UnixStream>>,
+    reader: Option<BufReader<Box<dyn crate::platform::traits::IpcStream>>>,
     next_id: u64,
 }
 
@@ -66,7 +59,7 @@ impl BridgeClient {
     fn connect(&mut self) -> Result<(), String> {
         let mut last_err = String::new();
         for attempt in 0..20 {
-            match UnixStream::connect(&self.socket) {
+            match current().ipc().connect(&self.socket) {
                 Ok(stream) => {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -646,7 +639,7 @@ impl App {
     }
 
     fn new(paths: Paths, socket: &str, label: &str) -> Self {
-        let keyring = keyring_store::probe_keyring();
+        let keyring = crate::platform::current().credentials().probe();
         let setup = settings::setup_patch_from_env();
         let settings = ResolvedSettings::load(&paths, setup).unwrap_or_else(|_| ResolvedSettings {
             setup: Default::default(),
@@ -3175,24 +3168,7 @@ fn help_body_text(icons: &IconSet, layout_icon: Icon) -> String {
 const REPO_URL: &str = "https://github.com/hellolib/rex-ssh";
 
 fn open_repo_url() {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(REPO_URL).spawn();
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(REPO_URL).spawn();
-    }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", REPO_URL])
-            .spawn();
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-    {
-        let _ = REPO_URL;
-    }
+    let _ = current().urls().open(REPO_URL);
 }
 
 fn about_panel_block(title: String) -> Block<'static> {
@@ -5095,21 +5071,7 @@ pub fn run_panel(socket: &str, label: &str) -> i32 {
         eprintln!("{}", t!("panel.error.terminal_required"));
         return 2;
     }
-    STOP_FLAG.store(false, Ordering::SeqCst);
-    unsafe {
-        libc::signal(
-            libc::SIGINT,
-            handle_signal as *const () as libc::sighandler_t,
-        );
-        libc::signal(
-            libc::SIGTERM,
-            handle_signal as *const () as libc::sighandler_t,
-        );
-        libc::signal(
-            libc::SIGHUP,
-            handle_signal as *const () as libc::sighandler_t,
-        );
-    }
+    current().signals().install_shutdown_handlers();
     let paths = Paths::from_env();
     let _ = paths.ensure_data_dir();
     let mut guard = match TermGuard::enter() {
@@ -5140,7 +5102,7 @@ pub fn run_panel(socket: &str, label: &str) -> i32 {
     let mut search_cursor_tick = Instant::now();
     let mut was_search_mode = false;
     loop {
-        if STOP_FLAG.load(Ordering::SeqCst) || app.quit {
+        if current().signals().shutdown_requested() || app.quit {
             break;
         }
         drain_test_result(&mut app);

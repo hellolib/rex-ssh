@@ -1,15 +1,13 @@
-use crate::keyring_store;
 use crate::model::HostRecord;
 use crate::paths::Paths;
+use crate::platform::current;
+use crate::platform::traits::{ProcessError, ProcessOutput};
 use crate::validation::quote_ssh_value;
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::OpenOptions;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::mpsc;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
@@ -36,34 +34,7 @@ fn ssh_sibling_tool(name: &str) -> String {
 
 pub fn ensure_askpass_link(paths: &Paths) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
-    match std::fs::symlink_metadata(&paths.askpass_path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                if std::fs::read_link(&paths.askpass_path).ok().as_deref() == Some(exe.as_path()) {
-                    return Ok(());
-                }
-                std::fs::remove_file(&paths.askpass_path)
-                    .map_err(|e| format!("remove stale askpass link failed: {e}"))?;
-            } else {
-                return Err(format!(
-                    "askpass path exists and is not a symlink: {}",
-                    paths.askpass_path.display()
-                ));
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("inspect askpass path failed: {e}")),
-    }
-    if let Some(parent) = paths.askpass_path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("create {} failed: {e}", parent.display()))?;
-    }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&exe, &paths.askpass_path)
-            .map_err(|e| format!("create askpass link failed: {e}"))?;
-    }
-    Ok(())
+    current().fs().ensure_symlink(&exe, &paths.askpass_path)
 }
 
 fn credential_kinds_env(host: &HostRecord, secrets: &TestSecrets) -> String {
@@ -121,7 +92,7 @@ pub fn connection_askpass_env(paths: &Paths, host: &HostRecord) -> BTreeMap<Stri
     if !has_saved {
         return env;
     }
-    if !keyring_store::probe_keyring().available {
+    if !current().credentials().probe().available {
         return env;
     }
     if ensure_askpass_link(paths).is_err() {
@@ -173,7 +144,7 @@ struct TempGrant {
 
 impl Drop for TempGrant {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = current().fs().remove_dir_all(&self.dir);
     }
 }
 
@@ -189,8 +160,9 @@ fn create_grant(
         .map_err(|e| format!("create data dir failed: {e}"))?;
     let nonce = uuid::Uuid::new_v4().to_string();
     let dir = paths.data_dir.join(format!("test-grant-{nonce}"));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create grant dir failed: {e}"))?;
-    crate::paths::set_mode(&dir, 0o700).map_err(|e| format!("chmod grant dir failed: {e}"))?;
+    let fs = current().fs();
+    fs.ensure_private_dir(&dir)
+        .map_err(|e| format!("create grant dir failed: {e}"))?;
     let file = dir.join("grant.json");
     let mut value = serde_json::json!({"nonce": nonce});
     if let Some(p) = &secrets.password {
@@ -200,8 +172,8 @@ fn create_grant(
         value["passphrase"] = serde_json::Value::String(p.clone());
     }
     let bytes = serde_json::to_vec(&value).map_err(|e| format!("encode grant failed: {e}"))?;
-    std::fs::write(&file, bytes).map_err(|e| format!("write grant failed: {e}"))?;
-    crate::paths::set_mode(&file, 0o600).map_err(|e| format!("chmod grant failed: {e}"))?;
+    fs.write_atomic(&file, &bytes, 0o600)
+        .map_err(|e| format!("write grant failed: {e}"))?;
     Ok(Some((TempGrant { dir }, file, nonce)))
 }
 
@@ -230,7 +202,7 @@ pub struct TestResult {
 }
 
 fn config_path_for_ssh(paths: &Paths) -> String {
-    if paths.ssh_config.exists() {
+    if current().fs().exists(&paths.ssh_config) {
         paths.ssh_config.to_string_lossy().into_owned()
     } else {
         "/dev/null".to_string()
@@ -238,8 +210,9 @@ fn config_path_for_ssh(paths: &Paths) -> String {
 }
 
 fn false_program() -> String {
+    let fs = current().fs();
     for p in ["/bin/false", "/usr/bin/false"] {
-        if Path::new(p).exists() {
+        if fs.exists(Path::new(p)) {
             return p.to_string();
         }
     }
@@ -287,84 +260,27 @@ fn base_test_command(paths: &Paths, host: &HostRecord, print_config: bool) -> (C
         }
     }
     cmd.arg(&probe_alias);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        unsafe {
-            cmd.pre_exec(|| {
-                libc::setpgid(0, 0);
-                Ok(())
-            });
-        }
-    }
     (cmd, probe_alias)
 }
 
-fn kill_process_tree(pid: i32) {
-    unsafe {
-        libc::kill(-pid, libc::SIGKILL);
-        libc::kill(pid, libc::SIGKILL);
+fn process_error_message(error: ProcessError) -> String {
+    match error {
+        ProcessError::Spawn(_) => t!("ssh.spawn_failed", error = error).to_string(),
+        ProcessError::Wait(_) | ProcessError::Io(_) => {
+            t!("ssh.wait_failed", error = error).to_string()
+        }
     }
 }
 
-fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Output, String> {
-    cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| t!("ssh.spawn_failed", error = e).to_string())?;
-    let pid = child.id() as i32;
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let (out_tx, out_rx) = mpsc::channel();
-    let (err_tx, err_rx) = mpsc::channel();
-    let out_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut s) = stdout.take() {
-            let _ = s.read_to_end(&mut buf);
-        }
-        let _ = out_tx.send(buf);
-    });
-    let err_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut s) = stderr.take() {
-            let _ = s.read_to_end(&mut buf);
-        }
-        let _ = err_tx.send(buf);
-    });
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if start.elapsed() >= timeout {
-                    kill_process_tree(pid);
-                    let _ = child.wait();
-                    return Err(t!("ssh.process_timeout", seconds = timeout.as_secs()).to_string());
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(e) => {
-                kill_process_tree(pid);
-                let _ = child.wait();
-                return Err(t!("ssh.wait_failed", error = e).to_string());
-            }
-        }
-    };
-    let stdout = out_rx
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap_or_default();
-    let stderr = err_rx
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap_or_default();
-    let _ = out_handle.join();
-    let _ = err_handle.join();
-    Ok(Output {
-        status,
-        stdout,
-        stderr,
-    })
+fn run_command_with_timeout(cmd: Command, timeout: Duration) -> Result<ProcessOutput, String> {
+    let timed = current()
+        .processes()
+        .run_with_timeout(cmd, timeout)
+        .map_err(process_error_message)?;
+    if timed.timed_out {
+        return Err(t!("ssh.process_timeout", seconds = timeout.as_secs()).to_string());
+    }
+    Ok(timed.output)
 }
 
 /// Resolve the effective SSH configuration with `ssh -G` before connecting.
@@ -372,7 +288,7 @@ fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Outpu
 pub fn validate_host_config_with_ssh(paths: &Paths, host: &HostRecord) -> Result<(), String> {
     let (cmd, _alias) = base_test_command(paths, host, true);
     let output = run_command_with_timeout(cmd, Duration::from_secs(5))?;
-    if output.status.success() {
+    if output.success {
         Ok(())
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -383,11 +299,7 @@ pub fn validate_host_config_with_ssh(paths: &Paths, host: &HostRecord) -> Result
             .collect::<Vec<_>>()
             .join("; ");
         Err(if detail.is_empty() {
-            t!(
-                "ssh.ssh_g_failed",
-                code = format!("{:?}", output.status.code())
-            )
-            .to_string()
+            t!("ssh.ssh_g_failed", code = format!("{:?}", output.code)).to_string()
         } else {
             detail
         })
@@ -405,7 +317,7 @@ fn build_test_command_with_secrets(
     let grant = create_grant(paths, secrets)?;
     let keyring_ok = (host.credentials.password_saved && !secrets.clear_password
         || host.credentials.passphrase_saved && !secrets.clear_passphrase)
-        && keyring_store::probe_keyring().available;
+        && current().credentials().probe().available;
     let askpass_ok = ensure_askpass_link(paths).is_ok();
     if askpass_ok && (grant.is_some() || (!kinds.is_empty() && keyring_ok)) {
         let grant_ref = grant
@@ -444,25 +356,14 @@ fn valid_host_key_type(key_type: &str) -> bool {
 }
 
 fn ssh_keygen_fingerprint(key_type: &str, key_data: &str) -> Result<String, String> {
-    let mut child = Command::new(ssh_sibling_tool("ssh-keygen"))
-        .args(["-lf", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mut cmd = Command::new(ssh_sibling_tool("ssh-keygen"));
+    cmd.args(["-lf", "-"]);
+    let input = format!("{key_type} {key_data}\n");
+    let output = current()
+        .processes()
+        .run(cmd, Some(input.as_bytes()))
         .map_err(|e| t!("ssh.host_key_scan_failed", error = e).to_string())?;
-    {
-        let mut stdin = child.stdin.take().ok_or_else(|| {
-            t!("ssh.host_key_scan_failed", error = "stdin unavailable").to_string()
-        })?;
-        stdin
-            .write_all(format!("{key_type} {key_data}\n").as_bytes())
-            .map_err(|e| t!("ssh.host_key_scan_failed", error = e).to_string())?;
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| t!("ssh.host_key_scan_failed", error = e).to_string())?;
-    if !output.status.success() {
+    if !output.success {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(t!(
             "ssh.host_key_scan_failed",
@@ -572,10 +473,11 @@ pub fn trust_host_keys(paths: &Paths, prompt: &HostKeyPrompt) -> Result<(), Stri
             return Err(t!("ssh.host_key_invalid").to_string());
         }
     }
-    std::fs::create_dir_all(&paths.ssh_dir)
+    let fs = current().fs();
+    fs.ensure_dir(&paths.ssh_dir)
         .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
     let known_hosts = paths.ssh_dir.join("known_hosts");
-    let existing = std::fs::read_to_string(&known_hosts).unwrap_or_default();
+    let existing = fs.read_to_string(&known_hosts).unwrap_or_default();
     let mut to_append = String::new();
     for entry in &prompt.entries {
         let line = entry.known_hosts_line.trim();
@@ -590,23 +492,12 @@ pub fn trust_host_keys(paths: &Paths, prompt: &HostKeyPrompt) -> Result<(), Stri
     if to_append.is_empty() {
         return Ok(());
     }
-    let existed = known_hosts.exists();
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&known_hosts)
-        .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
-    if !existed {
-        crate::paths::set_mode(&known_hosts, 0o600)
-            .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
-    }
+    let mut payload = String::new();
     if !existing.is_empty() && !existing.ends_with('\n') {
-        file.write_all(b"\n")
-            .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
+        payload.push('\n');
     }
-    file.write_all(to_append.as_bytes())
-        .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
-    file.flush()
+    payload.push_str(&to_append);
+    fs.append_file(&known_hosts, payload.as_bytes(), 0o600)
         .map_err(|e| t!("ssh.host_key_write_failed", error = e).to_string())?;
     Ok(())
 }
@@ -691,7 +582,7 @@ pub fn test_connection_with_secrets(
             host_key: None,
         };
     }
-    let (mut cmd, _grant) = match build_test_command_with_secrets(paths, host, secrets) {
+    let (cmd, _grant) = match build_test_command_with_secrets(paths, host, secrets) {
         Ok(v) => v,
         Err(e) => {
             return TestResult {
@@ -704,12 +595,12 @@ pub fn test_connection_with_secrets(
             }
         }
     };
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
+    let timed = match current().processes().run_with_timeout(cmd, timeout) {
+        Ok(t) => t,
         Err(e) => {
             return TestResult {
                 ok: false,
-                summary: t!("ssh.spawn_failed", error = e).to_string(),
+                summary: process_error_message(e),
                 detail: String::new(),
                 timed_out: false,
                 elapsed_ms: start.elapsed().as_millis() as u64,
@@ -717,57 +608,9 @@ pub fn test_connection_with_secrets(
             }
         }
     };
-    let pid = child.id() as i32;
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let (out_tx, out_rx) = mpsc::channel();
-    let (err_tx, err_rx) = mpsc::channel();
-    let out_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut s) = stdout.take() {
-            let _ = s.read_to_end(&mut buf);
-        }
-        let _ = out_tx.send(buf);
-    });
-    let err_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut s) = stderr.take() {
-            let _ = s.read_to_end(&mut buf);
-        }
-        let _ = err_tx.send(buf);
-    });
-    let mut timed_out = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {
-                if start.elapsed() >= timeout {
-                    timed_out = true;
-                    kill_process_tree(pid);
-                    let _ = child.wait();
-                    break None;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(_) => {
-                kill_process_tree(pid);
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let out_bytes = out_rx
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap_or_default();
-    let err_bytes = err_rx
-        .recv_timeout(Duration::from_secs(1))
-        .unwrap_or_default();
-    let _ = out_handle.join();
-    let _ = err_handle.join();
-    let _stdout = String::from_utf8_lossy(&out_bytes);
-    let stderr = String::from_utf8_lossy(&err_bytes).into_owned();
+    let stderr = String::from_utf8_lossy(&timed.output.stderr).into_owned();
     let elapsed_ms = start.elapsed().as_millis() as u64;
-    if timed_out {
+    if timed.timed_out {
         let (summary, detail) = classify_ssh_error(&stderr, true);
         return TestResult {
             ok: false,
@@ -778,7 +621,7 @@ pub fn test_connection_with_secrets(
             host_key: None,
         };
     }
-    let ok = status.is_some_and(|s| s.success());
+    let ok = timed.output.success;
     if ok {
         TestResult {
             ok: true,

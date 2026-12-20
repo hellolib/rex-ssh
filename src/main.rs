@@ -2,12 +2,12 @@ rust_i18n::i18n!("locales", fallback = "en-US");
 
 use rex_ssh::askpass::run_askpass_main;
 use rex_ssh::bridge_helper::run_bridge_helper;
-use rex_ssh::keyring_store;
 use rex_ssh::paths::Paths;
+use rex_ssh::platform::current;
 use rex_ssh::service;
 use rust_i18n::t;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::time::Duration;
 
 fn usage() -> String {
@@ -16,7 +16,9 @@ fn usage() -> String {
 
 fn probe_bridge(socket: &str) -> i32 {
     let result = (|| -> Result<(), String> {
-        let mut stream = UnixStream::connect(socket)
+        let mut stream = current()
+            .ipc()
+            .connect(Path::new(socket))
             .map_err(|e| t!("cli.probe_connect_failed", error = e.to_string()).to_string())?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
@@ -57,7 +59,7 @@ fn cleanup_keyring(purge: bool) -> Result<(), String> {
     let hosts = rex_ssh::storage::load_hosts(&paths)?;
     let mut failed = Vec::new();
     for id in hosts.hosts.keys().chain(hosts.pending_cleanup.iter()) {
-        if let Err(e) = keyring_store::delete_host_credentials(id) {
+        if let Err(e) = current().credentials().delete_host(id) {
             failed.push(format!("{id}: {e}"));
         }
     }
@@ -74,7 +76,7 @@ fn cleanup_keyring(purge: bool) -> Result<(), String> {
         return Err(msg);
     }
     if purge {
-        match std::fs::remove_dir_all(&paths.data_dir) {
+        match current().fs().remove_dir_all(&paths.data_dir) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {

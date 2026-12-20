@@ -20,10 +20,6 @@ pub struct Paths {
     pub runtime_dir: PathBuf,
 }
 
-fn env_nonempty(name: &str) -> Option<String> {
-    env::var(name).ok().filter(|v| !v.trim().is_empty())
-}
-
 fn expand_tilde(raw: &str, home: &Path) -> PathBuf {
     if raw == "~" {
         return home.to_path_buf();
@@ -94,11 +90,8 @@ impl Paths {
                     .map(|d| d.join("rex-ssh-askpass"))
                     .unwrap_or_else(|| PathBuf::from("rex-ssh-askpass"))
             });
-        let runtime_dir = get("XDG_RUNTIME_DIR")
-            .map(|v| expand_tilde(&v, &home).join("rex-ssh"))
-            .unwrap_or_else(|| {
-                env::temp_dir().join(format!("rex-ssh-{}", unsafe { libc::getuid() }))
-            });
+        let xdg_runtime = get("XDG_RUNTIME_DIR").map(|v| expand_tilde(&v, &home));
+        let runtime_dir = crate::platform::current().runtime_dir(xdg_runtime.as_deref(), &home);
 
         Self {
             home,
@@ -120,10 +113,9 @@ impl Paths {
     }
 
     pub fn ensure_data_dir(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.data_dir)?;
-        set_mode(&self.data_dir, 0o700)?;
-        std::fs::create_dir_all(&self.backups_dir)?;
-        set_mode(&self.backups_dir, 0o700)?;
+        let fs = crate::platform::current().fs();
+        fs.ensure_private_dir(&self.data_dir)?;
+        fs.ensure_private_dir(&self.backups_dir)?;
         Ok(())
     }
 
@@ -133,8 +125,5 @@ impl Paths {
 }
 
 pub fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mut perms = std::fs::metadata(path)?.permissions();
-    perms.set_mode(mode);
-    std::fs::set_permissions(path, perms)
+    crate::platform::current().fs().set_mode(path, mode)
 }

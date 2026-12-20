@@ -1,12 +1,11 @@
 use crate::external::{scan_external_hosts, ExternalHost};
-use crate::keyring_store::{self, CredentialKind};
+use crate::keyring_store::CredentialKind;
 use crate::model::{HostRecord, SettingsPatch};
 use crate::paths::Paths;
+use crate::platform::current;
 use crate::settings::ResolvedSettings;
 use crate::ssh_config::{ensure_include, remove_include, write_managed_config};
-use crate::storage::{
-    load_hosts, resolve_symlink_target, save_hosts, save_settings_patch, DataLock,
-};
+use crate::storage::{load_hosts, save_hosts, save_settings_patch, DataLock};
 use crate::validation::{normalize_identity_path, validate_host};
 use rust_i18n::t;
 
@@ -59,8 +58,10 @@ pub fn ensure_init_lua(paths: &Paths) -> Result<(), String> {
         .map_err(|e| t!("service.create_data_dir_failed", error = e).to_string())?;
     let _lock = DataLock::acquire(&paths.lock_file)
         .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
-    let actual = resolve_symlink_target(&paths.init_lua);
-    let existing = crate::storage::read_to_string_if_exists(&actual)
+    let fs = current().fs();
+    let actual = fs.resolve_symlink_target(&paths.init_lua);
+    let existing = fs
+        .read_to_string_if_exists(&actual)
         .map_err(|e| {
             t!(
                 "service.read_failed",
@@ -73,22 +74,18 @@ pub fn ensure_init_lua(paths: &Paths) -> Result<(), String> {
     if existing.contains(INIT_LUA_START) && existing.contains(INIT_LUA_END) {
         return Ok(());
     }
-    let mode = std::fs::metadata(&actual)
-        .map(|m| {
-            use std::os::unix::fs::PermissionsExt;
-            m.permissions().mode() & 0o777
-        })
-        .unwrap_or(0o644);
+    let mode = fs.mode(&actual).unwrap_or(0o644);
     if existing.trim().is_empty() {
         let content = format!("{INIT_LUA_START}\n{INIT_LUA_BODY}\n{INIT_LUA_END}\n");
-        crate::storage::atomic_write(&actual, content.as_bytes(), mode).map_err(|e| {
-            t!(
-                "service.write_failed",
-                path = actual.display().to_string(),
-                error = e
-            )
-            .to_string()
-        })?;
+        fs.write_atomic(&actual, content.as_bytes(), mode)
+            .map_err(|e| {
+                t!(
+                    "service.write_failed",
+                    path = actual.display().to_string(),
+                    error = e
+                )
+                .to_string()
+            })?;
         return Ok(());
     }
     backup_init_lua(paths, &actual, &existing);
@@ -105,14 +102,15 @@ pub fn ensure_init_lua(paths: &Paths) -> Result<(), String> {
     content.push('\n');
     content.push_str(INIT_LUA_END);
     content.push('\n');
-    crate::storage::atomic_write(&actual, content.as_bytes(), mode).map_err(|e| {
-        t!(
-            "service.write_failed",
-            path = actual.display().to_string(),
-            error = e
-        )
-        .to_string()
-    })
+    fs.write_atomic(&actual, content.as_bytes(), mode)
+        .map_err(|e| {
+            t!(
+                "service.write_failed",
+                path = actual.display().to_string(),
+                error = e
+            )
+            .to_string()
+        })
 }
 
 fn backup_init_lua(paths: &Paths, _actual: &std::path::Path, content: &str) {
@@ -122,17 +120,17 @@ fn backup_init_lua(paths: &Paths, _actual: &std::path::Path, content: &str) {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let bak = paths.backups_dir.join(format!("init.lua-{stamp}.bak"));
-    let _ = crate::storage::atomic_write(&bak, content.as_bytes(), 0o600);
+    let _ = current().fs().write_atomic(&bak, content.as_bytes(), 0o600);
     prune_init_backups(paths);
 }
 
 fn prune_init_backups(paths: &Paths) {
-    let Ok(entries) = std::fs::read_dir(&paths.backups_dir) else {
+    let fs = current().fs();
+    let Ok(entries) = fs.read_dir_paths(&paths.backups_dir) else {
         return;
     };
     let mut files: Vec<_> = entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
+        .into_iter()
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
@@ -142,13 +140,14 @@ fn prune_init_backups(paths: &Paths) {
     files.sort();
     while files.len() > 5 {
         let old = files.remove(0);
-        let _ = std::fs::remove_file(old);
+        let _ = fs.remove_file(&old);
     }
 }
 
 pub fn remove_init_lua_markers(paths: &Paths) -> Result<(), String> {
-    let actual = resolve_symlink_target(&paths.init_lua);
-    let Some(existing) = crate::storage::read_to_string_if_exists(&actual).map_err(|e| {
+    let fs = current().fs();
+    let actual = fs.resolve_symlink_target(&paths.init_lua);
+    let Some(existing) = fs.read_to_string_if_exists(&actual).map_err(|e| {
         t!(
             "service.read_failed",
             path = actual.display().to_string(),
@@ -163,12 +162,7 @@ pub fn remove_init_lua_markers(paths: &Paths) -> Result<(), String> {
         return Ok(());
     }
     backup_init_lua(paths, &actual, &existing);
-    let mode = std::fs::metadata(&actual)
-        .map(|m| {
-            use std::os::unix::fs::PermissionsExt;
-            m.permissions().mode() & 0o777
-        })
-        .unwrap_or(0o644);
+    let mode = fs.mode(&actual).unwrap_or(0o644);
     let mut out = String::new();
     let mut skipping = false;
     for line in existing.lines() {
@@ -189,7 +183,7 @@ pub fn remove_init_lua_markers(paths: &Paths) -> Result<(), String> {
     while out.ends_with("\n\n\n") {
         out.pop();
     }
-    crate::storage::atomic_write(&actual, out.as_bytes(), mode).map_err(|e| {
+    fs.write_atomic(&actual, out.as_bytes(), mode).map_err(|e| {
         t!(
             "service.write_failed",
             path = actual.display().to_string(),
@@ -207,7 +201,7 @@ pub fn ensure_ready(paths: &Paths) -> Result<(), String> {
         let _lock = DataLock::acquire(&paths.lock_file)
             .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
         let hosts = load_hosts(paths)?;
-        if !paths.hosts_file.exists() {
+        if !current().fs().exists(&paths.hosts_file) {
             save_hosts(paths, &hosts)?;
         }
         hosts
@@ -440,7 +434,7 @@ pub fn delete_host(paths: &Paths, host_id: &str) -> Result<Option<HostRecord>, S
         }
         removed
     };
-    if let Err(_e) = keyring_store::delete_host_credentials(host_id) {
+    if let Err(_e) = current().credentials().delete_host(host_id) {
         // Keyring unavailable: queue cleanup for next start.
         let _lock = DataLock::acquire(&paths.lock_file)
             .map_err(|e| SaveError::Io(t!("service.lock_failed", error = e).to_string()))?;
@@ -465,7 +459,7 @@ pub fn retry_pending_cleanup(paths: &Paths) -> Result<(), String> {
     }
     let mut remaining = Vec::new();
     for id in &hosts.pending_cleanup {
-        match keyring_store::delete_host_credentials(id) {
+        match current().credentials().delete_host(id) {
             Ok(()) => {}
             Err(_) => remaining.push(id.clone()),
         }
@@ -492,9 +486,12 @@ pub fn set_host_secret(
     if !hosts.hosts.contains_key(host_id) {
         return Err(t!("service.host_not_found", id = host_id).to_string());
     }
-    keyring_store::set_secret(host_id, kind, secret).map_err(|e| e.to_string())?;
+    current()
+        .credentials()
+        .set(host_id, kind, secret)
+        .map_err(|e| e.to_string())?;
     let Some(host) = hosts.hosts.get_mut(host_id) else {
-        let _ = keyring_store::delete_secret(host_id, kind);
+        let _ = current().credentials().delete(host_id, kind);
         return Err(t!("service.host_not_found", id = host_id).to_string());
     };
     match kind {
@@ -502,7 +499,7 @@ pub fn set_host_secret(
         CredentialKind::Passphrase => host.credentials.passphrase_saved = true,
     }
     if let Err(e) = save_hosts(paths, &hosts) {
-        let _ = keyring_store::delete_secret(host_id, kind);
+        let _ = current().credentials().delete(host_id, kind);
         return Err(e);
     }
     Ok(())
@@ -522,7 +519,10 @@ pub fn clear_host_secret(
     if !hosts.hosts.contains_key(host_id) {
         return Err(t!("service.host_not_found", id = host_id).to_string());
     }
-    keyring_store::delete_secret(host_id, kind).map_err(|e| e.to_string())?;
+    current()
+        .credentials()
+        .delete(host_id, kind)
+        .map_err(|e| e.to_string())?;
     let Some(host) = hosts.hosts.get_mut(host_id) else {
         return Err(t!("service.host_not_found", id = host_id).to_string());
     };
@@ -601,7 +601,7 @@ pub fn uninstall_markers(paths: &Paths, purge: bool) -> Result<(), String> {
         let hosts = load_hosts(paths)?;
         let mut failed = Vec::new();
         for id in hosts.hosts.keys().chain(hosts.pending_cleanup.iter()) {
-            if let Err(e) = keyring_store::delete_host_credentials(id) {
+            if let Err(e) = current().credentials().delete_host(id) {
                 failed.push(format!("{id}: {e}"));
             }
         }
@@ -613,7 +613,7 @@ pub fn uninstall_markers(paths: &Paths, purge: bool) -> Result<(), String> {
             )
             .to_string());
         }
-        match std::fs::remove_dir_all(&paths.data_dir) {
+        match current().fs().remove_dir_all(&paths.data_dir) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {

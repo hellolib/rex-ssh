@@ -1,4 +1,5 @@
 use crate::paths::Paths;
+use crate::platform::current;
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -148,11 +149,12 @@ fn expand_include_patterns(raw: &str, home: &Path, base_dir: &Path) -> Vec<PathB
         let parent = path.parent().unwrap_or_else(|| Path::new("/"));
         let pattern = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let mut out = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(parent) {
-            let mut names: Vec<String> = rd
-                .filter_map(|e| e.ok())
-                .filter_map(|e| e.file_name().into_string().ok())
+        if let Ok(paths) = current().fs().read_dir_paths(parent) {
+            let mut names: Vec<String> = paths
+                .iter()
+                .filter_map(|e| e.file_name().and_then(|n| n.to_str()))
                 .filter(|n| glob_match(pattern, n))
+                .map(|n| n.to_string())
                 .collect();
             names.sort();
             for name in names {
@@ -166,7 +168,10 @@ fn expand_include_patterns(raw: &str, home: &Path, base_dir: &Path) -> Vec<PathB
 }
 
 fn canonical_id(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    current()
+        .fs()
+        .canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
 }
 
 struct ParserCtx<'a> {
@@ -189,7 +194,7 @@ impl<'a> ParserCtx<'a> {
         if !self.visited.insert(canon.clone()) {
             return;
         }
-        let content = match std::fs::read_to_string(&canon) {
+        let content = match current().fs().read_to_string(&canon) {
             Ok(c) => c,
             Err(_) => return,
         };
@@ -341,11 +346,13 @@ impl<'a> ParserCtx<'a> {
                 if self.excluded.contains(&canon) || self.visited.contains(&canon) {
                     continue;
                 }
-                if !canon.exists() {
+                let platform = crate::platform::current();
+                let fs = platform.fs();
+                if !fs.exists(&canon) {
                     continue;
                 }
                 // Parse included content with explicit depth limit
-                if let Ok(text) = std::fs::read_to_string(&canon) {
+                if let Ok(text) = fs.read_to_string(&canon) {
                     self.visited.insert(canon.clone());
                     self.parse_content(&text, &canon, d);
                 }

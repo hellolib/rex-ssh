@@ -1,8 +1,8 @@
+use crate::platform::current;
+use crate::platform::traits::IpcStream;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -26,8 +26,9 @@ struct SocketCleanup {
 
 impl Drop for SocketCleanup {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.socket);
-        let _ = std::fs::remove_file(&self.pid_path);
+        let fs = current().fs();
+        let _ = fs.remove_file(&self.socket);
+        let _ = fs.remove_file(&self.pid_path);
     }
 }
 
@@ -39,31 +40,6 @@ pub fn run_bridge_helper(socket_path: &str) -> i32 {
             1
         }
     }
-}
-
-fn ensure_runtime_parent(parent: &std::path::Path) -> Result<(), String> {
-    std::fs::create_dir_all(parent)
-        .map_err(|e| format!("create {} failed: {e}", parent.display()))?;
-    let meta = std::fs::symlink_metadata(parent)
-        .map_err(|e| format!("inspect {} failed: {e}", parent.display()))?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return Err(format!(
-            "runtime path is not a real directory: {}",
-            parent.display()
-        ));
-    }
-    use std::os::unix::fs::MetadataExt;
-    if meta.uid() != unsafe { libc::geteuid() } {
-        return Err(format!(
-            "runtime directory is not owned by current user: {}",
-            parent.display()
-        ));
-    }
-    if meta.mode() & 0o077 != 0 {
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("chmod {} failed: {e}", parent.display()))?;
-    }
-    Ok(())
 }
 
 fn prune_pending(pending: &Arc<Mutex<HashMap<String, PendingRequest>>>) {
@@ -89,35 +65,19 @@ fn prune_pending(pending: &Arc<Mutex<HashMap<String, PendingRequest>>>) {
 
 fn helper_loop(socket_path: &str) -> Result<(), String> {
     let path = PathBuf::from(socket_path);
+    let ipc = current().ipc();
     if let Some(parent) = path.parent() {
-        ensure_runtime_parent(parent)?;
+        ipc.prepare_runtime_dir(parent)?;
     }
-    match std::fs::symlink_metadata(&path) {
-        Ok(meta) => {
-            if !meta.file_type().is_socket() {
-                return Err(format!(
-                    "socket path exists and is not a socket: {}",
-                    path.display()
-                ));
-            }
-            if UnixStream::connect(&path).is_ok() {
-                return Err(format!("bridge is already running at {}", path.display()));
-            }
-            std::fs::remove_file(&path)
-                .map_err(|e| format!("remove stale socket {} failed: {e}", path.display()))?;
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("inspect {} failed: {e}", path.display())),
-    }
-    let listener =
-        UnixListener::bind(&path).map_err(|e| format!("bind {} failed: {e}", path.display()))?;
-    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    let listener = ipc.bind_listener(&path).map_err(|e| e.to_string())?;
     let pid_path = PathBuf::from(format!("{socket_path}.pid"));
-    if std::fs::symlink_metadata(&pid_path).is_ok() {
-        let _ = std::fs::remove_file(&pid_path);
-    }
-    let _ = std::fs::write(&pid_path, format!("{}\n", std::process::id()));
-    let _ = std::fs::set_permissions(&pid_path, std::fs::Permissions::from_mode(0o600));
+    let fs = current().fs();
+    let _ = fs.remove_file(&pid_path);
+    let _ = fs.write_atomic(
+        &pid_path,
+        format!("{}\n", std::process::id()).as_bytes(),
+        0o600,
+    );
     let _cleanup = SocketCleanup {
         socket: path,
         pid_path,
@@ -165,7 +125,7 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
     // Accept loop in main thread? Accept blocks; reader thread will terminate on EOF
     // but process must exit when reader finishes. Use nonblocking accept poll.
     listener
-        .set_nonblocking(true)
+        .set_nonblocking_listener(true)
         .map_err(|e| format!("set_nonblocking failed: {e}"))?;
 
     let mut next_client: u64 = 1;
@@ -174,12 +134,12 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
             break;
         }
         prune_pending(&pending);
-        match listener.accept() {
-            Ok((stream, _addr)) => {
+        match listener.accept_stream() {
+            Ok(stream) => {
                 // macOS/BSD accepted sockets inherit the listener's O_NONBLOCK
                 // flag; force client connections back to blocking mode so
                 // handle_client can wait for requests and responses.
-                if let Err(e) = stream.set_nonblocking(false) {
+                if let Err(e) = stream.set_nonblocking_mode(false) {
                     eprintln!("rex-ssh bridge-helper: set client blocking failed: {e}");
                     continue;
                 }
@@ -201,12 +161,12 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
 }
 
 fn handle_client(
-    stream: UnixStream,
+    stream: Box<dyn IpcStream>,
     client_id: u64,
     pending: Arc<Mutex<HashMap<String, PendingRequest>>>,
     stdout: Arc<Mutex<std::io::Stdout>>,
 ) {
-    let reader_stream = match stream.try_clone() {
+    let reader_stream = match stream.clone_stream() {
         Ok(s) => s,
         Err(_) => return,
     };

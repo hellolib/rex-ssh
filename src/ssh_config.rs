@@ -1,6 +1,6 @@
 use crate::model::{HostRecord, HostsFile};
-use crate::paths::{set_mode, Paths};
-use crate::storage::{atomic_write, read_to_string_if_exists, resolve_symlink_target};
+use crate::paths::Paths;
+use crate::platform::current;
 use crate::validation::{quote_ssh_value, validate_extra_option_line, validate_host};
 use rust_i18n::t;
 use std::path::{Path, PathBuf};
@@ -66,18 +66,17 @@ pub fn validate_fragment_with_ssh(fragment: &str, hosts: &HostsFile) -> Result<(
         std::process::id(),
         uuid::Uuid::new_v4()
     ));
-    atomic_write(&tmp, fragment.as_bytes(), 0o600)
+    let platform = current();
+    let fs = platform.fs();
+    fs.write_atomic(&tmp, fragment.as_bytes(), 0o600)
         .map_err(|e| t!("ssh_config.write_validation_config_failed", error = e).to_string())?;
     let mut result = Ok(());
     for host in hosts.hosts.values() {
-        let output = std::process::Command::new(ssh_bin())
-            .arg("-G")
-            .arg("-F")
-            .arg(&tmp)
-            .arg(&host.alias)
-            .output();
+        let mut command = std::process::Command::new(ssh_bin());
+        command.arg("-G").arg("-F").arg(&tmp).arg(&host.alias);
+        let output = platform.processes().run(command, None);
         match output {
-            Ok(out) if out.status.success() => {}
+            Ok(out) if out.success => {}
             Ok(out) => {
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 let detail = stderr
@@ -100,7 +99,7 @@ pub fn validate_fragment_with_ssh(fragment: &str, hosts: &HostsFile) -> Result<(
             }
         }
     }
-    let _ = std::fs::remove_file(&tmp);
+    let _ = fs.remove_file(&tmp);
     result
 }
 
@@ -111,25 +110,29 @@ pub fn write_managed_config(paths: &Paths, hosts: &HostsFile) -> Result<bool, St
         .map_err(|e| t!("ssh_config.create_data_dir_failed", error = e).to_string())?;
     let fragment = render_fragment(hosts)?;
     validate_fragment_with_ssh(&fragment, hosts)?;
-    let existing = read_to_string_if_exists(&paths.managed_ssh_config).map_err(|e| {
-        t!(
-            "ssh_config.read_failed",
-            path = paths.managed_ssh_config.display().to_string(),
-            error = e
-        )
-        .to_string()
-    })?;
+    let fs = current().fs();
+    let existing = fs
+        .read_to_string_if_exists(&paths.managed_ssh_config)
+        .map_err(|e| {
+            t!(
+                "ssh_config.read_failed",
+                path = paths.managed_ssh_config.display().to_string(),
+                error = e
+            )
+            .to_string()
+        })?;
     if existing.as_deref() == Some(fragment.as_str()) {
         return Ok(false);
     }
-    atomic_write(&paths.managed_ssh_config, fragment.as_bytes(), 0o600).map_err(|e| {
-        t!(
-            "ssh_config.write_failed",
-            path = paths.managed_ssh_config.display().to_string(),
-            error = e
-        )
-        .to_string()
-    })?;
+    fs.write_atomic(&paths.managed_ssh_config, fragment.as_bytes(), 0o600)
+        .map_err(|e| {
+            t!(
+                "ssh_config.write_failed",
+                path = paths.managed_ssh_config.display().to_string(),
+                error = e
+            )
+            .to_string()
+        })?;
     Ok(true)
 }
 
@@ -195,20 +198,21 @@ fn backup_ssh_config(paths: &Paths, original: &str, mode: u32) -> Result<Option<
         safe_ts,
         &uuid::Uuid::new_v4().to_string()[..8]
     ));
-    atomic_write(&path, original.as_bytes(), mode)
+    let fs = current().fs();
+    fs.write_atomic(&path, original.as_bytes(), mode)
         .map_err(|e| t!("ssh_config.backup_failed", error = e).to_string())?;
-    let _ = set_mode(&path, mode);
+    let _ = fs.set_mode(&path, mode);
     prune_backups(&paths.backups_dir, 5);
     Ok(Some(path))
 }
 
 fn prune_backups(dir: &Path, keep: usize) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
+    let fs = current().fs();
+    let Ok(entries) = fs.read_dir_paths(dir) else {
         return;
     };
-    let mut files: Vec<PathBuf> = rd
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
+    let mut files: Vec<PathBuf> = entries
+        .into_iter()
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
@@ -218,7 +222,7 @@ fn prune_backups(dir: &Path, keep: usize) {
     files.sort();
     while files.len() > keep {
         let oldest = files.remove(0);
-        let _ = std::fs::remove_file(oldest);
+        let _ = fs.remove_file(&oldest);
     }
 }
 
@@ -226,8 +230,9 @@ pub fn ensure_include(paths: &Paths) -> Result<bool, String> {
     paths
         .ensure_data_dir()
         .map_err(|e| t!("ssh_config.create_data_dir_failed", error = e).to_string())?;
-    let target = resolve_symlink_target(&paths.ssh_config);
-    let existing = read_to_string_if_exists(&target).map_err(|e| {
+    let fs = current().fs();
+    let target = fs.resolve_symlink_target(&paths.ssh_config);
+    let existing = fs.read_to_string_if_exists(&target).map_err(|e| {
         t!(
             "ssh_config.read_failed",
             path = target.display().to_string(),
@@ -248,40 +253,30 @@ pub fn ensure_include(paths: &Paths) -> Result<bool, String> {
     if existing.as_deref() == Some(desired.as_str()) {
         return Ok(false);
     }
-    if existing.is_some() {
-        let mode = std::fs::metadata(&target)
-            .map(|m| {
-                use std::os::unix::fs::PermissionsExt;
-                m.permissions().mode() & 0o777
-            })
-            .unwrap_or(0o600);
-        backup_ssh_config(paths, &original, mode)?;
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("create {} failed: {e}", parent.display()))?;
-            if parent.ends_with(".ssh") {
-                let _ = set_mode(parent, 0o700);
-            }
+    if let Some(parent) = target.parent() {
+        fs.ensure_dir(parent)
+            .map_err(|e| format!("create {} failed: {e}", parent.display()))?;
+        if parent.ends_with(".ssh") {
+            let _ = fs.set_mode(parent, 0o700);
         }
-        atomic_write(&target, desired.as_bytes(), mode)
+    }
+    if existing.is_some() {
+        let mode = fs.mode(&target).unwrap_or(0o600);
+        backup_ssh_config(paths, &original, mode)?;
+        fs.write_atomic(&target, desired.as_bytes(), mode)
             .map_err(|e| format!("write {} failed: {e}", target.display()))?;
     } else {
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("create {} failed: {e}", parent.display()))?;
-            if parent.ends_with(".ssh") {
-                let _ = set_mode(parent, 0o700);
-            }
-        }
-        atomic_write(&target, desired.as_bytes(), 0o600)
+        fs.write_atomic(&target, desired.as_bytes(), 0o600)
             .map_err(|e| format!("write {} failed: {e}", target.display()))?;
     }
     Ok(true)
 }
 
 pub fn remove_include(paths: &Paths) -> Result<bool, String> {
-    let target = resolve_symlink_target(&paths.ssh_config);
-    let Some(original) = read_to_string_if_exists(&target)
+    let fs = current().fs();
+    let target = fs.resolve_symlink_target(&paths.ssh_config);
+    let Some(original) = fs
+        .read_to_string_if_exists(&target)
         .map_err(|e| format!("read {} failed: {e}", target.display()))?
     else {
         return Ok(false);
@@ -291,14 +286,9 @@ pub fn remove_include(paths: &Paths) -> Result<bool, String> {
         return Ok(false);
     }
     let desired = cleaned.trim_start_matches('\n').to_string();
-    let mode = std::fs::metadata(&target)
-        .map(|m| {
-            use std::os::unix::fs::PermissionsExt;
-            m.permissions().mode() & 0o777
-        })
-        .unwrap_or(0o600);
+    let mode = fs.mode(&target).unwrap_or(0o600);
     backup_ssh_config(paths, &original, mode)?;
-    atomic_write(&target, desired.as_bytes(), mode)
+    fs.write_atomic(&target, desired.as_bytes(), mode)
         .map_err(|e| format!("write {} failed: {e}", target.display()))?;
     Ok(true)
 }
@@ -316,14 +306,16 @@ fn include_target_matches(paths: &Paths, raw: &str) -> bool {
     let Some(expanded) = expanded else {
         return false;
     };
-    let expected = resolve_symlink_target(&paths.managed_ssh_config);
-    let actual = resolve_symlink_target(&expanded);
+    let fs = current().fs();
+    let expected = fs.resolve_symlink_target(&paths.managed_ssh_config);
+    let actual = fs.resolve_symlink_target(&expanded);
     actual == expected
 }
 
 pub fn include_is_active(paths: &Paths) -> bool {
-    let target = resolve_symlink_target(&paths.ssh_config);
-    let Ok(Some(content)) = read_to_string_if_exists(&target) else {
+    let fs = current().fs();
+    let target = fs.resolve_symlink_target(&paths.ssh_config);
+    let Ok(Some(content)) = fs.read_to_string_if_exists(&target) else {
         return false;
     };
     let mut saw_start = false;
@@ -353,7 +345,7 @@ pub fn include_is_active(paths: &Paths) -> bool {
             }
         }
     }
-    saw_start && saw_end && include_ok && paths.managed_ssh_config.is_file()
+    saw_start && saw_end && include_ok && fs.is_file(&paths.managed_ssh_config)
 }
 
 #[cfg(test)]
@@ -426,7 +418,7 @@ mod tests {
         std::fs::write(&real, "Host personal\n  HostName example.com\n").unwrap();
         let link = dir.path().join("ssh/config");
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(&real, &link).unwrap();
+        current().fs().ensure_symlink(&real, &link).unwrap();
         ensure_include(&paths).unwrap();
         assert!(std::fs::symlink_metadata(&link)
             .unwrap()
@@ -480,6 +472,56 @@ mod tests {
     }
 
     #[test]
+    fn include_preserves_custom_parent_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("custom-config");
+        std::fs::create_dir_all(&parent).unwrap();
+        current().fs().set_mode(&parent, 0o755).unwrap();
+        let vars = vec![
+            (
+                "HOME".to_string(),
+                dir.path().to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_DATA_DIR".to_string(),
+                dir.path().join("data").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_SSH_CONFIG".to_string(),
+                parent.join("config").to_string_lossy().into_owned(),
+            ),
+        ];
+        let paths = Paths::resolve(&vars);
+        ensure_include(&paths).unwrap();
+        assert_eq!(current().fs().mode(&parent), Some(0o755));
+    }
+
+    #[test]
+    fn include_secures_dot_ssh_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join(".ssh");
+        std::fs::create_dir_all(&parent).unwrap();
+        current().fs().set_mode(&parent, 0o755).unwrap();
+        let vars = vec![
+            (
+                "HOME".to_string(),
+                dir.path().to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_DATA_DIR".to_string(),
+                dir.path().join("data").to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SSH_SSH_CONFIG".to_string(),
+                parent.join("config").to_string_lossy().into_owned(),
+            ),
+        ];
+        let paths = Paths::resolve(&vars);
+        ensure_include(&paths).unwrap();
+        assert_eq!(current().fs().mode(&parent), Some(0o700));
+    }
+
+    #[test]
     fn backup_retention_limited() {
         let (_dir, paths) = temp_paths();
         paths.ensure_data_dir().unwrap();
@@ -487,7 +529,7 @@ mod tests {
             let p = paths
                 .backups_dir
                 .join(format!("ssh-config-x{}-a.bak", uuid::Uuid::new_v4()));
-            atomic_write(&p, b"x", 0o600).unwrap();
+            current().fs().write_atomic(&p, b"x", 0o600).unwrap();
         }
         prune_backups(&paths.backups_dir, 5);
         let count = std::fs::read_dir(&paths.backups_dir).unwrap().count();

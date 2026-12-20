@@ -240,7 +240,10 @@ pub fn normalize_identity_path(path: &str, home: &std::path::Path) -> String {
     } else {
         home.join(path).to_string_lossy().into_owned()
     };
-    if let Ok(canon) = std::fs::canonicalize(&expanded) {
+    if let Ok(canon) = crate::platform::current()
+        .fs()
+        .canonicalize(std::path::Path::new(&expanded))
+    {
         canon.to_string_lossy().into_owned()
     } else {
         expanded
