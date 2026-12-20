@@ -147,7 +147,7 @@ cargo build --release
 
 For an isolated Rex integration test, set `HOME`/`XDG_*` to a temp dir and run
 `./install.sh --from-source`, then `rex server run --listen unix:///tmp/rex-ssh-test.sock`
-with the temp config. Version is defined in `Cargo.toml` (currently `v0.1.0`, tagged).
+with the temp config. Version is defined in `Cargo.toml` (currently `v0.1.1`, tagged).
 
 ## Uninstall
 

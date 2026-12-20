@@ -2748,8 +2748,14 @@ fn settings_select_options(
     match field {
         S_LAYOUT => {
             let options = vec![
-                ("sidecar".to_string(), "sidecar".to_string()),
-                ("overlay".to_string(), "overlay".to_string()),
+                (
+                    "sidecar".to_string(),
+                    t!("panel.settings.layout_sidecar").to_string(),
+                ),
+                (
+                    "overlay".to_string(),
+                    t!("panel.settings.layout_overlay").to_string(),
+                ),
             ];
             let current = options
                 .iter()
@@ -2759,8 +2765,14 @@ fn settings_select_options(
         }
         S_OPEN_MODE => {
             let options = vec![
-                ("tab".to_string(), "tab".to_string()),
-                ("session".to_string(), "session".to_string()),
+                (
+                    "tab".to_string(),
+                    t!("panel.settings.open_mode_tab").to_string(),
+                ),
+                (
+                    "session".to_string(),
+                    t!("panel.settings.open_mode_session").to_string(),
+                ),
             ];
             let current = options
                 .iter()
@@ -2778,9 +2790,18 @@ fn settings_select_options(
         )),
         S_LANGUAGE => {
             let options = vec![
-                ("auto".to_string(), "auto".to_string()),
-                ("zh-CN".to_string(), "zh-CN".to_string()),
-                ("en-US".to_string(), "en-US".to_string()),
+                (
+                    "auto".to_string(),
+                    t!("panel.settings.language_auto").to_string(),
+                ),
+                (
+                    "zh-CN".to_string(),
+                    t!("panel.settings.language_zh_cn").to_string(),
+                ),
+                (
+                    "en-US".to_string(),
+                    t!("panel.settings.language_en_us").to_string(),
+                ),
             ];
             let current = options
                 .iter()
@@ -2790,6 +2811,11 @@ fn settings_select_options(
         }
         _ => None,
     }
+}
+
+fn settings_select_value_label(state: &SettingsState, field: usize) -> Option<String> {
+    let (options, current) = settings_select_options(state, field)?;
+    options.get(current).map(|(_, label)| label.clone())
 }
 
 fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
@@ -3251,7 +3277,11 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
                 1,
                 help_inner.height,
             );
-            let mut state = ScrollbarState::new(total_lines)
+            // Ratatui maps `position` over `0..=content_length - 1` and places the
+            // thumb end at `content_length - 1 + viewport`. Passing the total line
+            // count would leave the thumb short of the bottom when scrolled to the
+            // last page; pass the number of scroll offsets instead.
+            let mut state = ScrollbarState::new(max_scroll as usize + 1)
                 .position(start)
                 .viewport_content_length(msg_h);
             let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
@@ -3597,37 +3627,50 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         }
     };
     let fields = [
-        (S_LAYOUT, "panel_layout", state.panel_layout.clone()),
-        (S_RATIO, "panel_ratio", state.panel_ratio.clone()),
-        (S_OPEN_MODE, "open_mode", state.open_mode.clone()),
+        (
+            S_LAYOUT,
+            t!("panel.settings.layout").to_string(),
+            settings_select_value_label(state, S_LAYOUT).unwrap_or_default(),
+        ),
+        (
+            S_RATIO,
+            t!("panel.settings.ratio", min = 0.05, max = 0.90).to_string(),
+            state.panel_ratio.clone(),
+        ),
+        (
+            S_OPEN_MODE,
+            t!("panel.settings.open_mode").to_string(),
+            settings_select_value_label(state, S_OPEN_MODE).unwrap_or_default(),
+        ),
         (
             S_AUTO_IMPORT,
-            "auto_import_external",
+            t!("panel.settings.auto_import_external").to_string(),
             on_off(state.auto_import_external),
         ),
-        (S_JUMP_ON_OPEN, "jump_on_open", on_off(state.jump_on_open)),
-        (S_LANGUAGE, "language", state.language.clone()),
+        (
+            S_JUMP_ON_OPEN,
+            t!("panel.settings.jump_on_open").to_string(),
+            on_off(state.jump_on_open),
+        ),
+        (
+            S_LANGUAGE,
+            t!("panel.settings.language").to_string(),
+            settings_select_value_label(state, S_LANGUAGE).unwrap_or_default(),
+        ),
     ];
-    let name_w = if inner.width >= 64 {
-        20usize
-    } else if inner.width >= 48 {
-        16usize
-    } else {
-        12usize.min((inner.width as usize).saturating_sub(4).max(4))
-    };
+    let longest_name = fields
+        .iter()
+        .map(|(_, display, _)| UnicodeWidthStr::width(display.as_str()))
+        .max()
+        .unwrap_or(12);
+    let name_w = longest_name
+        .min(26)
+        .min((inner.width as usize).saturating_sub(4).max(4));
     let mut select_rows: Vec<(usize, u16, String)> = Vec::new();
-    for (idx, name, shown) in fields {
+    for (idx, display_name, shown) in fields {
         let focused = state.focus == idx;
-        let source = app.settings.source_label(name);
-        let source_text = format!("  {}: {source}", t!("panel.detail.source"));
-        let source_w = UnicodeWidthStr::width(source_text.as_str()) as u16;
-        let show_source = inner.width
-            >= 3u16
-                .saturating_add(name_w as u16)
-                .saturating_add(16)
-                .saturating_add(source_w);
         let value_w = (inner.width as usize)
-            .saturating_sub(3 + name_w + if show_source { source_w as usize } else { 0 })
+            .saturating_sub(3 + name_w)
             .max(4);
         let mut spans = vec![
             Span::styled(
@@ -3639,7 +3682,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
                 theme::active_filter(),
             ),
             Span::styled(
-                format!("{} ", pad_display(name, name_w)),
+                format!("{} ", pad_display(&display_name, name_w)),
                 theme::secondary(),
             ),
         ];
@@ -3660,12 +3703,6 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             if used < value_w {
                 spans.push(Span::styled(" ".repeat(value_w - used), theme::text()));
             }
-        }
-        if show_source {
-            spans.push(Span::styled(
-                truncate_width(&source_text, source_w as usize),
-                theme::muted(),
-            ));
         }
         field_rows.push((idx, lines.len() as u16));
         lines.push(Line::from(spans));
@@ -5424,8 +5461,14 @@ mod tests {
         let mut app = test_app(paths);
         handle_button(&mut app, Btn::Settings);
         let text = render_text(&mut app, 100, 30);
-        assert!(text.contains("language"), "{text}");
-        assert!(text.contains("[ auto ▾ ]"), "{text}");
+        assert!(
+            text.contains(t!("panel.settings.language").as_ref()),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("[ {} ▾ ]", t!("panel.settings.language_auto"))),
+            "{text}"
+        );
         let Some(Modal::Settings(mut state)) = app.modal.clone() else {
             panic!("settings modal should be open");
         };
@@ -5539,7 +5582,10 @@ mod tests {
         );
         assert!(matches!(app.modal, Some(Modal::Settings(_))));
         let text = render_text(&mut app, 100, 30);
-        assert!(text.contains("panel_layout") || text.contains("布局"));
+        assert!(
+            text.contains(t!("panel.settings.layout").as_ref()),
+            "{text}"
+        );
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(app.modal.is_none());
 
@@ -5635,8 +5681,14 @@ mod tests {
             KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
         );
         let text = render_text(&mut app, 100, 32);
-        assert!(text.contains("auto_import_external"), "{text}");
-        assert!(text.contains("jump_on_open"), "{text}");
+        assert!(
+            text.contains(t!("panel.settings.auto_import_external").as_ref()),
+            "{text}"
+        );
+        assert!(
+            text.contains(t!("panel.settings.jump_on_open").as_ref()),
+            "{text}"
+        );
         assert!(!text.contains("tab_session"), "{text}");
 
         if let Some(Modal::Settings(state)) = &mut app.modal {
@@ -5955,9 +6007,10 @@ mod tests {
         );
         let text = render_text(&mut app, 44, 20);
         let lines: Vec<&str> = text.lines().collect();
+        let hint_text = t!("panel.main.bottom_hint").to_string();
         let hint = lines
             .iter()
-            .position(|line| line.contains("Enter"))
+            .position(|line| line.contains(hint_text.as_str()))
             .expect("bottom hint row");
         let toast = lines
             .iter()
@@ -6395,6 +6448,33 @@ mod tests {
         assert_eq!(app.help_scroll, HELP_WHEEL_STEP);
         handle_mouse(&mut app, MouseEventKind::ScrollUp, 10, 10);
         assert_eq!(app.help_scroll, 0);
+    }
+
+    #[test]
+    fn help_modal_scrollbar_thumb_reaches_bottom_at_max_scroll() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        app.modal = Some(Modal::Help);
+        app.help_scroll = u16::MAX;
+        let text = render_text(&mut app, 60, 18);
+        let lines: Vec<&str> = text.lines().collect();
+        let start_row = lines
+            .iter()
+            .position(|line| line.contains('↑'))
+            .unwrap_or_else(|| panic!("scrollbar start arrow missing:\n{text}"));
+        let col = lines[start_row].find('↑').unwrap();
+        let end_row = lines
+            .iter()
+            .position(|line| line.contains('↓'))
+            .unwrap_or_else(|| panic!("scrollbar end arrow missing:\n{text}"));
+        let last_track_row = lines
+            .get(end_row.wrapping_sub(1))
+            .unwrap_or_else(|| panic!("scrollbar track missing:\n{text}"));
+        assert_eq!(
+            last_track_row[col..].chars().next(),
+            Some('█'),
+            "thumb should touch the bottom arrow at max scroll:\n{text}"
+        );
     }
 
     #[test]

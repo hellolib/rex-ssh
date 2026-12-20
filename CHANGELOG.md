@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.1
 
 - macOS support: native Keychain credential storage via keyring `apple-native`, bundled Rex CLI discovery when `rex` is not on `PATH`, and macOS Keychain cleanup in `uninstall.sh`
 - Fix keyring probe to verify a write/read/delete round trip so a non-persistent fallback store is reported unavailable instead of silently dropping saved credentials
@@ -11,6 +11,10 @@
 - Remove the `icon_style` setting and ASCII icon fallback; use Unicode text icons only
 - Sync the header and About layout icon with the active layout, remove the row host marker, and align responsive row actions with header breakpoints
 - Wrap About usage help lines and add a visible vertical scrollbar plus mouse wheel, Home and End scrolling
+
+- Fix scrollbar thumb position to track the full scrollable range and reach the bottom
+- Localize the settings modal labels, option values and help text; remove the Source column
+- Remove the `(?)` hint from the About button and standardize the bottom hint order
 
 ## v0.1.0
 
