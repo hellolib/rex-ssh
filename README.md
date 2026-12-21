@@ -18,7 +18,7 @@ keyring-backed credentials and one-key connect.
 - Managed hosts stored in `hosts.json`, exported to an `Include`d ssh_config fragment
 - Import / read-only view of existing `~/.ssh/config` hosts (including `Include` files)
 - Create, edit, copy and delete hosts with validation; optional group, tags and notes
-- Tags (semicolon-separated) are shown in host rows as `[tag]`, matched by search and listed in host details
+- Tags (semicolon-separated) are shown in host rows as `#tag`, matched by search and listed in host details
 - Password / passphrase storage in the system keyring (Linux Secret Service,
   macOS Keychain) with `rex-ssh askpass`; works without saved credentials
 - Test Connection uses unsaved form values and never modifies `known_hosts`
@@ -88,10 +88,11 @@ Language: `auto` resolves from `REX_SSH_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG
 (`zh*` → `zh-CN`, others → `en-US`); explicit values pin the locale.
 
 Icons: the panel uses text-only Unicode symbols and never requires a Nerd Font
-or color emoji font. Layout, Settings and Search are shown as text labels
-instead of icons; Edit, Copy and Delete use `✎`, `⎘` and `×` icons before their
-text labels. Icons are not switched by operating system, and there is no ASCII
-fallback mode.
+or color emoji font. Header buttons show icons with labels on wide panels and
+collapse to icons on narrow panels; Edit, Copy and Delete use `✎`, `⎘` and `×`
+icons before their text labels. Overlay layout puts a red `×` close button inside
+the header at the top-right. Icons are not switched by operating system,
+and there is no ASCII fallback mode.
 
 ## Usage
 
