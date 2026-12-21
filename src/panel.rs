@@ -281,6 +281,7 @@ enum Btn {
     SettingsHelpClose,
     DeleteConfirm,
     DeleteCancel,
+    GroupDeleteConfirm,
     HostKeyConfirm,
     HostKeyCancel,
     ConflictBack,
@@ -308,7 +309,9 @@ enum HitAction {
     SelectField(usize),
     SelectOption(usize),
     GroupToggle(Option<String>),
-    GroupPickerItem(usize),
+    GroupRename(String),
+    GroupDelete(String),
+    GroupDeleteChoice(bool),
     OpenRepo,
 }
 
@@ -609,9 +612,6 @@ enum Modal {
     },
     Settings(SettingsState),
     Help,
-    GroupPicker {
-        focus: usize,
-    },
     GroupInput {
         form: Option<FormState>,
         rename_from: Option<String>,
@@ -622,6 +622,7 @@ enum Modal {
         group: String,
         count: usize,
         focus: usize,
+        delete_hosts: bool,
     },
 }
 
@@ -637,7 +638,6 @@ impl Modal {
             Modal::Error { .. } => 0,
             Modal::Settings(s) => s.focus,
             Modal::Help => 0,
-            Modal::GroupPicker { focus } => *focus,
             Modal::GroupInput { .. } => 0,
             Modal::GroupDeleteConfirm { focus, .. } => *focus,
         }
@@ -760,9 +760,8 @@ impl App {
         let prev_id = select_id
             .map(str::to_string)
             .or_else(|| self.selected_row().map(|r| r.id.clone()));
-        self.hosts_map = storage::load_hosts(&self.paths)
-            .map(|h| h.hosts)
-            .unwrap_or_default();
+        let hosts_file = storage::load_hosts(&self.paths).unwrap_or_default();
+        self.hosts_map = hosts_file.hosts;
         let _ = self.refresh_settings();
         let (hidden_external, external_scanned) =
             storage::load_external_state(&self.paths).unwrap_or_default();
@@ -779,10 +778,10 @@ impl App {
         external_map.retain(|alias, _| !self.hidden_external.contains(alias));
         self.external_map = external_map;
         self.include_active = crate::ssh_config::include_is_active(&self.paths);
-        let mut groups: Vec<String> = self
-            .hosts_map
-            .values()
-            .filter_map(|h| h.group.clone())
+        let mut groups: Vec<String> = hosts_file
+            .groups
+            .into_iter()
+            .chain(self.hosts_map.values().filter_map(|h| h.group.clone()))
             .filter(|g| !g.trim().is_empty())
             .collect();
         groups.sort_by_key(|a| a.to_lowercase());
@@ -944,12 +943,16 @@ impl App {
         if q.is_empty() {
             return true;
         }
+        let group_label = row
+            .group
+            .clone()
+            .unwrap_or_else(|| t!("panel.group.default").to_string());
         let hay = format!(
             "{} {} {} {} {} {}",
             row.alias,
             row.hostname,
             row.user.as_deref().unwrap_or(""),
-            row.group.as_deref().unwrap_or(""),
+            group_label,
             row.tags.join(" "),
             row.notes
         )
@@ -994,12 +997,33 @@ impl App {
         self.fix_selected_visible();
     }
 
+    fn visible_empty_groups(&self) -> Vec<String> {
+        let all_rows = self.build_all_rows();
+        let q = self.search.trim().to_lowercase();
+        self.groups
+            .iter()
+            .filter(|g| {
+                !all_rows
+                    .iter()
+                    .any(|r| r.group.as_deref() == Some(g.as_str()))
+            })
+            .filter(|g| q.is_empty() || g.to_lowercase().contains(&q))
+            .cloned()
+            .collect()
+    }
+
     fn show_group_headers(&self) -> bool {
-        self.rows.iter().any(|r| r.group.is_some()) || self.group_filter != GroupFilter::All
+        self.rows.iter().any(|r| r.group.is_some())
+            || self.group_filter != GroupFilter::All
+            || !self.visible_empty_groups().is_empty()
+    }
+
+    fn group_header_visible(&self, _group: &Option<String>) -> bool {
+        self.show_group_headers()
     }
 
     fn row_hidden_by_collapse(&self, row: &RowItem) -> bool {
-        self.show_group_headers() && self.collapsed_groups.contains(&row.group)
+        self.group_header_visible(&row.group) && self.collapsed_groups.contains(&row.group)
     }
 
     fn fix_selected_visible(&mut self) {
@@ -1083,30 +1107,6 @@ impl App {
             }
         }
         (counts.into_iter().collect(), default_count)
-    }
-
-    fn group_picker_items(&self) -> Vec<(GroupFilter, String, usize)> {
-        let (named, default_count) = self.group_counts();
-        let total: usize = named.iter().map(|(_, c)| *c).sum::<usize>() + default_count;
-        let mut items = vec![(GroupFilter::All, t!("panel.group.all").to_string(), total)];
-        for (group, count) in named {
-            items.push((GroupFilter::Group(group.clone()), group, count));
-        }
-        items.push((
-            GroupFilter::Default,
-            t!("panel.group.default").to_string(),
-            default_count,
-        ));
-        items
-    }
-
-    fn open_group_picker(&mut self) {
-        let items = self.group_picker_items();
-        let focus = items
-            .iter()
-            .position(|(filter, _, _)| *filter == self.group_filter)
-            .unwrap_or(0);
-        self.modal = Some(Modal::GroupPicker { focus });
     }
 
     fn apply_group_filter(&mut self, filter: GroupFilter) {
@@ -2022,6 +2022,46 @@ fn truncate_multiline(s: &str, width: usize) -> String {
         .join("\n")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ButtonKind {
+    Primary,
+    Danger,
+    Secondary,
+}
+
+fn button_kind(btn: Btn) -> ButtonKind {
+    match btn {
+        Btn::FormSave
+        | Btn::SettingsSave
+        | Btn::MessageOk
+        | Btn::HostKeyConfirm
+        | Btn::ConflictCopy => ButtonKind::Primary,
+        Btn::SettingsReset | Btn::DeleteConfirm | Btn::DirtyDiscard => ButtonKind::Danger,
+        Btn::GroupDeleteConfirm => ButtonKind::Primary,
+        Btn::New => ButtonKind::Primary,
+        _ => ButtonKind::Secondary,
+    }
+}
+
+fn semantic_button_style(btn: Btn, focused: bool, disabled: bool) -> Style {
+    if disabled {
+        return theme::muted().add_modifier(Modifier::UNDERLINED);
+    }
+    let base = match button_kind(btn) {
+        ButtonKind::Primary | ButtonKind::Danger | ButtonKind::Secondary => theme::accent(),
+    };
+    let base = base.add_modifier(Modifier::UNDERLINED);
+    if focused {
+        base.add_modifier(Modifier::BOLD)
+    } else {
+        base
+    }
+}
+
+fn button_display_label(label: &str) -> String {
+    label.to_string()
+}
+
 fn draw_button(
     f: &mut Frame,
     app: &mut App,
@@ -2036,7 +2076,8 @@ fn draw_button(
     if x >= max_x {
         return x;
     }
-    let label_w = UnicodeWidthStr::width(label) as u16;
+    let display = button_display_label(label);
+    let label_w = UnicodeWidthStr::width(display.as_str()) as u16;
     let max_w = max_x.saturating_sub(x);
     let w = label_w.min(max_w);
     if w == 0 {
@@ -2044,14 +2085,14 @@ fn draw_button(
     }
     let rect = Rect::new(x, y, w, 1);
     let shown = if w >= label_w {
-        label.to_string()
+        display
     } else {
-        truncate_width(label, w as usize)
+        truncate_width(&display, w as usize)
     };
     f.render_widget(
         Paragraph::new(Line::from(Span::styled(
             shown,
-            theme::button_label(focused, disabled),
+            semantic_button_style(btn, focused, disabled),
         ))),
         rect,
     );
@@ -2067,7 +2108,8 @@ fn buttons_row_width(buttons: &[(Btn, String, bool, bool)]) -> u16 {
         if i > 0 {
             total = total.saturating_add(1);
         }
-        total = total.saturating_add(UnicodeWidthStr::width(label.as_str()) as u16);
+        let display = button_display_label(label);
+        total = total.saturating_add(UnicodeWidthStr::width(display.as_str()) as u16);
     }
     total
 }
@@ -2091,7 +2133,8 @@ fn draw_button_flow(
         if y >= y_limit {
             break;
         }
-        let need_w = UnicodeWidthStr::width(label.as_str()) as u16;
+        let display = button_display_label(label);
+        let need_w = UnicodeWidthStr::width(display.as_str()) as u16;
         if x > inner.x && x + need_w > inner.x + inner.width {
             x = inner.x;
             y += 1;
@@ -2123,7 +2166,8 @@ fn button_rows_needed(width: u16, buttons: &[(Btn, String, bool, bool)]) -> u16 
     let mut rows: u16 = 1;
     let mut x: u16 = 0;
     for (_, label, _, _) in buttons {
-        let need_w = UnicodeWidthStr::width(label.as_str()) as u16;
+        let display = button_display_label(label);
+        let need_w = UnicodeWidthStr::width(display.as_str()) as u16;
         if x > 0 && x + need_w > width {
             rows += 1;
             x = 0;
@@ -2131,6 +2175,19 @@ fn button_rows_needed(width: u16, buttons: &[(Btn, String, bool, bool)]) -> u16 
         x = x.saturating_add(need_w + 1);
     }
     rows
+}
+
+fn centered_rect_rows(percent_x: u16, rows: u16, r: Rect) -> Rect {
+    let width = ((r.width as u32 * percent_x as u32) / 100)
+        .max(20)
+        .min(r.width as u32) as u16;
+    let height = rows.max(3).min(r.height);
+    Rect::new(
+        r.x + r.width.saturating_sub(width) / 2,
+        r.y + r.height.saturating_sub(height) / 2,
+        width,
+        height,
+    )
 }
 
 fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
@@ -2307,99 +2364,177 @@ fn row_line(
     (Line::from(spans), action_hits)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DetailStyle {
+    Normal,
+    Muted,
+    Success,
+    Error,
+}
+
 fn detail_lines(app: &App, row: &RowItem, width: usize) -> Vec<Line<'static>> {
-    let mut fields: Vec<(String, String)> = Vec::new();
-    fields.push((
+    let mut connection: Vec<(String, String, DetailStyle)> = Vec::new();
+    connection.push((
         t!("panel.detail.source").to_string(),
         if row.managed {
             t!("panel.detail.managed").to_string()
         } else {
             t!("panel.detail.external_readonly").to_string()
         },
+        DetailStyle::Normal,
     ));
     if !row.managed {
-        fields.push((
+        connection.push((
             t!("panel.detail.config_file").to_string(),
             row.source_label.clone(),
+            DetailStyle::Normal,
         ));
     }
-    fields.push((t!("panel.detail.target").to_string(), row.target.clone()));
-    fields.push((
+    connection.push((
         t!("panel.detail.hostname").to_string(),
         row.hostname.clone(),
+        DetailStyle::Normal,
     ));
-    fields.push((
+    connection.push((
         t!("panel.detail.user").to_string(),
         row.user
             .clone()
             .unwrap_or_else(|| t!("panel.detail.default_user").to_string()),
+        DetailStyle::Normal,
     ));
-    fields.push((
+    connection.push((
         t!("panel.detail.port").to_string(),
         row.port
             .map(|p| p.to_string())
             .unwrap_or_else(|| "22".into()),
-    ));
-    fields.push((
-        t!("panel.detail.group").to_string(),
-        row.group
-            .clone()
-            .unwrap_or_else(|| t!("panel.detail.ungrouped").to_string()),
-    ));
-    fields.push((
-        t!("panel.detail.tags").to_string(),
-        if row.tags.is_empty() {
-            "—".to_string()
-        } else {
-            row.tags.join(";")
-        },
+        DetailStyle::Normal,
     ));
     if row.managed {
         if let Some(h) = app.hosts_map.get(&row.id) {
-            fields.push((
+            connection.push((
                 t!("panel.detail.identity_file").to_string(),
                 h.identity_file.clone().unwrap_or_else(|| "—".into()),
+                DetailStyle::Muted,
             ));
-            fields.push((
-                t!("panel.detail.proxy_jump").to_string(),
-                h.proxy_jump.clone().unwrap_or_else(|| "—".into()),
-            ));
-            if !h.extra_options.is_empty() {
-                fields.push((
-                    t!("panel.detail.extra_options").to_string(),
-                    h.extra_options.join("; "),
+            if let Some(proxy) = h
+                .proxy_jump
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                connection.push((
+                    t!("panel.detail.proxy_jump").to_string(),
+                    proxy.to_string(),
+                    DetailStyle::Normal,
                 ));
             }
-            if !h.notes.is_empty() {
-                fields.push((t!("panel.detail.notes").to_string(), h.notes.clone()));
+            if !h.extra_options.is_empty() {
+                connection.push((
+                    t!("panel.detail.extra_options").to_string(),
+                    h.extra_options.join("; "),
+                    DetailStyle::Normal,
+                ));
             }
         }
-        fields.push((
+    }
+
+    let org: Vec<(String, String, DetailStyle)> = vec![
+        (
+            t!("panel.detail.group").to_string(),
+            row.group
+                .clone()
+                .unwrap_or_else(|| t!("panel.detail.ungrouped").to_string()),
+            DetailStyle::Normal,
+        ),
+        (
+            t!("panel.detail.tags").to_string(),
+            if row.tags.is_empty() {
+                "—".to_string()
+            } else {
+                row.tags
+                    .iter()
+                    .map(|tag| format!("#{tag}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            },
+            if row.tags.is_empty() {
+                DetailStyle::Muted
+            } else {
+                DetailStyle::Normal
+            },
+        ),
+        (
+            t!("panel.detail.notes").to_string(),
+            {
+                let notes = app
+                    .hosts_map
+                    .get(&row.id)
+                    .map(|h| h.notes.clone())
+                    .unwrap_or_default();
+                if notes.is_empty() {
+                    "—".to_string()
+                } else {
+                    notes
+                }
+            },
+            DetailStyle::Normal,
+        ),
+    ];
+
+    let mut credentials: Vec<(String, String, DetailStyle)> = Vec::new();
+    if row.managed {
+        credentials.push((
             t!("panel.detail.password").to_string(),
             if row.credentials.password_saved {
                 t!("panel.detail.saved_in_keyring").to_string()
             } else {
                 t!("panel.detail.not_saved").to_string()
             },
+            if row.credentials.password_saved {
+                DetailStyle::Success
+            } else {
+                DetailStyle::Muted
+            },
         ));
-        fields.push((
+        credentials.push((
             t!("panel.detail.passphrase").to_string(),
             if row.credentials.passphrase_saved {
                 t!("panel.detail.saved_in_keyring").to_string()
             } else {
                 t!("panel.detail.not_saved").to_string()
             },
+            if row.credentials.passphrase_saved {
+                DetailStyle::Success
+            } else {
+                DetailStyle::Muted
+            },
         ));
-        fields.push((t!("panel.detail.keyring").to_string(), String::new()));
+        credentials.push((
+            t!("panel.detail.keyring").to_string(),
+            if app.keyring.available {
+                t!("panel.detail.available").to_string()
+            } else {
+                t!("panel.detail.unavailable").to_string()
+            },
+            if app.keyring.available {
+                DetailStyle::Success
+            } else {
+                DetailStyle::Error
+            },
+        ));
     }
-    let label_w = fields
+
+    let label_w = connection
         .iter()
-        .map(|(label, _)| UnicodeWidthStr::width(label.as_str()))
+        .chain(org.iter())
+        .chain(credentials.iter())
+        .map(|(label, _, _)| UnicodeWidthStr::width(label.as_str()))
         .max()
         .unwrap_or(0);
     let icons = app.icons();
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(Span::styled(row.alias.clone(), theme::title())));
+    lines.push(Line::from(Span::styled(row.target.clone(), theme::muted())));
     if width > 0 {
         lines.push(Line::from(Span::styled(
             icons.get(Icon::Separator).repeat(width),
@@ -2407,37 +2542,25 @@ fn detail_lines(app: &App, row: &RowItem, width: usize) -> Vec<Line<'static>> {
         )));
     }
     lines.push(Line::from(""));
-    for (label, value) in fields {
-        if label == t!("panel.detail.keyring") && value.is_empty() {
-            let pad = label_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
-            lines.push(Line::from(vec![
-                Span::styled(format!("{label}{}  ", " ".repeat(pad)), theme::muted()),
-                Span::styled(
-                    if app.keyring.available {
-                        t!("panel.detail.available").to_string()
-                    } else {
-                        t!("panel.detail.unavailable").to_string()
-                    },
-                    if app.keyring.available {
-                        theme::success()
-                    } else {
-                        theme::error()
-                    },
-                ),
-            ]));
-            continue;
-        }
+
+    for (label, value, style) in connection
+        .into_iter()
+        .chain(org.into_iter())
+        .chain(credentials.into_iter())
+    {
         let pad = label_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
+        let value_style = match style {
+            DetailStyle::Normal => theme::text(),
+            DetailStyle::Muted => theme::muted(),
+            DetailStyle::Success => theme::success(),
+            DetailStyle::Error => theme::error(),
+        };
         lines.push(Line::from(vec![
             Span::styled(format!("{label}{}  ", " ".repeat(pad)), theme::muted()),
-            Span::styled(value, theme::text()),
+            Span::styled(value, value_style),
         ]));
     }
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        t!("panel.detail.footer").to_string(),
-        theme::muted(),
-    )));
+
     lines
 }
 
@@ -2645,6 +2768,7 @@ fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+const MODAL_WIDTH_PERCENT: u16 = 66;
 const HEADER_LABEL_MIN_WIDTH: u16 = 72;
 const HEADER_CONTROL_MIN_WIDTH: u16 = 18;
 const HELP_WHEEL_STEP: u16 = 3;
@@ -2684,16 +2808,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     let layout = app.settings.effective.panel_layout.clone();
     let is_sidecar = layout == "sidecar";
     let layout_icon = panel_layout_icon(app);
-    let inner = if is_sidecar {
-        area
-    } else {
-        let border = Block::default()
-            .borders(Borders::ALL)
-            .border_style(theme::border());
-        let inner = border.inner(area);
-        f.render_widget(border, area);
-        inner
-    };
+    let inner = area;
     if inner.width == 0 || inner.height == 0 {
         return;
     }
@@ -2724,28 +2839,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         let y = inner.y;
         let show_labels = !app.search_mode && inner.width >= HEADER_LABEL_MIN_WIDTH;
         let icons = app.icons();
-        let close_glyph = icons.get(Icon::Close);
-        let close_w = UnicodeWidthStr::width(close_glyph) as u16;
-        let close_x = right_x.saturating_sub(close_w + 1);
-        let show_close = !is_sidecar && close_w > 0 && close_x >= inner.x.saturating_add(1);
-        let right_limit = if show_close {
-            close_x.saturating_sub(2).max(inner.x)
-        } else {
-            right_x
-        };
-        if show_close {
-            let glyph = Rect::new(close_x, y, close_w, 1);
-            let hit_start = close_x.saturating_sub(1).max(inner.x);
-            let hit_end = close_x.saturating_add(close_w + 1).min(right_x);
-            let hit = Rect::new(hit_start, y, hit_end.saturating_sub(hit_start), 1);
-            let style = if rect_hovered(app, hit) {
-                theme::error().add_modifier(Modifier::UNDERLINED)
-            } else {
-                theme::error()
-            };
-            f.render_widget(Paragraph::new(close_glyph).style(style), glyph);
-            app.hits.push((hit, HitAction::Button(Btn::Close)));
-        }
+        let right_limit = right_x;
 
         let mut left_x = inner.x.saturating_add(1).min(right_limit);
         if inner.width >= HEADER_CONTROL_MIN_WIDTH && !app.search_mode {
@@ -2758,9 +2852,9 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             if left_x.saturating_add(w) <= right_limit {
                 let rect = Rect::new(left_x, y, w, 1);
                 let style = if rect_hovered(app, rect) {
-                    theme::accent().add_modifier(Modifier::UNDERLINED)
-                } else {
                     theme::accent()
+                } else {
+                    theme::text()
                 };
                 f.render_widget(Paragraph::new(text).style(style), rect);
                 app.hits.push((rect, HitAction::Button(Btn::New)));
@@ -2872,19 +2966,20 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     if bottom_y > content_top {
         let raw = Rect::new(inner.x, content_top, inner.width, bottom_y - content_top);
         let pad_x: u16 = 2;
-        let pad_y: u16 = 1;
-        let content = if raw.width > pad_x * 2 && raw.height > pad_y * 2 {
+        let pad_top: u16 = 1;
+        let content = if raw.width > pad_x * 2 && raw.height > pad_top + 1 {
             Rect::new(
                 raw.x + pad_x,
-                raw.y + pad_y,
+                raw.y + pad_top,
                 raw.width - pad_x * 2,
-                raw.height - pad_y * 2,
+                raw.height - pad_top,
             )
         } else {
             raw
         };
         if is_sidecar || inner.width < 64 {
-            draw_list(f, app, content, inner.width);
+            let scrollbar_x = inner.x + inner.width.saturating_sub(1);
+            draw_list(f, app, content, inner.width, Some(scrollbar_x));
         } else {
             let detail_w = ((content.width as u32 * 48 / 100) as u16)
                 .clamp(28, 42)
@@ -2898,7 +2993,14 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                     Constraint::Length(detail_w),
                 ])
                 .split(content);
-            draw_list(f, app, chunks[0], inner.width);
+            let list_rect = Rect::new(
+                chunks[0].x,
+                chunks[0].y,
+                chunks[0].width.saturating_sub(2),
+                chunks[0].height,
+            );
+            let scrollbar_x = chunks[0].x + chunks[0].width.saturating_sub(1);
+            draw_list(f, app, list_rect, inner.width, Some(scrollbar_x));
             let sep = Block::default()
                 .borders(Borders::LEFT)
                 .border_style(theme::border());
@@ -2936,7 +3038,6 @@ enum ListEntry {
 }
 
 fn build_list_entries(app: &App) -> Vec<ListEntry> {
-    let show_headers = app.show_group_headers();
     let mut counts: BTreeMap<Option<String>, usize> = BTreeMap::new();
     for row in &app.rows {
         *counts.entry(row.group.clone()).or_default() += 1;
@@ -2945,7 +3046,8 @@ fn build_list_entries(app: &App) -> Vec<ListEntry> {
     let mut last_group: Option<Option<String>> = None;
     for (idx, row) in app.rows.iter().enumerate() {
         let is_new_group = last_group.as_ref() != Some(&row.group);
-        if show_headers && is_new_group {
+        let header_visible = app.group_header_visible(&row.group);
+        if header_visible && is_new_group {
             entries.push(ListEntry::Header {
                 key: row.group.clone(),
                 label: row
@@ -2957,18 +3059,41 @@ fn build_list_entries(app: &App) -> Vec<ListEntry> {
             });
             last_group = Some(row.group.clone());
         }
-        if !(show_headers && app.collapsed_groups.contains(&row.group)) {
+        if !(header_visible && app.collapsed_groups.contains(&row.group)) {
             entries.push(ListEntry::Row(idx));
         }
+    }
+    let mut empty_groups = app.visible_empty_groups();
+    empty_groups.sort_by_key(|g| g.to_lowercase());
+    for group in empty_groups {
+        let insert_at = entries
+            .iter()
+            .position(|entry| match entry {
+                ListEntry::Header { key: Some(key), .. } => {
+                    key.to_lowercase() > group.to_lowercase()
+                }
+                _ => false,
+            })
+            .unwrap_or(entries.len());
+        entries.insert(
+            insert_at,
+            ListEntry::Header {
+                key: Some(group.clone()),
+                label: group.clone(),
+                count: 0,
+                collapsed: app.collapsed_groups.contains(&Some(group)),
+            },
+        );
     }
     entries
 }
 
-fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16) {
+fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16, scrollbar_x: Option<u16>) {
     if area.height == 0 || area.width == 0 {
         return;
     }
-    if app.rows.is_empty() {
+    let entries = build_list_entries(app);
+    if entries.is_empty() {
         let msg = if app.search.is_empty()
             && app.group_filter == GroupFilter::All
             && app.source_filter == SourceFilter::All
@@ -2983,14 +3108,18 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16) {
         f.render_widget(p, area);
         return;
     }
-    let entries = build_list_entries(app);
     let height = area.height as usize;
     let selected_line = entries
         .iter()
         .position(|entry| matches!(entry, ListEntry::Row(idx) if *idx == app.selected));
     if let Some(sel) = selected_line {
-        if sel < app.list_scroll {
-            app.list_scroll = sel;
+        let anchor = if sel > 0 && matches!(entries.get(sel - 1), Some(ListEntry::Header { .. })) {
+            sel - 1
+        } else {
+            sel
+        };
+        if anchor < app.list_scroll {
+            app.list_scroll = anchor;
         }
         if sel >= app.list_scroll + height {
             app.list_scroll = sel + 1 - height;
@@ -2999,14 +3128,16 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16) {
     if app.list_scroll + height > entries.len() {
         app.list_scroll = entries.len().saturating_sub(height);
     }
-    let width = area.width as usize;
+    let show_scrollbar = entries.len() > height && area.height > 0;
+    let list_width = area.width;
+    let width = list_width as usize;
     let icons = app.icons();
     for i in 0..height {
         let line_idx = app.list_scroll + i;
         let Some(entry) = entries.get(line_idx) else {
             break;
         };
-        let rect = Rect::new(area.x, area.y + i as u16, area.width, 1);
+        let rect = Rect::new(area.x, area.y + i as u16, list_width, 1);
         match entry {
             ListEntry::Header {
                 key,
@@ -3019,17 +3150,20 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16) {
                 } else {
                     icons.get(Icon::Expand)
                 };
+                let hovered = rect_hovered(app, rect);
+                let show_ops = hovered && key.is_some() && width >= 20;
                 let count_text = count.to_string();
                 let count_w = UnicodeWidthStr::width(count_text.as_str());
-                let label_max = width.saturating_sub(2 + 1 + 1 + 1 + count_w);
+                let right_block = if show_ops { 5 } else { 1 + count_w };
+                let label_max = width.saturating_sub(3 + 1 + right_block);
                 let label_text = truncate_width(label, label_max.max(1));
                 let label_w = UnicodeWidthStr::width(label_text.as_str());
-                let line_w = width.saturating_sub(4 + label_w + count_w);
+                let line_w = width.saturating_sub(3 + label_w + right_block);
                 let mut spans = vec![
                     Span::styled(format!("{arrow} "), theme::accent()),
                     Span::styled(
                         label_text,
-                        if rect_hovered(app, rect) {
+                        if hovered {
                             theme::hovered()
                         } else {
                             theme::secondary()
@@ -3042,6 +3176,28 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16) {
                         icons.get(Icon::Separator).repeat(line_w),
                         theme::muted(),
                     ));
+                }
+                if show_ops {
+                    spans.push(Span::styled("  ".to_string(), theme::muted()));
+                    spans.push(Span::styled(
+                        icons.get(Icon::Edit).to_string(),
+                        theme::accent(),
+                    ));
+                    spans.push(Span::styled(" ".to_string(), theme::muted()));
+                    spans.push(Span::styled(
+                        icons.get(Icon::Delete).to_string(),
+                        theme::accent(),
+                    ));
+                    let ops_x = rect.x + rect.width.saturating_sub(3);
+                    app.hits.push((
+                        Rect::new(ops_x, rect.y, 1, 1),
+                        HitAction::GroupRename(key.clone().unwrap_or_default()),
+                    ));
+                    app.hits.push((
+                        Rect::new(ops_x + 2, rect.y, 1, 1),
+                        HitAction::GroupDelete(key.clone().unwrap_or_default()),
+                    ));
+                } else if line_w > 0 {
                     spans.push(Span::styled(" ".to_string(), theme::muted()));
                     spans.push(Span::styled(count_text, theme::secondary()));
                 } else {
@@ -3055,8 +3211,11 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16) {
                 let idx = *idx;
                 let row = app.rows[idx].clone();
                 let selected = idx == app.selected;
-                let show_headers = app.show_group_headers();
-                let indent = if show_headers { 2u16 } else { 0u16 };
+                let indent = if app.group_header_visible(&row.group) {
+                    2u16
+                } else {
+                    0u16
+                };
                 let row_rect = Rect::new(
                     rect.x.saturating_add(indent),
                     rect.y,
@@ -3083,6 +3242,21 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16) {
             }
         }
     }
+    if show_scrollbar {
+        let x = scrollbar_x.unwrap_or(area.x + area.width.saturating_sub(1));
+        let max_scroll = entries.len().saturating_sub(height);
+        let mut state = ScrollbarState::new(max_scroll + 1)
+            .position(app.list_scroll)
+            .viewport_content_length(height);
+        let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(Some("↑"))
+            .end_symbol(Some("↓"))
+            .track_symbol(Some("│"))
+            .thumb_symbol("█")
+            .style(theme::muted())
+            .thumb_style(theme::accent());
+        f.render_stateful_widget(scrollbar, Rect::new(x, area.y, 1, area.height), &mut state);
+    }
 }
 
 fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
@@ -3096,8 +3270,8 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
         );
         return;
     };
-    let inner = if area.width > 2 {
-        Rect::new(area.x + 1, area.y, area.width - 2, area.height)
+    let inner = if area.width > 4 {
+        Rect::new(area.x + 2, area.y, area.width - 4, area.height)
     } else {
         area
     };
@@ -3360,9 +3534,11 @@ fn draw_select_dropdown(
         .border_style(theme::border());
     let list = block.inner(rect);
     f.render_widget(block, rect);
-    for (i, (_, label)) in select.options.iter().enumerate().take(list.height as usize) {
+    for (i, (value, label)) in select.options.iter().enumerate().take(list.height as usize) {
         let row = Rect::new(list.x, list.y + i as u16, list.width, 1);
-        let marker = if i == select.current {
+        let marker = if select.field == F_GROUP && value == GROUP_NEW_VALUE {
+            "+"
+        } else if i == select.current {
             app.icons().get(Icon::HostActive)
         } else {
             " "
@@ -3447,7 +3623,6 @@ fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
             draw_host_key_confirm(f, app, full_area, &prompt, focus)
         }
         Modal::Settings(state) => draw_settings_modal(f, app, full_area, &state),
-        Modal::GroupPicker { focus } => draw_group_picker(f, app, full_area, focus),
         Modal::GroupInput {
             rename_from,
             value,
@@ -3465,67 +3640,8 @@ fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
             group,
             count,
             focus,
-        } => draw_confirm_modal(
-            f,
-            app,
-            full_area,
-            &t!("panel.group.delete_title"),
-            &t!("panel.group.delete_confirm", group = group, count = count),
-            &[
-                (t!("panel.modal.delete_cancel").as_ref(), Btn::DeleteCancel),
-                (
-                    t!("panel.modal.delete_confirm").as_ref(),
-                    Btn::DeleteConfirm,
-                ),
-            ],
-            focus,
-        ),
-    }
-}
-
-fn draw_group_picker(f: &mut Frame, app: &mut App, full_area: Rect, focus: usize) {
-    let area = centered_rect(62, 50, full_area);
-    f.render_widget(Clear, area);
-    let (block, inner) = modal_block(&t!("panel.group.title"), area);
-    f.render_widget(block, area);
-    if inner.height < 4 || inner.width < 20 {
-        return;
-    }
-    let items = app.group_picker_items();
-    let hint = t!("panel.group.actions_hint").to_string();
-    let list_h = inner.height.saturating_sub(2);
-    let icons = app.icons();
-    for (i, (_, label, count)) in items.iter().enumerate() {
-        if i as u16 >= list_h {
-            break;
-        }
-        let selected = i == focus;
-        let marker = if selected {
-            icons.get(Icon::Selected)
-        } else {
-            " "
-        };
-        let text = format!("{marker} {label} ({count})");
-        let rect = Rect::new(inner.x, inner.y + i as u16, inner.width, 1);
-        let style = if selected {
-            theme::selected()
-        } else if rect_hovered(app, rect) {
-            theme::hovered()
-        } else {
-            theme::text()
-        };
-        f.render_widget(
-            Paragraph::new(truncate_width(&text, inner.width as usize)).style(style),
-            rect,
-        );
-        app.hits.push((rect, HitAction::GroupPickerItem(i)));
-    }
-    if inner.height >= 1 {
-        let hint_rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
-        f.render_widget(
-            Paragraph::new(truncate_width(&hint, inner.width as usize)).style(theme::muted()),
-            hint_rect,
-        );
+            delete_hosts,
+        } => draw_group_delete_modal(f, app, full_area, &group, count, focus, delete_hosts),
     }
 }
 
@@ -3537,7 +3653,8 @@ fn draw_group_input(
     value: &str,
     error: Option<&str>,
 ) {
-    let area = centered_rect(60, 34, full_area);
+    let rows = if error.is_some() { 7 } else { 6 };
+    let area = centered_rect_rows(MODAL_WIDTH_PERCENT, rows, full_area);
     f.render_widget(Clear, area);
     let title = if rename_from.is_some() {
         t!("panel.group.rename_title").to_string()
@@ -3546,31 +3663,46 @@ fn draw_group_input(
     };
     let (block, inner) = modal_block(&title, area);
     f.render_widget(block, area);
-    if inner.height < 5 || inner.width < 20 {
+    if inner.height < 4 || inner.width < 20 {
         return;
     }
-    let box_spans = input_spans(
+    let label_w = if inner.width >= 64 {
+        18usize
+    } else if inner.width >= 44 {
+        14usize
+    } else {
+        10usize.min((inner.width as usize).saturating_sub(4).max(4))
+    };
+    let box_w = (inner.width as usize).saturating_sub(3 + label_w).max(4);
+    let mut spans = vec![
+        Span::styled(
+            format!("{} ", app.icons().get(Icon::Selected)),
+            theme::active_filter(),
+        ),
+        Span::styled(
+            format!("{} ", pad_display(t!("panel.group.name").as_ref(), label_w)),
+            theme::secondary(),
+        ),
+    ];
+    spans.extend(input_spans(
         value,
-        inner.width as usize,
+        box_w,
         true,
         app.search_cursor_visible,
         app.icons(),
         false,
-    );
+    ));
     f.render_widget(
-        Paragraph::new(Line::from(box_spans)),
+        Paragraph::new(Line::from(spans)),
         Rect::new(inner.x, inner.y, inner.width, 1),
     );
-    if inner.height >= 2 {
-        let (msg, style) = if let Some(err) = error {
-            (err.to_string(), theme::error())
-        } else {
-            (t!("panel.group.input_hint").to_string(), theme::muted())
-        };
-        f.render_widget(
-            Paragraph::new(truncate_width(&msg, inner.width as usize)).style(style),
-            Rect::new(inner.x, inner.y + 1, inner.width, 1),
-        );
+    if let Some(err) = error {
+        if inner.height >= 2 {
+            f.render_widget(
+                Paragraph::new(truncate_width(err, inner.width as usize)).style(theme::error()),
+                Rect::new(inner.x, inner.y + 1, inner.width, 1),
+            );
+        }
     }
     let y = inner.y + inner.height - 1;
     let buttons = [
@@ -3587,7 +3719,187 @@ fn draw_group_input(
             false,
         ),
     ];
+    let buttons_w = buttons_row_width(&buttons);
+    let buttons_x = inner.x + inner.width.saturating_sub(buttons_w);
+    let hint_avail = buttons_x.saturating_sub(inner.x).saturating_sub(2);
+    if hint_avail > 0 {
+        let hint = t!("panel.group.input_hint").to_string();
+        f.render_widget(
+            Paragraph::new(truncate_width(&hint, hint_avail as usize)).style(theme::muted()),
+            Rect::new(inner.x, y, hint_avail, 1),
+        );
+    }
     draw_button_flow(f, app, inner, y, inner.y + inner.height, &buttons);
+}
+
+fn draw_group_delete_modal(
+    f: &mut Frame,
+    app: &mut App,
+    full_area: Rect,
+    group: &str,
+    count: usize,
+    focus: usize,
+    delete_hosts: bool,
+) {
+    let message = if count == 0 {
+        t!("panel.group.delete_confirm_empty", group = group).to_string()
+    } else {
+        t!(
+            "panel.group.delete_choice_message",
+            group = group,
+            count = count
+        )
+        .to_string()
+    };
+    let width = modal_width(MODAL_WIDTH_PERCENT, full_area);
+    let text_w = width.saturating_sub(4).max(4) as usize;
+    let inner_w = width.saturating_sub(4);
+    let msg_lines = wrapped_line_count(&message, text_w);
+    let move_label = t!("panel.group.delete_choice_move").to_string();
+    let delete_label = t!("panel.group.delete_choice_delete_hosts").to_string();
+    let move_marker = if delete_hosts { "○" } else { "●" };
+    let delete_marker = if delete_hosts { "●" } else { "○" };
+    let move_text = format!("{move_marker} {move_label}");
+    let delete_text = format!("{delete_marker} {delete_label}");
+    let move_w = UnicodeWidthStr::width(move_text.as_str()) as u16;
+    let delete_w = UnicodeWidthStr::width(delete_text.as_str()) as u16;
+    let horizontal = move_w + 3 + delete_w <= inner_w;
+    let choice_rows = if count == 0 {
+        0u16
+    } else if horizontal {
+        1u16
+    } else {
+        2u16
+    };
+    let buttons: Vec<(Btn, String, bool, bool)> = if count == 0 {
+        vec![
+            (
+                Btn::DeleteCancel,
+                t!("panel.modal.delete_cancel").to_string(),
+                focus == 0,
+                false,
+            ),
+            (
+                Btn::GroupDeleteConfirm,
+                t!("panel.modal.confirm").to_string(),
+                focus == 1,
+                false,
+            ),
+        ]
+    } else {
+        vec![
+            (
+                Btn::DeleteCancel,
+                t!("panel.modal.delete_cancel").to_string(),
+                focus == 1,
+                false,
+            ),
+            (
+                Btn::GroupDeleteConfirm,
+                t!("panel.modal.confirm").to_string(),
+                focus == 2,
+                false,
+            ),
+        ]
+    };
+    let btn_rows = button_rows_needed(inner_w, &buttons);
+    let extra = if count == 0 {
+        1 + btn_rows
+    } else {
+        1 + choice_rows + 1 + btn_rows
+    };
+    let area = centered_rect_rows(MODAL_WIDTH_PERCENT, msg_lines + extra + 2, full_area);
+    f.render_widget(Clear, area);
+    let (block, inner) = modal_block(&t!("panel.group.delete_title"), area);
+    f.render_widget(block, area);
+    if inner.height == 0 || inner.width == 0 {
+        return;
+    }
+    f.render_widget(
+        wrapped_text(&message, inner.width as usize),
+        Rect::new(inner.x, inner.y, inner.width, msg_lines),
+    );
+    if count > 0 {
+        let choice_y = inner.y + msg_lines + 1;
+        let selected_style = if focus == 0 {
+            theme::accent().add_modifier(Modifier::BOLD)
+        } else {
+            theme::accent()
+        };
+        let normal_style = theme::secondary();
+        let (move_style, delete_style) = if delete_hosts {
+            (normal_style, selected_style)
+        } else {
+            (selected_style, normal_style)
+        };
+        let (move_marker_style, delete_marker_style) = if delete_hosts {
+            (theme::muted(), theme::accent())
+        } else {
+            (theme::accent(), theme::muted())
+        };
+        let move_spans = vec![
+            Span::styled(move_marker, move_marker_style),
+            Span::raw(" "),
+            Span::styled(move_label, move_style),
+        ];
+        let delete_spans = vec![
+            Span::styled(delete_marker, delete_marker_style),
+            Span::raw(" "),
+            Span::styled(delete_label, delete_style),
+        ];
+        let delete_x = if horizontal {
+            let mut spans = move_spans;
+            spans.push(Span::raw("   "));
+            spans.extend(delete_spans);
+            f.render_widget(
+                Paragraph::new(Line::from(spans)),
+                Rect::new(inner.x, choice_y, inner.width, 1),
+            );
+            app.hits.push((
+                Rect::new(inner.x, choice_y, move_w.min(inner.width), 1),
+                HitAction::GroupDeleteChoice(false),
+            ));
+            inner.x + move_w + 3
+        } else {
+            f.render_widget(
+                Paragraph::new(Line::from(move_spans)),
+                Rect::new(inner.x, choice_y, inner.width, 1),
+            );
+            app.hits.push((
+                Rect::new(inner.x, choice_y, move_w.min(inner.width), 1),
+                HitAction::GroupDeleteChoice(false),
+            ));
+            f.render_widget(
+                Paragraph::new(Line::from(delete_spans)),
+                Rect::new(inner.x, choice_y + 1, inner.width, 1),
+            );
+            inner.x
+        };
+        let delete_y = if horizontal { choice_y } else { choice_y + 1 };
+        let delete_rect_w = delete_w.min(inner.width.saturating_sub(delete_x - inner.x));
+        app.hits.push((
+            Rect::new(delete_x, delete_y, delete_rect_w, 1),
+            HitAction::GroupDeleteChoice(true),
+        ));
+    }
+    let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
+    draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
+}
+
+fn wrapped_line_count(message: &str, width: usize) -> u16 {
+    if width == 0 {
+        return 0;
+    }
+    message
+        .lines()
+        .map(|line| wrap_width(line, width).len() as u16)
+        .sum()
+}
+
+fn modal_width(percent_x: u16, full_area: Rect) -> u16 {
+    ((full_area.width as u32 * percent_x as u32) / 100)
+        .max(20)
+        .min(full_area.width as u32) as u16
 }
 
 fn draw_confirm_modal(
@@ -3599,16 +3911,16 @@ fn draw_confirm_modal(
     buttons: &[(&str, Btn)],
     focus: usize,
 ) {
-    let area = centered_rect(70, 34, full_area);
+    let percent_x = MODAL_WIDTH_PERCENT;
+    let text_w = modal_width(percent_x, full_area).saturating_sub(4).max(4) as usize;
+    let msg_lines = wrapped_line_count(message, text_w);
+    let area = centered_rect_rows(percent_x, msg_lines + 4, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(title, area);
     f.render_widget(block, area);
     let msg_h = inner.height.saturating_sub(2);
     let msg_rect = Rect::new(inner.x, inner.y, inner.width, msg_h);
-    f.render_widget(
-        Paragraph::new(truncate_multiline(message, inner.width as usize)).style(theme::text()),
-        msg_rect,
-    );
+    f.render_widget(wrapped_text(message, inner.width as usize), msg_rect);
     let y = inner.y + inner.height.saturating_sub(1);
     let items: Vec<(Btn, String, bool, bool)> = buttons
         .iter()
@@ -3619,7 +3931,10 @@ fn draw_confirm_modal(
 }
 
 fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, message: &str) {
-    let area = centered_rect(72, 40, full_area);
+    let percent_x = MODAL_WIDTH_PERCENT;
+    let text_w = modal_width(percent_x, full_area).saturating_sub(4).max(4) as usize;
+    let msg_lines = wrapped_line_count(message, text_w);
+    let area = centered_rect_rows(percent_x, msg_lines + 4, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(title, area);
     f.render_widget(block, area);
@@ -3647,7 +3962,10 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
 }
 
 fn draw_error_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, message: &str) {
-    let area = centered_rect(64, 30, full_area);
+    let percent_x = MODAL_WIDTH_PERCENT;
+    let text_w = modal_width(percent_x, full_area).saturating_sub(4).max(4) as usize;
+    let msg_lines = wrapped_line_count(message, text_w);
+    let area = centered_rect_rows(percent_x, msg_lines + 3, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(title, area);
     f.render_widget(block, area);
@@ -3732,8 +4050,106 @@ fn about_panel_block(title: String) -> Block<'static> {
         .title(format!(" {title} "))
 }
 
+enum HelpEntry {
+    Section(String),
+    Key(String, String),
+    Plain(String),
+}
+
+fn split_help_key_desc(line: &str) -> Option<(&str, &str)> {
+    let mut run = 0usize;
+    let mut run_start = 0usize;
+    for (idx, ch) in line.char_indices() {
+        if ch == ' ' {
+            if run == 0 {
+                run_start = idx;
+            }
+            run += 1;
+            continue;
+        }
+        if run >= 2 {
+            let key = line[..run_start].trim();
+            if !key.is_empty() {
+                return Some((key, line[idx..].trim_start()));
+            }
+        }
+        run = 0;
+    }
+    None
+}
+
+fn parse_help_entries(raw: &str) -> Vec<HelpEntry> {
+    let mut entries = Vec::new();
+    for line in raw.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if !line.starts_with(' ') {
+            entries.push(HelpEntry::Section(line.trim().to_string()));
+            continue;
+        }
+        let content = line.trim_start();
+        if let Some((key, desc)) = split_help_key_desc(content) {
+            entries.push(HelpEntry::Key(key.to_string(), desc.to_string()));
+        } else {
+            entries.push(HelpEntry::Plain(content.to_string()));
+        }
+    }
+    entries
+}
+
+fn build_help_lines(raw: &str, width: usize) -> Vec<Line<'static>> {
+    let entries = parse_help_entries(raw);
+    let max_key = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            HelpEntry::Key(key, _) => Some(UnicodeWidthStr::width(key.as_str())),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let key_col = max_key.min(width.saturating_sub(12)).saturating_add(2);
+    let mut lines = Vec::new();
+    for entry in entries {
+        match entry {
+            HelpEntry::Section(title) => {
+                if !lines.is_empty() {
+                    lines.push(Line::from(""));
+                }
+                lines.push(Line::from(Span::styled(title, theme::accent())));
+            }
+            HelpEntry::Key(key, desc) => {
+                let key_w = UnicodeWidthStr::width(key.as_str());
+                let desc_w = width.saturating_sub(key_col).max(4);
+                let parts = wrap_width(&desc, desc_w);
+                for (i, part) in parts.iter().enumerate() {
+                    if i == 0 {
+                        let pad = key_col.saturating_sub(key_w);
+                        lines.push(Line::from(vec![
+                            Span::styled(key.clone(), theme::accent()),
+                            Span::styled(" ".repeat(pad), theme::text()),
+                            Span::styled(part.clone(), theme::text()),
+                        ]));
+                    } else {
+                        lines.push(Line::from(vec![
+                            Span::styled(" ".repeat(key_col), theme::text()),
+                            Span::styled(part.clone(), theme::text()),
+                        ]));
+                    }
+                }
+            }
+            HelpEntry::Plain(text) => {
+                for part in wrap_width(&text, width.max(4)) {
+                    lines.push(Line::from(Span::styled(part, theme::secondary())));
+                }
+            }
+        }
+    }
+    lines
+}
+
 fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
-    let area = centered_rect(88, 76, full_area);
+    let area = centered_rect(MODAL_WIDTH_PERCENT, 72, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(&t!("panel.modal.about_title"), area);
     f.render_widget(block, area);
@@ -3743,7 +4159,7 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
         return;
     }
     let content_h = inner.height.saturating_sub(1);
-    let sw_h = if content_h >= 10 { 5 } else { 4 }.min(content_h);
+    let sw_h = if content_h >= 10 { 4 } else { 3 }.min(content_h);
     let help_h = content_h.saturating_sub(sw_h);
     let sw_area = Rect::new(inner.x, inner.y, inner.width, sw_h);
     let help_area = Rect::new(inner.x, inner.y + sw_h, inner.width, help_h);
@@ -3811,18 +4227,12 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
     let mut max_scroll = 0u16;
     if help_inner.height > 0 && help_inner.width > 0 {
         let raw = help_body_text(app.icons(), panel_layout_icon(app));
-        let build_lines = |wrap_cols: usize| -> Vec<Line<'static>> {
-            raw.lines()
-                .flat_map(|line| wrap_width(line, wrap_cols))
-                .map(|line| Line::from(Span::styled(line, theme::text())))
-                .collect()
-        };
         let msg_h = help_inner.height as usize;
-        let mut all_lines = build_lines(help_inner.width as usize);
+        let mut all_lines = build_help_lines(&raw, help_inner.width as usize);
         let show_scrollbar = all_lines.len() > msg_h && help_inner.width > 1;
         let content_w = if show_scrollbar {
             let wrapped_w = help_inner.width - 1;
-            all_lines = build_lines(wrapped_w as usize);
+            all_lines = build_help_lines(&raw, wrapped_w as usize);
             wrapped_w
         } else {
             help_inner.width
@@ -3900,7 +4310,7 @@ fn draw_host_key_confirm(
     prompt: &crate::ssh::HostKeyPrompt,
     focus: usize,
 ) {
-    let area = centered_rect(78, 52, full_area);
+    let area = centered_rect(MODAL_WIDTH_PERCENT, 52, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(&t!("panel.host_key.title"), area);
     f.render_widget(block, area);
@@ -3971,24 +4381,58 @@ fn draw_host_key_confirm(
 }
 
 fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormState) {
-    let area = centered_rect(92, 72, full_area);
-    f.render_widget(Clear, area);
     let title = if form.existing_id.is_some() {
         t!("panel.modal.form_title_edit")
     } else {
         t!("panel.modal.form_title_new")
     };
+    let error_h: u16 = if form.error.is_some() { 1 } else { 0 };
+    let result_h: u16 = if form.test_result.is_some() { 1 } else { 0 };
+    let keyring_h: u16 = if form.keyring_available { 0 } else { 1 };
+    let field_rows = FORM_ORDER.len() as u16;
+    let width = modal_width(MODAL_WIDTH_PERCENT, full_area);
+    let inner_w_est = width.saturating_sub(4);
+    let test_button = (
+        Btn::FormTest,
+        if form.testing {
+            t!("panel.modal.form_testing").to_string()
+        } else {
+            t!("panel.modal.form_test").to_string()
+        },
+        form.focus == BTN_TEST,
+        form.testing || app.test_rx.is_some(),
+    );
+    let buttons = [
+        (
+            Btn::FormCancel,
+            t!("panel.modal.form_cancel").to_string(),
+            form.focus == BTN_CANCEL,
+            false,
+        ),
+        (
+            Btn::FormSave,
+            t!("panel.modal.form_save").to_string(),
+            form.focus == BTN_SAVE,
+            false,
+        ),
+    ];
+    let test_w = UnicodeWidthStr::width(button_display_label(&test_button.1).as_str()) as u16;
+    let btn_rows = if test_w + 2 + buttons_row_width(&buttons) <= inner_w_est {
+        button_rows_needed(inner_w_est, &buttons)
+    } else {
+        let all = [buttons[0].clone(), test_button.clone(), buttons[1].clone()];
+        button_rows_needed(inner_w_est, &all)
+    };
+    let status_h = error_h + keyring_h + result_h;
+    let desired_rows = field_rows + 1 + status_h + btn_rows + 2;
+    let area = centered_rect_rows(MODAL_WIDTH_PERCENT, desired_rows, full_area);
+    f.render_widget(Clear, area);
     let (block, inner) = modal_block(&title, area);
     f.render_widget(block, area);
     if inner.height < 6 || inner.width < 20 {
         return;
     }
-    let button_rows: u16 = 2;
-    let error_h: u16 = if form.error.is_some() { 2 } else { 0 };
-    let result_h: u16 = if form.test_result.is_some() { 3 } else { 0 };
-    let fields_h = inner
-        .height
-        .saturating_sub(button_rows + error_h + result_h + 1);
+    let fields_h = inner.height.saturating_sub(status_h + btn_rows + 1);
     let label_w = if inner.width >= 64 {
         18usize
     } else if inner.width >= 44 {
@@ -4100,7 +4544,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
 
     let fields_rect = Rect::new(inner.x, inner.y, inner.width, fields_h);
     f.render_widget(Paragraph::new(Text::from(lines)), fields_rect);
-    let mut y = inner.y + fields_h;
+    let mut y = inner.y + inner.height.saturating_sub(btn_rows + status_h);
     if let Some(err) = &form.error {
         f.render_widget(
             Paragraph::new(truncate_width(
@@ -4108,38 +4552,6 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
                 inner.width as usize,
             ))
             .style(theme::error()),
-            Rect::new(inner.x, y, inner.width, 1),
-        );
-        y += 1;
-    }
-    if let Some(result) = &form.test_result {
-        let style = if result.ok {
-            theme::success()
-        } else {
-            theme::error()
-        };
-        let first = format!(
-            "{} ({} ms){}",
-            result.summary,
-            result.elapsed_ms,
-            if result.timed_out {
-                format!(" {}", t!("panel.form.timeout"))
-            } else {
-                String::new()
-            }
-        );
-        let detail = if result.detail.trim().is_empty() {
-            "".to_string()
-        } else {
-            result.detail.replace('\n', " ")
-        };
-        f.render_widget(
-            Paragraph::new(truncate_width(&first, inner.width as usize)).style(style),
-            Rect::new(inner.x, y, inner.width, 1),
-        );
-        y += 1;
-        f.render_widget(
-            Paragraph::new(truncate_width(&detail, inner.width as usize)).style(theme::muted()),
             Rect::new(inner.x, y, inner.width, 1),
         );
         y += 1;
@@ -4153,36 +4565,30 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             .style(theme::warning()),
             Rect::new(inner.x, y, inner.width, 1),
         );
+        y += 1;
     }
-    let test_button = (
-        Btn::FormTest,
-        if form.testing {
-            t!("panel.modal.form_testing").to_string()
+    if let Some(result) = &form.test_result {
+        let style = if result.ok {
+            theme::success()
         } else {
-            t!("panel.modal.form_test").to_string()
-        },
-        form.focus == BTN_TEST,
-        form.testing || app.test_rx.is_some(),
-    );
-    let buttons = [
-        (
-            Btn::FormCancel,
-            t!("panel.modal.form_cancel").to_string(),
-            form.focus == BTN_CANCEL,
-            false,
-        ),
-        (
-            Btn::FormSave,
-            t!("panel.modal.form_save").to_string(),
-            form.focus == BTN_SAVE,
-            false,
-        ),
-    ];
-    // Bottom-align the button rows: one blank row stays between them and the border.
-    let btn_rows = button_rows_needed(inner.width, &buttons);
+            theme::error()
+        };
+        let mut line = format!("{} ({} ms)", result.summary, result.elapsed_ms);
+        if result.timed_out {
+            line.push_str(&format!(" {}", t!("panel.form.timeout")));
+        }
+        let detail = result.detail.trim().replace('\n', " ");
+        if !detail.is_empty() && detail != result.summary {
+            line.push_str(&format!(" — {detail}"));
+        }
+        f.render_widget(
+            Paragraph::new(truncate_width(&line, inner.width as usize)).style(style),
+            Rect::new(inner.x, y, inner.width, 1),
+        );
+    }
+    // Bottom-align the action rows.
     let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
-    let test_w = UnicodeWidthStr::width(test_button.1.as_str()) as u16;
-    if test_w + 1 + buttons_row_width(&buttons) <= inner.width {
+    if test_w + 2 + buttons_row_width(&buttons) <= inner.width {
         // Test Connection sits on its own at the left, the rest stays right-aligned.
         draw_button(
             f,
@@ -4219,14 +4625,11 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     }
 }
 
+fn section_line(_icons: &IconSet, title: &str, _width: usize) -> Line<'static> {
+    Line::from(Span::styled(title.to_string(), theme::secondary()))
+}
+
 fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &SettingsState) {
-    let area = centered_rect(84, 60, full_area);
-    f.render_widget(Clear, area);
-    let (block, inner) = modal_block(&t!("panel.settings.title"), area);
-    f.render_widget(block, area);
-    if inner.height < 5 || inner.width < 20 {
-        return;
-    }
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut field_rows: Vec<(usize, u16)> = Vec::new();
     let on_off = |b: bool| {
@@ -4276,6 +4679,14 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             settings_select_value_label(state, S_LANGUAGE).unwrap_or_default(),
         ),
     ]);
+    let desired_rows = fields.len() as u16 + 2 + 4 + u16::from(state.error.is_some());
+    let area = centered_rect_rows(MODAL_WIDTH_PERCENT, desired_rows, full_area);
+    f.render_widget(Clear, area);
+    let (block, inner) = modal_block(&t!("panel.settings.title"), area);
+    f.render_widget(block, area);
+    if inner.height < 5 || inner.width < 20 {
+        return;
+    }
     let longest_name = fields
         .iter()
         .map(|(_, display, _)| UnicodeWidthStr::width(display.as_str()))
@@ -4286,6 +4697,20 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         .min((inner.width as usize).saturating_sub(4).max(4));
     let mut select_rows: Vec<(usize, u16, String)> = Vec::new();
     for (idx, display_name, shown) in fields {
+        if idx == S_LAYOUT {
+            lines.push(section_line(
+                app.icons(),
+                t!("panel.settings.section_appearance").as_ref(),
+                inner.width as usize,
+            ));
+        }
+        if idx == S_OPEN_MODE {
+            lines.push(section_line(
+                app.icons(),
+                t!("panel.settings.section_behavior").as_ref(),
+                inner.width as usize,
+            ));
+        }
         let focused = state.focus == idx;
         let value_w = (inner.width as usize).saturating_sub(3 + name_w).max(4);
         let mut spans = vec![
@@ -4924,15 +5349,71 @@ fn submit_group_input(
         };
     }
     if let Some(mut form) = form {
+        if let Err(e) = service::create_group(&app.paths, &name) {
+            return Some(Modal::GroupInput {
+                form: Some(form),
+                rename_from: None,
+                value: name,
+                error: Some(t!("panel.group.create_failed", error = e).to_string()),
+            });
+        }
         form.group = name.clone();
         if !form.known_groups.iter().any(|g| g == &name) {
-            form.known_groups.push(name);
+            form.known_groups.push(name.clone());
             form.known_groups.sort_by_key(|a| a.to_lowercase());
+        }
+        if !app.groups.iter().any(|g| g == &name) {
+            app.groups.push(name);
+            app.groups.sort_by_key(|a| a.to_lowercase());
         }
         form.focus = F_GROUP;
         return Some(Modal::Form(form));
     }
     None
+}
+
+fn execute_group_delete_with_hosts(app: &mut App, group: &str) {
+    let aliases: Vec<String> = app
+        .hosts_map
+        .values()
+        .filter(|h| h.group.as_deref() == Some(group))
+        .map(|h| h.alias.clone())
+        .collect();
+    match crate::service::delete_group_and_hosts(&app.paths, group) {
+        Ok(count) => {
+            if matches!(&app.group_filter, GroupFilter::Group(g) if g == group) {
+                app.group_filter = GroupFilter::All;
+            }
+            app.collapsed_groups.remove(&Some(group.to_string()));
+            let external = crate::external::scan_external_hosts(&app.paths);
+            let hidden_aliases: Vec<String> = aliases
+                .into_iter()
+                .filter(|alias| external.hosts.contains_key(alias))
+                .collect();
+            if !hidden_aliases.is_empty() {
+                let (mut hidden, scanned) =
+                    storage::load_external_state(&app.paths).unwrap_or_default();
+                for alias in hidden_aliases {
+                    hidden.insert(alias);
+                }
+                let _ = storage::save_external_state(&app.paths, &hidden, scanned);
+            }
+            app.refresh_data(None);
+            app.toast(
+                ToastLevel::Ok,
+                t!(
+                    "panel.group.deleted_with_hosts",
+                    group = group,
+                    count = count
+                )
+                .to_string(),
+            );
+        }
+        Err(e) => app.toast(
+            ToastLevel::Error,
+            t!("panel.group.delete_failed", error = e).to_string(),
+        ),
+    }
 }
 
 fn execute_group_delete(app: &mut App, group: &str) {
@@ -5160,43 +5641,6 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
                 _ => Some(Modal::DirtyConfirm { form, focus }),
             }
         }
-        Modal::GroupPicker { focus } => {
-            let items = app.group_picker_items();
-            let last = items.len().saturating_sub(1);
-            match key.code {
-                KeyCode::Esc => None,
-                KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => Some(Modal::GroupPicker {
-                    focus: focus.saturating_sub(1),
-                }),
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => Some(Modal::GroupPicker {
-                    focus: (focus + 1).min(last),
-                }),
-                KeyCode::Enter => {
-                    if let Some((filter, _, _)) = items.get(focus) {
-                        app.apply_group_filter(filter.clone());
-                    }
-                    None
-                }
-                KeyCode::Char('r') => match items.get(focus) {
-                    Some((GroupFilter::Group(g), _, _)) => Some(Modal::GroupInput {
-                        form: None,
-                        rename_from: Some(g.clone()),
-                        value: g.clone(),
-                        error: None,
-                    }),
-                    _ => Some(Modal::GroupPicker { focus }),
-                },
-                KeyCode::Char('d') => match items.get(focus) {
-                    Some((GroupFilter::Group(g), _, count)) => Some(Modal::GroupDeleteConfirm {
-                        group: g.clone(),
-                        count: *count,
-                        focus: 0,
-                    }),
-                    _ => Some(Modal::GroupPicker { focus }),
-                },
-                _ => Some(Modal::GroupPicker { focus }),
-            }
-        }
         Modal::GroupInput {
             form,
             rename_from,
@@ -5242,30 +5686,61 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
             group,
             count,
             focus,
-        } => match key.code {
-            KeyCode::Esc => None,
-            KeyCode::Left | KeyCode::Up | KeyCode::BackTab => Some(Modal::GroupDeleteConfirm {
-                group,
-                count,
-                focus: 1 - focus.min(1),
-            }),
-            KeyCode::Right | KeyCode::Down | KeyCode::Tab => Some(Modal::GroupDeleteConfirm {
-                group,
-                count,
-                focus: 1 - focus.min(1),
-            }),
-            KeyCode::Enter => {
-                if focus.min(1) == 1 {
-                    execute_group_delete(app, &group);
+            delete_hosts,
+        } => {
+            let n = if count > 0 { 3usize } else { 2usize };
+            let keep = |focus: usize, delete_hosts: bool| {
+                Some(Modal::GroupDeleteConfirm {
+                    group: group.clone(),
+                    count,
+                    focus,
+                    delete_hosts,
+                })
+            };
+            match key.code {
+                KeyCode::Esc => None,
+                KeyCode::Tab => keep((focus.min(n - 1) + 1) % n, delete_hosts),
+                KeyCode::BackTab => keep((focus.min(n - 1) + n - 1) % n, delete_hosts),
+                KeyCode::Left | KeyCode::Up => {
+                    if count > 0 && focus == 0 {
+                        keep(0, false)
+                    } else {
+                        keep((focus.min(n - 1) + n - 1) % n, delete_hosts)
+                    }
                 }
-                None
+                KeyCode::Right | KeyCode::Down => {
+                    if count > 0 && focus == 0 {
+                        keep(0, true)
+                    } else {
+                        keep((focus.min(n - 1) + 1) % n, delete_hosts)
+                    }
+                }
+                KeyCode::Char(' ') if count > 0 && focus == 0 => keep(0, !delete_hosts),
+                KeyCode::Enter => {
+                    if count > 0 {
+                        match focus.min(2) {
+                            0 => keep(0, !delete_hosts),
+                            1 => None,
+                            2 => {
+                                if delete_hosts {
+                                    execute_group_delete_with_hosts(app, &group);
+                                } else {
+                                    execute_group_delete(app, &group);
+                                }
+                                None
+                            }
+                            _ => keep(focus, delete_hosts),
+                        }
+                    } else if focus.min(1) == 1 {
+                        execute_group_delete(app, &group);
+                        None
+                    } else {
+                        None
+                    }
+                }
+                _ => keep(focus.min(n - 1), delete_hosts),
             }
-            _ => Some(Modal::GroupDeleteConfirm {
-                group,
-                count,
-                focus,
-            }),
-        },
+        }
     }
 }
 
@@ -5325,9 +5800,14 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
             group,
             count,
             focus,
+            delete_hosts,
         } => match btn {
-            Btn::DeleteConfirm => {
-                execute_group_delete(app, &group);
+            Btn::GroupDeleteConfirm => {
+                if count > 0 && delete_hosts {
+                    execute_group_delete_with_hosts(app, &group);
+                } else {
+                    execute_group_delete(app, &group);
+                }
                 None
             }
             Btn::DeleteCancel => None,
@@ -5335,9 +5815,9 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
                 group,
                 count,
                 focus,
+                delete_hosts,
             }),
         },
-        Modal::GroupPicker { focus } => Some(Modal::GroupPicker { focus }),
         Modal::DeleteConfirm { host_id, alias, .. } => match btn {
             Btn::DeleteConfirm => {
                 delete_confirmed(app, &host_id, &alias);
@@ -5591,7 +6071,6 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('c') => app.copy_selected_external(),
         KeyCode::Char('h') => app.hide_selected_external(),
         KeyCode::Char('H') => app.restore_hidden_external(),
-        KeyCode::Char('g') => app.open_group_picker(),
         KeyCode::Char('z') => app.toggle_selected_group_collapse(),
         KeyCode::Char('x') => app.cycle_source(),
         KeyCode::Char('s') => {
@@ -5623,7 +6102,11 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
 
 fn handle_button(app: &mut App, btn: Btn) {
     match btn {
-        Btn::GroupCycle => app.open_group_picker(),
+        Btn::GroupCycle => {
+            app.group_filter = GroupFilter::All;
+            app.rebuild_rows(None);
+            app.fix_selected_visible();
+        }
         Btn::SourceCycle => app.cycle_source(),
         Btn::Search => {
             app.search_mode = true;
@@ -5752,7 +6235,7 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                 }
                 return;
             };
-            if let Some(modal) = app.modal.take() {
+            if let Some(mut modal) = app.modal.take() {
                 if app.select.is_some() {
                     app.modal = match hit {
                         HitAction::SelectOption(i) => apply_select_choice(app, modal, i),
@@ -5772,23 +6255,22 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                     HitAction::SelectOption(_) => {
                         app.modal = Some(modal);
                     }
-                    HitAction::GroupPickerItem(i) => match modal {
-                        Modal::GroupPicker { .. } => {
-                            let filter = app
-                                .group_picker_items()
-                                .get(i)
-                                .map(|(filter, _, _)| filter.clone());
-                            if let Some(filter) = filter {
-                                app.apply_group_filter(filter);
-                            }
-                            app.modal = None;
-                        }
-                        other => app.modal = Some(other),
-                    },
                     HitAction::Button(btn) => {
                         app.modal = handle_modal_button(app, modal, btn);
                     }
-                    HitAction::GroupToggle(_) => {
+                    HitAction::GroupDeleteChoice(delete_hosts) => {
+                        if let Modal::GroupDeleteConfirm {
+                            delete_hosts: selected,
+                            ..
+                        } = &mut modal
+                        {
+                            *selected = delete_hosts;
+                        }
+                        app.modal = Some(modal);
+                    }
+                    HitAction::GroupToggle(_)
+                    | HitAction::GroupRename(_)
+                    | HitAction::GroupDelete(_) => {
                         app.modal = Some(modal);
                     }
                     HitAction::OpenRepo => {
@@ -5831,9 +6313,32 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
             match hit {
                 HitAction::SelectField(_)
                 | HitAction::SelectOption(_)
-                | HitAction::GroupPickerItem(_)
+                | HitAction::GroupDeleteChoice(_)
                 | HitAction::OpenRepo => {}
                 HitAction::GroupToggle(key) => app.toggle_group_collapse(key),
+                HitAction::GroupRename(group) => {
+                    app.modal = Some(Modal::GroupInput {
+                        form: None,
+                        rename_from: Some(group.clone()),
+                        value: group,
+                        error: None,
+                    });
+                }
+                HitAction::GroupDelete(group) => {
+                    let count = app
+                        .group_counts()
+                        .0
+                        .into_iter()
+                        .find(|(name, _)| name == &group)
+                        .map(|(_, count)| count)
+                        .unwrap_or(0);
+                    app.modal = Some(Modal::GroupDeleteConfirm {
+                        group,
+                        count,
+                        focus: 0,
+                        delete_hosts: false,
+                    });
+                }
                 HitAction::Button(btn) => handle_button(app, btn),
                 HitAction::RowAction(idx, action) => {
                     if idx < app.rows.len() {
@@ -6262,18 +6767,11 @@ mod tests {
                 "missing header icon {icon:?}: {header}"
             );
         }
-        let close_hit = app.hits.iter().find_map(|(rect, hit)| match hit {
-            HitAction::Button(Btn::Close) => Some(*rect),
-            _ => None,
-        });
-        let close_hit = close_hit.expect("overlay close hit");
-        assert_eq!(close_hit.y, 1, "close lives inside the inner header row");
         assert!(
-            text.lines()
-                .nth(1)
-                .unwrap_or("")
-                .contains(test_icons().get(Icon::Close)),
-            "close glyph in inner header: {text}"
+            !app.hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, HitAction::Button(Btn::Close))),
+            "header close button removed"
         );
         let settings_pos = header
             .find(&t!("panel.main.settings").to_string())
@@ -6292,12 +6790,6 @@ mod tests {
             .find(|line| line.contains(&layout_label))
             .expect("header row");
         assert!(!header.contains(test_icons().get(Icon::Close)), "{header}");
-        assert!(
-            !app.hits
-                .iter()
-                .any(|(_, hit)| matches!(hit, HitAction::Button(Btn::Close))),
-            "sidecar has no close button"
-        );
         app.settings.effective.panel_layout = "overlay".into();
         app.search_mode = true;
         app.rebuild_rows(None);
@@ -6724,7 +7216,7 @@ mod tests {
                 assert!(state.reset_pending);
                 assert_eq!(state.open_mode, "tab");
                 assert_eq!(state.panel_ratio, "0.30");
-                assert_eq!(state.overlay_ratio, "0.90");
+                assert_eq!(state.overlay_ratio, "0.70");
             }
             _ => panic!("settings modal missing after reset"),
         }
@@ -6755,7 +7247,7 @@ mod tests {
         assert!(app.modal.is_none());
         assert_eq!(app.settings.effective.open_mode, "tab");
         assert_eq!(app.settings.effective.panel_ratio, 0.30);
-        assert_eq!(app.settings.effective.overlay_ratio, 0.90);
+        assert_eq!(app.settings.effective.overlay_ratio, 0.70);
         let saved = storage::load_settings_patch(&app.paths).unwrap();
         assert_eq!(saved, SettingsPatch::default());
     }
@@ -7018,7 +7510,7 @@ mod tests {
         seed_hosts(&paths);
         let mut app = test_app(paths);
         let text = render_text(&mut app, 44, 20);
-        let header = text.lines().nth(1).expect("header row");
+        let header = text.lines().nth(0).expect("header row");
         assert!(header.contains(test_icons().get(Icon::New)), "{header}");
         assert!(
             !header.contains(&t!("panel.main.new").to_string()),
@@ -7041,6 +7533,49 @@ mod tests {
     }
 
     #[test]
+    fn host_list_shows_scrollbar_when_many_hosts() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        let base = app.rows[0].clone();
+        app.rows = (0..30)
+            .map(|i| {
+                let mut row = base.clone();
+                row.id = format!("row-{i}");
+                row.alias = format!("host-{i}");
+                row.group = Some(format!("g{}", i / 5));
+                row
+            })
+            .collect();
+        app.selected = 0;
+        let text = render_text(&mut app, 60, 20);
+        assert!(text.contains('█'), "scrollbar thumb missing:\n{text}");
+        assert!(text.contains('↑'), "scrollbar arrow missing:\n{text}");
+        for _ in 0..29 {
+            app.move_selection(1);
+            render_text(&mut app, 60, 20);
+        }
+        for _ in 0..29 {
+            app.move_selection(-1);
+            render_text(&mut app, 60, 20);
+        }
+        let text = render_text(&mut app, 60, 20);
+        assert!(
+            app.list_scroll == 0,
+            "scroll should return to top: {}",
+            app.list_scroll
+        );
+        assert!(
+            text.contains("g0"),
+            "first group header should be visible:\n{text}"
+        );
+        assert!(
+            text.contains("host-0"),
+            "first host should be visible:\n{text}"
+        );
+    }
+
+    #[test]
     fn toast_uses_row_above_bottom_hint_in_narrow_panel() {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
@@ -7052,9 +7587,10 @@ mod tests {
         let text = render_text(&mut app, 44, 20);
         let lines: Vec<&str> = text.lines().collect();
         let hint_text = t!("panel.main.bottom_hint").to_string();
+        let hint_prefix = hint_text.split("  ").next().unwrap_or("");
         let hint = lines
             .iter()
-            .position(|line| line.contains(hint_text.as_str()))
+            .position(|line| line.contains(hint_prefix))
             .expect("bottom hint row");
         let toast = lines
             .iter()
@@ -7210,7 +7746,7 @@ mod tests {
             st.focus = S_OVERLAY_RATIO;
         }
         let text = render_text(&mut app, 80, 30);
-        assert!(text.contains("[ 0.90▏ ]"), "{text}");
+        assert!(text.contains("[ 0.70▏ ]"), "{text}");
         if let Some(Modal::Settings(st)) = &mut app.modal {
             st.panel_layout = "sidecar".into();
             st.focus = S_RATIO;
@@ -7483,7 +8019,7 @@ mod tests {
         let text = render_text(&mut app, 100, 34);
         let has_header = |name: &str| {
             text.lines()
-                .any(|line| line.contains(name) && line.contains('1') && line.contains('─'))
+                .any(|line| line.contains(name) && line.contains('─'))
         };
         assert!(has_header("edge"), "{text}");
         assert!(has_header("web"), "{text}");
@@ -7504,8 +8040,7 @@ mod tests {
         let collapsed_arrow = test_icons().get(Icon::CollapsedRight);
         assert!(
             text.lines()
-                .any(|line| line.contains(&format!("{collapsed_arrow} edge"))
-                    && line.contains('1')),
+                .any(|line| line.contains(&format!("{collapsed_arrow} edge"))),
             "{text}"
         );
         assert!(!text.contains("staging"), "collapsed row hidden: {text}");
@@ -7521,91 +8056,324 @@ mod tests {
         handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x, y);
         let text = render_text(&mut app, 100, 34);
         assert!(text.contains("staging"), "expanded: {text}");
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
-        );
-        match &app.modal {
-            Some(Modal::GroupPicker { focus }) => assert_eq!(*focus, 0),
-            _ => panic!("group picker missing"),
-        }
-        for _ in 0..3 {
-            press_key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        }
-        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert_eq!(app.group_filter, GroupFilter::Default);
-        assert_eq!(app.rows.len(), 1);
-        assert_eq!(app.rows[0].alias, "box");
-        let text = render_text(&mut app, 100, 34);
-        assert!(
-            text.lines()
-                .any(|line| line.contains(&default_label) && line.contains('1')),
-            "{text}"
+    }
+
+    #[test]
+    fn form_test_result_sits_directly_above_buttons() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        let mut form = FormState::new_blank(None, true);
+        form.test_result = Some(crate::ssh::TestResult {
+            ok: true,
+            summary: "OK".into(),
+            detail: String::new(),
+            timed_out: false,
+            elapsed_ms: 12,
+            host_key: None,
+        });
+        app.modal = Some(Modal::Form(form));
+        let text = render_text(&mut app, 100, 40);
+        let lines: Vec<&str> = text.lines().collect();
+        let result_idx = lines
+            .iter()
+            .position(|line| line.contains("OK (12 ms)"))
+            .expect("test result line");
+        let btn_idx = lines
+            .iter()
+            .rposition(|line| line.contains(t!("panel.modal.form_save").as_ref()))
+            .expect("save button line");
+        assert_eq!(
+            result_idx + 1,
+            btn_idx,
+            "test result should sit directly above the action row:\n{text}"
         );
     }
 
     #[test]
-    fn group_picker_renames_and_deletes_groups() {
+    fn search_shows_default_header_when_other_groups_match() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut boxhost = HostRecord::new("box", "10.0.0.9");
+        service::create_host(&paths, &boxhost).unwrap();
+        let query = t!("panel.group.default").to_string();
+        let named_group = format!("{query}边缘");
+        let mut named = HostRecord::new("near", "10.0.0.10");
+        named.group = Some(named_group.clone());
+        service::create_host(&paths, &named).unwrap();
+        let mut app = test_app(paths);
+        app.search = query;
+        app.rebuild_rows(None);
+        let entries = build_list_entries(&app);
+        let mut header_keys = Vec::new();
+        for entry in &entries {
+            if let ListEntry::Header { key, .. } = entry {
+                header_keys.push(key.clone());
+            }
+        }
+        assert!(
+            header_keys.contains(&None),
+            "default group header should show alongside other groups: {header_keys:?}"
+        );
+        assert!(
+            header_keys
+                .iter()
+                .any(|k| k.as_deref() == Some(named_group.as_str())),
+            "named group header should stay visible: {header_keys:?}"
+        );
+    }
+
+    #[test]
+    fn search_only_default_results_hides_default_header() {
+        let (_dir, paths) = temp_paths();
+        let boxhost = HostRecord::new("box", "10.0.0.9");
+        service::create_host(&paths, &boxhost).unwrap();
+        let mut app = test_app(paths);
+        app.search = t!("panel.group.default").to_string();
+        app.rebuild_rows(None);
+        assert_eq!(app.rows.len(), 1);
+        let entries = build_list_entries(&app);
+        assert!(
+            !entries
+                .iter()
+                .any(|e| matches!(e, ListEntry::Header { key: None, .. })),
+            "only-default results should hide the default header"
+        );
+    }
+
+    #[test]
+    fn empty_group_persists_and_is_listed() {
+        let (_dir, paths) = temp_paths();
+        service::ensure_ready(&paths).unwrap();
+        let mut host = HostRecord::new("box", "10.0.0.9");
+        host.group = Some("temp".into());
+        let saved = service::create_host(&paths, &host).unwrap();
+        service::delete_host(&paths, &saved.id).unwrap();
+        let mut app = test_app(paths.clone());
+        assert!(app.groups.iter().any(|g| g == "temp"));
+        let text = render_text(&mut app, 100, 30);
+        assert!(
+            text.contains("temp"),
+            "empty group should be listed: {text}"
+        );
+        let stored = storage::load_hosts(&paths).unwrap();
+        assert!(stored.groups.iter().any(|g| g == "temp"));
+    }
+
+    #[test]
+    fn new_group_from_form_is_persisted() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths.clone());
+        app.modal = Some(Modal::GroupInput {
+            form: Some(app.new_form(None)),
+            rename_from: None,
+            value: "fresh".into(),
+            error: None,
+        });
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Form(_))));
+        let stored = storage::load_hosts(&paths).unwrap();
+        assert!(stored.groups.iter().any(|g| g == "fresh"));
+        assert!(app.groups.iter().any(|g| g == "fresh"));
+    }
+
+    #[test]
+    fn search_matches_default_group_label() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut boxhost = HostRecord::new("box", "10.0.0.9");
+        service::create_host(&paths, &boxhost).unwrap();
+        let mut app = test_app(paths);
+        app.search = t!("panel.group.default").to_string();
+        app.rebuild_rows(None);
+        assert!(
+            app.rows.iter().any(|row| row.alias == "box"),
+            "default group should be searchable"
+        );
+        assert!(app.rows.iter().all(|row| row.group.is_none()));
+    }
+
+    #[test]
+    fn group_delete_choice_moves_hosts_to_default() {
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths.clone());
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        app.modal = Some(Modal::GroupDeleteConfirm {
+            group: "edge".into(),
+            count: 1,
+            focus: 0,
+            delete_hosts: false,
+        });
+        let text = render_text(&mut app, 100, 30);
+        assert!(
+            text.contains(t!("panel.group.delete_choice_move").as_ref()),
+            "{text}"
         );
-        press_key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert_eq!(app.group_filter, GroupFilter::Group("edge".into()));
-        assert_eq!(app.rows.len(), 1);
-        assert_eq!(app.rows[0].alias, "staging");
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        assert!(
+            text.contains(t!("panel.group.delete_choice_delete_hosts").as_ref()),
+            "{text}"
         );
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
-        );
-        assert!(matches!(
-            &app.modal,
-            Some(Modal::GroupInput { rename_from: Some(old), value, .. })
-                if old == "edge" && value == "edge"
-        ));
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
-        );
-        for c in "ops".chars() {
-            press_key(
-                &mut app,
-                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
-            );
-        }
-        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(app.modal.is_none(), "rename modal should close");
-        assert_eq!(app.group_filter, GroupFilter::Group("ops".into()));
-        let hosts = storage::load_hosts(&paths).unwrap();
-        let staging = hosts.hosts.values().find(|h| h.alias == "staging").unwrap();
-        assert_eq!(staging.group.as_deref(), Some("ops"));
-        assert!(app.groups.contains(&"ops".to_string()));
-        assert!(!app.groups.contains(&"edge".to_string()));
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
-        );
-        press_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
-        );
-        assert!(matches!(app.modal, Some(Modal::GroupDeleteConfirm { .. })));
-        press_key(&mut app, KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(app.modal.is_none());
-        assert_eq!(app.group_filter, GroupFilter::All);
         let hosts = storage::load_hosts(&paths).unwrap();
         let staging = hosts.hosts.values().find(|h| h.alias == "staging").unwrap();
-        assert_eq!(staging.group, None);
-        assert!(!app.groups.contains(&"ops".to_string()));
+        assert!(staging.group.is_none(), "host should move to default group");
+    }
+
+    #[test]
+    fn group_delete_choice_deletes_hosts() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths.clone());
+        app.modal = Some(Modal::GroupDeleteConfirm {
+            group: "edge".into(),
+            count: 1,
+            focus: 0,
+            delete_hosts: false,
+        });
+        press_key(&mut app, KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        let hosts = storage::load_hosts(&paths).unwrap();
+        assert!(
+            !hosts.hosts.values().any(|h| h.alias == "staging"),
+            "host should be deleted with the group"
+        );
+        assert!(hosts.hosts.values().any(|h| h.alias == "prod"));
+    }
+
+    #[test]
+    fn group_header_count_and_hover_actions() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        app.settings.effective.panel_layout = "sidecar".into();
+        let text = render_text(&mut app, 80, 30);
+        let header = text
+            .lines()
+            .find(|line| line.contains("edge"))
+            .expect("edge header");
+        assert!(
+            header.contains('1'),
+            "group count should be visible: {header}"
+        );
+        let (hx, hy) = app
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                HitAction::GroupToggle(Some(g)) if g == "edge" => {
+                    Some((rect.x + rect.width / 2, rect.y))
+                }
+                _ => None,
+            })
+            .expect("edge header hit");
+        handle_mouse(&mut app, MouseEventKind::Moved, hx, hy);
+        let text = render_text(&mut app, 80, 30);
+        let header = text
+            .lines()
+            .find(|line| line.contains("edge"))
+            .expect("edge header");
+        assert!(
+            header.contains(test_icons().get(Icon::Edit))
+                && header.contains(test_icons().get(Icon::Delete)),
+            "hover actions missing: {header}"
+        );
+        assert!(
+            header.trim_end().ends_with(test_icons().get(Icon::Delete)),
+            "delete icon should be flush at row end: {header:?}"
+        );
+        assert!(
+            !header.contains(t!("panel.row.action_edit").as_ref())
+                && !header.contains(t!("panel.row.action_delete").as_ref()),
+            "group header actions must be icons only: {header}"
+        );
+        let (rx, ry) = app
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                HitAction::GroupRename(g) if g == "edge" => Some((rect.x, rect.y)),
+                _ => None,
+            })
+            .expect("rename hit");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), rx, ry);
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::GroupInput { rename_from: Some(g), .. }) if g == "edge"
+        ));
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        render_text(&mut app, 80, 30);
+        let (hx, hy) = app
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                HitAction::GroupToggle(Some(g)) if g == "edge" => {
+                    Some((rect.x + rect.width / 2, rect.y))
+                }
+                _ => None,
+            })
+            .expect("edge header hit after rerender");
+        handle_mouse(&mut app, MouseEventKind::Moved, hx, hy);
+        render_text(&mut app, 80, 30);
+        let (dx, dy) = app
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                HitAction::GroupDelete(g) if g == "edge" => Some((rect.x, rect.y)),
+                _ => None,
+            })
+            .expect("delete hit");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), dx, dy);
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::GroupDeleteConfirm { group, .. }) if group == "edge"
+        ));
+    }
+
+    #[test]
+    fn group_name_input_uses_key_value_layout_and_new_option_aligns() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        app.modal = Some(Modal::GroupInput {
+            form: None,
+            rename_from: None,
+            value: "ops".into(),
+            error: None,
+        });
+        let text = render_text(&mut app, 100, 30);
+        let field = text
+            .lines()
+            .find(|line| line.contains(t!("panel.group.name").as_ref()))
+            .expect("group name label");
+        assert!(field.contains("ops"), "{field}");
+        let hint = t!("panel.group.input_hint").to_string();
+        assert!(
+            text.lines().any(|line| line.contains(&hint)
+                && line.contains(t!("panel.modal.form_cancel").as_ref())
+                && line.contains(t!("panel.modal.form_save").as_ref())),
+            "hint should share the bottom row with buttons:\n{text}"
+        );
+        app.modal = Some(Modal::Form(FormState::new_blank(None, true)));
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = F_GROUP;
+            f.known_groups = vec!["dev".into()];
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let text = render_text(&mut app, 100, 30);
+        let expected = format!("+ {}", t!("panel.group.new_option"));
+        let new_row = text
+            .lines()
+            .find(|line| line.contains(&expected))
+            .expect("new group option row");
+        let idx = new_row.find(&expected).expect("new group option text");
+        assert!(
+            new_row[..idx].ends_with('│'),
+            "new group option should start at line start: {new_row:?}"
+        );
     }
 
     #[test]
@@ -7667,11 +8435,7 @@ mod tests {
         let saved = service::get_host(&paths, &host.id).unwrap().unwrap();
         assert_eq!(saved.group.as_deref(), Some("ops"));
         let text = render_text(&mut app, 100, 34);
-        assert!(
-            text.lines()
-                .any(|line| line.contains("ops") && line.contains('1')),
-            "{text}"
-        );
+        assert!(text.lines().any(|line| line.contains("ops")), "{text}");
     }
 
     #[test]
@@ -7926,7 +8690,7 @@ mod tests {
         let mut app = test_app(paths);
         app.modal = Some(Modal::Form(FormState::new_blank(None, true)));
         let hint = t!("panel.form.tags_hint").to_string();
-        let wide = render_text(&mut app, 100, 30);
+        let wide = render_text(&mut app, 130, 30);
         assert!(
             wide.contains(&hint),
             "wide form should show tags hint: {wide}"
@@ -7944,7 +8708,7 @@ mod tests {
         let mut app = test_app(paths);
         app.modal = Some(Modal::Form(FormState::new_blank(None, true)));
         let hint = t!("panel.form.extra_options_hint").to_string();
-        let wide = render_text(&mut app, 100, 30);
+        let wide = render_text(&mut app, 130, 30);
         assert!(wide.contains(&hint), "wide form should show hint: {wide}");
         let narrow = render_text(&mut app, 60, 30);
         assert!(
@@ -8056,7 +8820,7 @@ mod tests {
             .expect("help button hit");
         assert_eq!(
             help_rect.y as usize,
-            lines.len() - 2,
+            lines.len() - 1,
             "help should be on bottom bar"
         );
         assert!(

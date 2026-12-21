@@ -360,7 +360,7 @@ function actions.switch_layout(params)
   if ratio > 0.9 then
     ratio = 0.9
   end
-  local overlay_ratio = tonumber(params.overlay_ratio) or 0.90
+  local overlay_ratio = tonumber(params.overlay_ratio) or 0.70
   if overlay_ratio < 0.05 then
     overlay_ratio = 0.05
   end

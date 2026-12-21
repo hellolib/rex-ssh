@@ -12,7 +12,7 @@
 
 ## 功能
 
-- 主机列表按分组分区，支持折叠/展开（点击分区标题或 `z`）、分组选择弹层（筛选/重命名/删除）、搜索和来源筛选；支持鼠标和键盘操作
+- 主机列表按分组分区，支持折叠/展开（点击分区标题或 `z`）、搜索和来源筛选；支持鼠标和键盘操作
 - 托管主机保存在 `hosts.json`，并导出为被 `Include` 的 ssh_config 片段
 - 导入 / 只读查看已有的 `~/.ssh/config` 主机（包括 `Include` 文件）
 - 创建、编辑、复制和删除主机，并带有校验；可选分组、标签和备注
@@ -56,7 +56,7 @@ require("rex-ssh").setup{
   key = "ctrl+alt+s",
   panel_layout = "overlay",     -- 或 "sidecar"
   panel_ratio = 0.30,           -- sidecar 布局宽度比例
-  overlay_ratio = 0.90,         -- overlay 悬浮窗大小比例（宽高）
+  overlay_ratio = 0.70,         -- overlay 悬浮窗大小比例（宽高）
   open_mode = "tab",            -- 或 "session"
   auto_import_external = false, -- 打开时自动导入未托管的 ~/.ssh/config 主机
   jump_on_open = true,          -- false：保持焦点在后台连接
@@ -70,7 +70,7 @@ require("rex-ssh").setup{
 
 语言：`auto` 会根据 `REX_SSH_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG` 自动判断（`zh*` → `zh-CN`，其他 → `en-US`）；显式指定则会固定语言。
 
-图标：面板只使用纯文本 Unicode 符号，不依赖 Nerd Font 或彩色 emoji 字体。顶栏按钮在宽屏显示图标+文字，窄屏折叠为图标；编辑、复制和删除会在文字标签前显示 `✎`、`⎘` 和 `×` 图标。浮层布局在边框内顶栏右上角显示红色 `×` 关闭按钮。图标不随操作系统切换，也没有 ASCII 回退模式。
+图标：面板只使用纯文本 Unicode 符号，不依赖 Nerd Font 或彩色 emoji 字体。顶栏按钮在宽屏显示图标+文字，窄屏折叠为图标；编辑、复制和删除会在文字标签前显示 `✎`、`⎘` 和 `×` 图标。图标不随操作系统切换，也没有 ASCII 回退模式。
 
 ## 使用
 
@@ -83,7 +83,6 @@ require("rex-ssh").setup{
 | `/` | 搜索（`Enter` 保留筛选，`Esc` 清空） |
 | `n` / `e` / `d` | 新建 / 编辑 / 删除托管主机 |
 | `i` / `c` | 扫描 `~/.ssh/config` 主机 / 导入选中的外部主机 |
-| `g` | 打开分组选择弹层：筛选、`r` 重命名、`d` 删除 |
 | `z` | 折叠 / 展开选中主机所在分组 |
 | `x` | 循环来源筛选 |
 | `s` / `l` / `?` | 设置 / 切换布局 / 帮助 |

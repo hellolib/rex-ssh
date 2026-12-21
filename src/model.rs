@@ -72,6 +72,8 @@ pub struct HostsFile {
     #[serde(default)]
     pub hosts: BTreeMap<String, HostRecord>,
     #[serde(default)]
+    pub groups: Vec<String>,
+    #[serde(default)]
     pub pending_cleanup: Vec<String>,
 }
 
@@ -80,6 +82,7 @@ impl Default for HostsFile {
         Self {
             version: 1,
             hosts: BTreeMap::new(),
+            groups: Vec::new(),
             pending_cleanup: Vec::new(),
         }
     }
@@ -137,7 +140,7 @@ impl Default for EffectiveSettings {
         Self {
             panel_layout: "overlay".to_string(),
             panel_ratio: 0.30,
-            overlay_ratio: 0.90,
+            overlay_ratio: 0.70,
             open_mode: "tab".to_string(),
             auto_import_external: false,
             jump_on_open: true,

@@ -14,7 +14,7 @@ keyring-backed credentials and one-key connect.
 
 ## Features
 
-- Grouped host list with collapsible group sections (click header or `z`), group picker (filter / rename / delete), search and source filter; mouse and keyboard
+- Grouped host list with collapsible group sections (click header or `z`), search and source filter; mouse and keyboard
 - Managed hosts stored in `hosts.json`, exported to an `Include`d ssh_config fragment
 - Import / read-only view of existing `~/.ssh/config` hosts (including `Include` files)
 - Create, edit, copy and delete hosts with validation; optional group, tags and notes
@@ -69,7 +69,7 @@ require("rex-ssh").setup{
   key = "ctrl+alt+s",
   panel_layout = "overlay",     -- or "sidecar"
   panel_ratio = 0.30,           -- sidecar width ratio
-  overlay_ratio = 0.90,         -- overlay size ratio (width and height)
+  overlay_ratio = 0.70,         -- overlay size ratio (width and height)
   open_mode = "tab",            -- or "session"
   auto_import_external = false, -- import unmanaged ~/.ssh/config hosts on open
   jump_on_open = true,          -- false: keep focus on background connect
@@ -90,8 +90,7 @@ Language: `auto` resolves from `REX_SSH_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG
 Icons: the panel uses text-only Unicode symbols and never requires a Nerd Font
 or color emoji font. Header buttons show icons with labels on wide panels and
 collapse to icons on narrow panels; Edit, Copy and Delete use `✎`, `⎘` and `×`
-icons before their text labels. Overlay layout puts a red `×` close button inside
-the header at the top-right. Icons are not switched by operating system,
+icons before their text labels. Icons are not switched by operating system,
 and there is no ASCII fallback mode.
 
 ## Usage
@@ -108,7 +107,6 @@ repository link and usage help.
 | `/` | Search (`Enter` keeps filter, `Esc` clears) |
 | `n` / `e` / `d` | New / Edit / Delete managed host |
 | `i` / `c` | Scan `~/.ssh/config` hosts / import selected external host |
-| `g` | Open group picker: filter, `r` rename, `d` delete |
 | `z` | Collapse / expand selected host's group |
 | `x` | Cycle source filter |
 | `s` / `l` / `?` | Settings / toggle layout / help |

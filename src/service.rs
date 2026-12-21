@@ -299,6 +299,33 @@ impl std::fmt::Display for SaveError {
     }
 }
 
+fn normalize_groups(groups: &mut Vec<String>) {
+    *groups = groups
+        .iter()
+        .map(|g| g.trim().to_string())
+        .filter(|g| !g.is_empty())
+        .collect();
+    groups.sort_by_key(|g| g.to_lowercase());
+    groups.dedup();
+}
+
+pub fn create_group(paths: &Paths, group: &str) -> Result<(), String> {
+    let group = group.trim();
+    validate_group_name(group)?;
+    paths
+        .ensure_data_dir()
+        .map_err(|e| t!("service.create_data_dir_failed", error = e).to_string())?;
+    let _lock = DataLock::acquire(&paths.lock_file)
+        .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
+    let mut hosts = load_hosts(paths)?;
+    if !hosts.groups.iter().any(|g| g == group) {
+        hosts.groups.push(group.to_string());
+        normalize_groups(&mut hosts.groups);
+        save_hosts(paths, &hosts)?;
+    }
+    Ok(())
+}
+
 pub fn normalize_host_for_save(paths: &Paths, input: &HostRecord) -> HostRecord {
     let mut h = input.clone();
     h.alias = h.alias.trim().to_string();
@@ -413,6 +440,12 @@ fn upsert_host(
         }
     }
     let mut candidate = old.clone();
+    if let Some(group) = &record.group {
+        if !candidate.groups.iter().any(|g| g == group) {
+            candidate.groups.push(group.clone());
+            normalize_groups(&mut candidate.groups);
+        }
+    }
     candidate.hosts.insert(record.id.clone(), record.clone());
     // Validate generated fragment with `ssh -G` before committing either file.
     let fragment = crate::ssh_config::render_fragment(&candidate).map_err(SaveError::Validation)?;
@@ -483,6 +516,50 @@ pub fn retry_pending_cleanup(paths: &Paths) -> Result<(), String> {
     Ok(())
 }
 
+pub fn delete_group_and_hosts(paths: &Paths, group: &str) -> Result<usize, String> {
+    paths
+        .ensure_data_dir()
+        .map_err(|e| t!("service.create_data_dir_failed", error = e).to_string())?;
+    let removed_ids: Vec<String> = {
+        let _lock = DataLock::acquire(&paths.lock_file)
+            .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
+        let old = load_hosts(paths)?;
+        let removed_ids: Vec<String> = old
+            .hosts
+            .values()
+            .filter(|h| h.group.as_deref() == Some(group))
+            .map(|h| h.id.clone())
+            .collect();
+        if removed_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut candidate = old.clone();
+        candidate.groups.retain(|g| g != group);
+        normalize_groups(&mut candidate.groups);
+        for id in &removed_ids {
+            candidate.hosts.remove(id);
+        }
+        save_hosts(paths, &candidate)?;
+        if let Err(e) = write_managed_config(paths, &candidate) {
+            let _ = save_hosts(paths, &old);
+            return Err(e);
+        }
+        removed_ids
+    };
+    for host_id in &removed_ids {
+        if current().credentials().delete_host(host_id).is_err() {
+            let _lock = DataLock::acquire(&paths.lock_file)
+                .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
+            let mut hosts = load_hosts(paths)?;
+            if !hosts.pending_cleanup.contains(host_id) {
+                hosts.pending_cleanup.push(host_id.clone());
+                let _ = save_hosts(paths, &hosts);
+            }
+        }
+    }
+    Ok(removed_ids.len())
+}
+
 pub fn rename_group(paths: &Paths, old: &str, new: &str) -> Result<usize, String> {
     let new = new.trim();
     validate_group_name(new)?;
@@ -495,6 +572,7 @@ pub fn rename_group(paths: &Paths, old: &str, new: &str) -> Result<usize, String
     let _lock = DataLock::acquire(&paths.lock_file)
         .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
     let mut hosts = load_hosts(paths)?;
+    let had_stored_group = hosts.groups.iter().any(|g| g == old);
     let mut changed = 0usize;
     for host in hosts.hosts.values_mut() {
         if host.group.as_deref() == Some(old) {
@@ -502,7 +580,12 @@ pub fn rename_group(paths: &Paths, old: &str, new: &str) -> Result<usize, String
             changed += 1;
         }
     }
-    if changed > 0 {
+    if had_stored_group || changed > 0 {
+        hosts.groups.retain(|g| g != old);
+        if !hosts.groups.iter().any(|g| g == new) {
+            hosts.groups.push(new.to_string());
+        }
+        normalize_groups(&mut hosts.groups);
         save_hosts(paths, &hosts)?;
     }
     Ok(changed)
@@ -515,6 +598,7 @@ pub fn delete_group(paths: &Paths, group: &str) -> Result<usize, String> {
     let _lock = DataLock::acquire(&paths.lock_file)
         .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
     let mut hosts = load_hosts(paths)?;
+    let had_stored_group = hosts.groups.iter().any(|g| g == group);
     let mut changed = 0usize;
     for host in hosts.hosts.values_mut() {
         if host.group.as_deref() == Some(group) {
@@ -522,7 +606,8 @@ pub fn delete_group(paths: &Paths, group: &str) -> Result<usize, String> {
             changed += 1;
         }
     }
-    if changed > 0 {
+    if had_stored_group || changed > 0 {
+        hosts.groups.retain(|g| g != group);
         save_hosts(paths, &hosts)?;
     }
     Ok(changed)
