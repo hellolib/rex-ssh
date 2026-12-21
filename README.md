@@ -14,16 +14,17 @@ keyring-backed credentials and one-key connect.
 
 ## Features
 
-- Grouped host list with collapsible group sections (click header or `z`), search and source filter; mouse and keyboard
+- Grouped host list with collapsible sections (click header or `z`), source filter and search across alias, hostname, user, group name, tags and notes; mouse and keyboard
+- Groups are persisted in `hosts.json`: empty groups stay listed after deleting or moving their last host, and groups can be renamed/deleted from the hover actions on group headers (`z` collapses; group form dropdown offers `+ New group…`)
+- Deleting a non-empty group asks how to handle its hosts: move them to the default group, or delete the hosts together with the group (including managed ssh_config entries and keyring credentials)
 - Managed hosts stored in `hosts.json`, exported to an `Include`d ssh_config fragment
-- Import / read-only view of existing `~/.ssh/config` hosts (including `Include` files)
-- Create, edit, copy and delete hosts with validation; optional group, tags and notes
-- Tags (semicolon-separated) are shown in host rows as `#tag`, matched by search and listed in host details
-- Password / passphrase storage in the system keyring (Linux Secret Service,
-  macOS Keychain) with `rex-ssh askpass`; works without saved credentials
-- Test Connection uses unsaved form values and never modifies `known_hosts`
-- Sidecar (split) or overlay (floating) layout, switchable with `l` or in Settings
-- Bilingual UI (`en-US` / `zh-CN`), error dialogs and responsive layout
+- Import / read-only view of existing `~/.ssh/config` hosts (including `Include` files); external hosts can be hidden or imported as managed hosts
+- Create, edit, copy and delete hosts with validation; optional group, semicolon-separated tags and notes
+- Tags are shown in host rows as `#tag`, matched by search and listed in host details
+- Saved password/passphrase state is shown as `******` placeholders without exposing secrets and is preserved when saving untouched; secrets live in the system keyring (Linux Secret Service, macOS Keychain) with `rex-ssh askpass`
+- Test Connection uses unsaved form values, shows the result at the bottom of the form and never modifies `known_hosts`
+- Sidecar (split) or overlay (floating, default 70% ratio) layout, switchable with `l` or in Settings
+- Bilingual UI (`en-US` / `zh-CN`), modal dialogs with confirm/cancel actions and responsive layout
 
 ## Requirements
 
@@ -62,11 +63,11 @@ macOS may prompt for Keychain access the first time `rex-ssh` reads them.
 
 ## Configuration
 
-Default shortcut is `ctrl+alt+s` (toggle panel). Overrides in `~/.config/rex/init.lua`:
+Default shortcut is `ctrl+alt+s` on Linux and `cmd+alt+s` on macOS (toggle panel). Overrides in `~/.config/rex/init.lua`:
 
 ```lua
 require("rex-ssh").setup{
-  key = "ctrl+alt+s",
+  key = "cmd+alt+s",            -- macOS; use "ctrl+alt+s" on Linux
   panel_layout = "overlay",     -- or "sidecar"
   panel_ratio = 0.30,           -- sidecar width ratio
   overlay_ratio = 0.70,         -- overlay size ratio (width and height)
@@ -90,13 +91,18 @@ Language: `auto` resolves from `REX_SSH_LANG` / `LC_ALL` / `LC_MESSAGES` / `LANG
 Icons: the panel uses text-only Unicode symbols and never requires a Nerd Font
 or color emoji font. Header buttons show icons with labels on wide panels and
 collapse to icons on narrow panels; Edit, Copy and Delete use `✎`, `⎘` and `×`
-icons before their text labels. Icons are not switched by operating system,
-and there is no ASCII fallback mode.
+icons before their text labels, while group headers show icon-only hover actions.
+Search result group headers follow the matching scope: when results contain
+multiple groups all matching group names are shown (including the default
+group), while results containing only the default group hide its header. Modal
+buttons use the accent color without a separate danger style. Icons are not
+switched by operating system, and there is no ASCII fallback mode.
 
 ## Usage
 
-Open the panel with `ctrl+alt+s` or the `rex_ssh_open` action. Header buttons:
-New, Layout, Settings, Search; Layout, Settings and Search use text labels. The
+Open the panel with `ctrl+alt+s` (Linux) / `cmd+alt+s` (macOS) or the `rex_ssh_open`
+action. Header buttons: New (`+`), Layout, Settings, Search and the close button;
+buttons show labels on wide panels and collapse to icons on narrow panels. The
 About button at the bottom-right uses a simple `i` symbol and shows the version,
 repository link and usage help.
 
@@ -104,7 +110,7 @@ repository link and usage help.
 | --- | --- |
 | `j` / `k` / arrows | Move selection |
 | `Enter` | Connect selected host |
-| `/` | Search (`Enter` keeps filter, `Esc` clears) |
+| `/` | Search aliases, hostnames, users, group names (including default group label), tags and notes (`Enter` keeps filter, `Esc` clears) |
 | `n` / `e` / `d` | New / Edit / Delete managed host |
 | `i` / `c` | Scan `~/.ssh/config` hosts / import selected external host |
 | `z` | Collapse / expand selected host's group |
@@ -115,9 +121,12 @@ repository link and usage help.
 | `Ctrl-S` / `Ctrl-C` in forms | Save / cancel |
 
 Mouse: click to select, double-click to connect, click row-tail actions to edit /
-copy / delete, click buttons and select boxes, scroll to move. Version and the
-repository link are shown in About (bottom-right `i` button); field explanations
-live in Settings (`i`).
+copy / delete, hover a group header for rename/delete icons, click buttons and
+select boxes, scroll to move. Deleting a group with hosts opens a choice between
+moving hosts to the default group and deleting the hosts. Form group fields open
+a single-select dropdown with `+ New group…`; new groups persist even when empty.
+Version and the repository link are shown in About (bottom-right `i` button);
+field explanations live in Settings (`i`).
 
 ### Open modes
 
@@ -131,7 +140,7 @@ Remote Control); without it the target is still created and a warning explains h
 ## Files
 
 - `~/.config/rex/rex-ssh/`: Lua plugin entry (`init.lua`, `bridge.lua`)
-- `~/.local/share/rex-ssh/hosts.json`: managed host metadata and credential flags
+- `~/.local/share/rex-ssh/hosts.json`: managed host metadata, persisted groups (including empty groups) and credential flags
 - `~/.local/share/rex-ssh/ssh_config`: generated OpenSSH fragment
 - `~/.local/share/rex-ssh/settings.json`: UI settings overrides
 - `~/.local/share/rex-ssh/backups/`: config backups
