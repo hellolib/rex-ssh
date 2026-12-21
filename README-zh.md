@@ -1,4 +1,6 @@
-# rex-ssh
+<p align="center">
+  <img src="assets/logo/rex-ssh-wordmark.png" alt="rex-ssh" width="560">
+</p>
 
 [English](README.md) | [中文](README-zh.md)
 
