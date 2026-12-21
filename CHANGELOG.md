@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.1
+
+- Persist groups so empty groups survive host removal and form cancellation, and list them in the panel
+- Add a choice modal for deleting non-empty groups: move hosts to the default group or delete them with the group
+- Restore host tags, collapsible group sections, and group-aware search including the default group label
+- Polish modal layout, button colors, group actions, and search result grouping; pin connection test results to the form bottom
+- Keep saved credential placeholders, unify modal widths, and simplify overlay borders and footers
+
 ## v0.2.2
 
 - Wrap message modal content to the modal width instead of truncating long warning lines

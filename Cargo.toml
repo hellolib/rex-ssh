@@ -1,6 +1,6 @@
 [package]
 name = "rex-ssh"
-version = "0.2.2"
+version = "0.3.1"
 edition = "2021"
 description = "SSH connection manager plugin for Rex"
 license = "MIT"
