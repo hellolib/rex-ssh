@@ -14,10 +14,11 @@ keyring-backed credentials and one-key connect.
 
 ## Features
 
-- Host list with search, group filter and source filter; mouse and keyboard
+- Grouped host list with collapsible group sections (click header or `z`), group picker (filter / rename / delete), search and source filter; mouse and keyboard
 - Managed hosts stored in `hosts.json`, exported to an `Include`d ssh_config fragment
 - Import / read-only view of existing `~/.ssh/config` hosts (including `Include` files)
-- Create, edit, copy and delete hosts with validation; optional group and notes
+- Create, edit, copy and delete hosts with validation; optional group, tags and notes
+- Tags (semicolon-separated) are shown in host rows as `[tag]`, matched by search and listed in host details
 - Password / passphrase storage in the system keyring (Linux Secret Service,
   macOS Keychain) with `rex-ssh askpass`; works without saved credentials
 - Test Connection uses unsaved form values and never modifies `known_hosts`
@@ -106,7 +107,9 @@ repository link and usage help.
 | `/` | Search (`Enter` keeps filter, `Esc` clears) |
 | `n` / `e` / `d` | New / Edit / Delete managed host |
 | `i` / `c` | Scan `~/.ssh/config` hosts / import selected external host |
-| `g` / `x` | Cycle group / source filter |
+| `g` | Open group picker: filter, `r` rename, `d` delete |
+| `z` | Collapse / expand selected host's group |
+| `x` | Cycle source filter |
 | `s` / `l` / `?` | Settings / toggle layout / help |
 | `Esc` | Clear search/filters, close dialog or panel |
 | `q` / `Ctrl-C` | Close panel |

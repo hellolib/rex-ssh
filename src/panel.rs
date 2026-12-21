@@ -227,6 +227,23 @@ impl SourceFilter {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GroupFilter {
+    All,
+    Group(String),
+    Default,
+}
+
+impl GroupFilter {
+    fn matches(&self, group: Option<&str>) -> bool {
+        match self {
+            GroupFilter::All => true,
+            GroupFilter::Group(g) => group == Some(g.as_str()),
+            GroupFilter::Default => group.is_none(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct RowItem {
     id: String,
@@ -235,6 +252,7 @@ struct RowItem {
     user: Option<String>,
     port: Option<u16>,
     group: Option<String>,
+    tags: Vec<String>,
     notes: String,
     managed: bool,
     source_label: String,
@@ -289,6 +307,8 @@ enum HitAction {
     Button(Btn),
     SelectField(usize),
     SelectOption(usize),
+    GroupToggle(Option<String>),
+    GroupPickerItem(usize),
     OpenRepo,
 }
 
@@ -325,6 +345,8 @@ struct FormState {
     identity_file: String,
     proxy_jump: String,
     group: String,
+    known_groups: Vec<String>,
+    tags: String,
     notes: String,
     extra_options: String,
     password: String,
@@ -345,17 +367,19 @@ const F_PORT: usize = 3;
 const F_IDENTITY: usize = 4;
 const F_PROXY: usize = 5;
 const F_GROUP: usize = 6;
-const F_NOTES: usize = 7;
-const F_EXTRA: usize = 8;
-const F_PASSWORD: usize = 9;
-const F_PASSPHRASE: usize = 10;
-const FIELD_COUNT: usize = 11;
-const BTN_SAVE: usize = 11;
-const BTN_TEST: usize = 12;
-const BTN_CANCEL: usize = 13;
+const F_TAGS: usize = 7;
+const F_NOTES: usize = 8;
+const F_EXTRA: usize = 9;
+const F_PASSWORD: usize = 10;
+const F_PASSPHRASE: usize = 11;
+const FIELD_COUNT: usize = 12;
+const GROUP_NEW_VALUE: &str = "\0__new_group__";
+const BTN_SAVE: usize = 12;
+const BTN_TEST: usize = 13;
+const BTN_CANCEL: usize = 14;
 
 /// Display order of the host form rows.
-const FORM_ORDER: [usize; 10] = [
+const FORM_ORDER: [usize; 11] = [
     F_ALIAS,
     F_HOSTNAME,
     F_PORT,
@@ -364,12 +388,13 @@ const FORM_ORDER: [usize; 10] = [
     F_IDENTITY,
     F_PASSPHRASE,
     F_GROUP,
+    F_TAGS,
     F_EXTRA,
     F_NOTES,
 ];
 
 /// Focus order: form rows first, then the action buttons.
-const FORM_FOCUS_ITEMS: [usize; 13] = [
+const FORM_FOCUS_ITEMS: [usize; 14] = [
     F_ALIAS,
     F_HOSTNAME,
     F_PORT,
@@ -378,6 +403,7 @@ const FORM_FOCUS_ITEMS: [usize; 13] = [
     F_IDENTITY,
     F_PASSPHRASE,
     F_GROUP,
+    F_TAGS,
     F_EXTRA,
     F_NOTES,
     BTN_SAVE,
@@ -387,7 +413,7 @@ const FORM_FOCUS_ITEMS: [usize; 13] = [
 
 fn form_snapshot(f: &FormState) -> String {
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         f.alias,
         f.hostname,
         f.user,
@@ -395,6 +421,7 @@ fn form_snapshot(f: &FormState) -> String {
         f.identity_file,
         f.proxy_jump,
         f.group,
+        f.tags,
         f.notes,
         f.extra_options,
         f.password.len(),
@@ -414,6 +441,8 @@ impl FormState {
             identity_file: String::new(),
             proxy_jump: String::new(),
             group: group.unwrap_or_default(),
+            known_groups: Vec::new(),
+            tags: String::new(),
             notes: String::new(),
             extra_options: String::new(),
             password: String::new(),
@@ -443,6 +472,8 @@ impl FormState {
             identity_file: host.identity_file.clone().unwrap_or_default(),
             proxy_jump: host.proxy_jump.clone().unwrap_or_default(),
             group: host.group.clone().unwrap_or_default(),
+            known_groups: Vec::new(),
+            tags: host.tags.join(";"),
             notes: host.notes.clone(),
             extra_options: host.extra_options.join("; "),
             password: String::new(),
@@ -472,6 +503,7 @@ impl FormState {
             F_IDENTITY => t!("panel.form.identity_file").to_string(),
             F_PROXY => t!("panel.form.proxy_jump").to_string(),
             F_GROUP => t!("panel.form.group").to_string(),
+            F_TAGS => t!("panel.form.tags").to_string(),
             F_NOTES => t!("panel.form.notes").to_string(),
             F_EXTRA => t!("panel.form.extra_options").to_string(),
             F_PASSWORD => t!("panel.form.password").to_string(),
@@ -489,6 +521,7 @@ impl FormState {
             F_IDENTITY => Some(&mut self.identity_file),
             F_PROXY => Some(&mut self.proxy_jump),
             F_GROUP => Some(&mut self.group),
+            F_TAGS => Some(&mut self.tags),
             F_NOTES => Some(&mut self.notes),
             F_EXTRA => Some(&mut self.extra_options),
             F_PASSWORD => Some(&mut self.password),
@@ -506,6 +539,7 @@ impl FormState {
             F_IDENTITY => &self.identity_file,
             F_PROXY => &self.proxy_jump,
             F_GROUP => &self.group,
+            F_TAGS => &self.tags,
             F_NOTES => &self.notes,
             F_EXTRA => &self.extra_options,
             F_PASSWORD => &self.password,
@@ -575,6 +609,20 @@ enum Modal {
     },
     Settings(SettingsState),
     Help,
+    GroupPicker {
+        focus: usize,
+    },
+    GroupInput {
+        form: Option<FormState>,
+        rename_from: Option<String>,
+        value: String,
+        error: Option<String>,
+    },
+    GroupDeleteConfirm {
+        group: String,
+        count: usize,
+        focus: usize,
+    },
 }
 
 impl Modal {
@@ -589,6 +637,9 @@ impl Modal {
             Modal::Error { .. } => 0,
             Modal::Settings(s) => s.focus,
             Modal::Help => 0,
+            Modal::GroupPicker { focus } => *focus,
+            Modal::GroupInput { .. } => 0,
+            Modal::GroupDeleteConfirm { focus, .. } => *focus,
         }
     }
 }
@@ -612,7 +663,8 @@ struct App {
     manual_external_scan: bool,
     rows: Vec<RowItem>,
     groups: Vec<String>,
-    group_filter: Option<String>,
+    group_filter: GroupFilter,
+    collapsed_groups: BTreeSet<Option<String>>,
     source_filter: SourceFilter,
     search: String,
     search_mode: bool,
@@ -658,7 +710,8 @@ impl App {
             manual_external_scan: false,
             rows: Vec::new(),
             groups: Vec::new(),
-            group_filter: None,
+            group_filter: GroupFilter::All,
+            collapsed_groups: BTreeSet::new(),
             source_filter: SourceFilter::All,
             search: String::new(),
             search_mode: false,
@@ -735,11 +788,15 @@ impl App {
         groups.sort_by_key(|a| a.to_lowercase());
         groups.dedup();
         self.groups = groups;
-        if let Some(g) = &self.group_filter {
+        if let GroupFilter::Group(g) = &self.group_filter {
             if !self.groups.contains(g) {
-                self.group_filter = None;
+                self.group_filter = GroupFilter::All;
             }
         }
+        self.collapsed_groups.retain(|k| match k {
+            Some(g) => self.groups.contains(g),
+            None => true,
+        });
         self.rebuild_rows(prev_id.as_deref());
     }
 
@@ -845,6 +902,7 @@ impl App {
                 user: h.user.clone(),
                 port: h.port,
                 group: h.group.clone().filter(|g| !g.trim().is_empty()),
+                tags: h.tags.clone(),
                 notes: h.notes.clone(),
                 managed: true,
                 source_label: "managed".into(),
@@ -864,6 +922,7 @@ impl App {
                 user: h.user.clone(),
                 port: h.port,
                 group: None,
+                tags: Vec::new(),
                 notes: String::new(),
                 managed: false,
                 source_label: h.source_file.clone(),
@@ -874,12 +933,7 @@ impl App {
         rows
     }
 
-    fn matches_filters(&self, row: &RowItem) -> bool {
-        if let Some(g) = &self.group_filter {
-            if !row.managed || row.group.as_deref() != Some(g.as_str()) {
-                return false;
-            }
-        }
+    fn matches_source_search(&self, row: &RowItem) -> bool {
         match self.source_filter {
             SourceFilter::All => {}
             SourceFilter::Managed if !row.managed => return false,
@@ -891,15 +945,20 @@ impl App {
             return true;
         }
         let hay = format!(
-            "{} {} {} {} {}",
+            "{} {} {} {} {} {}",
             row.alias,
             row.hostname,
             row.user.as_deref().unwrap_or(""),
             row.group.as_deref().unwrap_or(""),
+            row.tags.join(" "),
             row.notes
         )
         .to_lowercase();
         hay.contains(&q)
+    }
+
+    fn matches_filters(&self, row: &RowItem) -> bool {
+        self.group_filter.matches(row.group.as_deref()) && self.matches_source_search(row)
     }
 
     fn rebuild_rows(&mut self, select_id: Option<&str>) {
@@ -909,9 +968,13 @@ impl App {
             .filter(|r| self.matches_filters(r))
             .collect();
         rows.sort_by(|a, b| {
+            let a_default = a.group.is_none();
+            let b_default = b.group.is_none();
             let ag = a.group.as_deref().unwrap_or("").to_lowercase();
             let bg = b.group.as_deref().unwrap_or("").to_lowercase();
-            ag.cmp(&bg)
+            a_default
+                .cmp(&b_default)
+                .then_with(|| ag.cmp(&bg))
                 .then_with(|| a.alias.to_lowercase().cmp(&b.alias.to_lowercase()))
                 .then_with(|| a.alias.cmp(&b.alias))
         });
@@ -928,6 +991,32 @@ impl App {
         if self.rows.is_empty() {
             self.selected = 0;
         }
+        self.fix_selected_visible();
+    }
+
+    fn show_group_headers(&self) -> bool {
+        self.rows.iter().any(|r| r.group.is_some()) || self.group_filter != GroupFilter::All
+    }
+
+    fn row_hidden_by_collapse(&self, row: &RowItem) -> bool {
+        self.show_group_headers() && self.collapsed_groups.contains(&row.group)
+    }
+
+    fn fix_selected_visible(&mut self) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+            return;
+        }
+        if self.selected < self.rows.len()
+            && !self.row_hidden_by_collapse(&self.rows[self.selected])
+        {
+            return;
+        }
+        let visible = self
+            .rows
+            .iter()
+            .position(|r| !self.row_hidden_by_collapse(r));
+        self.selected = visible.unwrap_or(self.rows.len());
     }
 
     fn selected_row(&self) -> Option<&RowItem> {
@@ -951,38 +1040,113 @@ impl App {
     }
 
     fn move_selection(&mut self, delta: isize) {
-        if self.rows.is_empty() {
+        if self.rows.is_empty() || delta == 0 {
             return;
         }
         let len = self.rows.len() as isize;
+        if self.selected >= self.rows.len() {
+            let target = if delta > 0 {
+                self.rows
+                    .iter()
+                    .position(|r| !self.row_hidden_by_collapse(r))
+            } else {
+                self.rows
+                    .iter()
+                    .rposition(|r| !self.row_hidden_by_collapse(r))
+            };
+            if let Some(idx) = target {
+                self.selected = idx;
+            }
+            return;
+        }
         let mut idx = self.selected as isize + delta;
-        if idx < 0 {
-            idx = 0;
-        }
-        if idx >= len {
-            idx = len - 1;
-        }
-        if idx as usize != self.selected {
-            self.selected = idx as usize;
+        while idx >= 0 && idx < len {
+            let i = idx as usize;
+            if !self.row_hidden_by_collapse(&self.rows[i]) {
+                self.selected = i;
+                return;
+            }
+            idx += delta.signum();
         }
     }
 
-    fn cycle_group(&mut self) {
-        if self.groups.is_empty() {
-            self.group_filter = None;
-            return;
-        }
-        self.group_filter = match &self.group_filter {
-            None => Some(self.groups[0].clone()),
-            Some(g) => {
-                let idx = self.groups.iter().position(|x| x == g);
-                match idx {
-                    Some(i) if i + 1 < self.groups.len() => Some(self.groups[i + 1].clone()),
-                    _ => None,
-                }
+    fn group_counts(&self) -> (Vec<(String, usize)>, usize) {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut default_count = 0usize;
+        for row in self.build_all_rows() {
+            if !self.matches_source_search(&row) {
+                continue;
             }
-        };
+            match &row.group {
+                Some(g) => *counts.entry(g.clone()).or_default() += 1,
+                None => default_count += 1,
+            }
+        }
+        (counts.into_iter().collect(), default_count)
+    }
+
+    fn group_picker_items(&self) -> Vec<(GroupFilter, String, usize)> {
+        let (named, default_count) = self.group_counts();
+        let total: usize = named.iter().map(|(_, c)| *c).sum::<usize>() + default_count;
+        let mut items = vec![(GroupFilter::All, t!("panel.group.all").to_string(), total)];
+        for (group, count) in named {
+            items.push((GroupFilter::Group(group.clone()), group, count));
+        }
+        items.push((
+            GroupFilter::Default,
+            t!("panel.group.default").to_string(),
+            default_count,
+        ));
+        items
+    }
+
+    fn open_group_picker(&mut self) {
+        let items = self.group_picker_items();
+        let focus = items
+            .iter()
+            .position(|(filter, _, _)| *filter == self.group_filter)
+            .unwrap_or(0);
+        self.modal = Some(Modal::GroupPicker { focus });
+    }
+
+    fn apply_group_filter(&mut self, filter: GroupFilter) {
+        match &filter {
+            GroupFilter::Group(g) => {
+                self.collapsed_groups.remove(&Some(g.clone()));
+            }
+            GroupFilter::Default => {
+                self.collapsed_groups.remove(&None);
+            }
+            GroupFilter::All => {}
+        }
+        self.group_filter = filter;
         self.rebuild_rows(None);
+        self.fix_selected_visible();
+    }
+
+    fn toggle_group_collapse(&mut self, key: Option<String>) {
+        if !self.collapsed_groups.remove(&key) {
+            self.collapsed_groups.insert(key);
+        }
+        self.fix_selected_visible();
+    }
+
+    fn toggle_selected_group_collapse(&mut self) {
+        if let Some(row) = self.selected_row_cloned() {
+            self.toggle_group_collapse(row.group);
+        }
+    }
+
+    fn new_form(&self, group: Option<String>) -> FormState {
+        let mut form = FormState::new_blank(group, self.keyring.available);
+        form.known_groups = self.groups.clone();
+        form
+    }
+
+    fn edit_form(&self, host: &HostRecord) -> FormState {
+        let mut form = FormState::from_host(host, self.keyring.available);
+        form.known_groups = self.groups.clone();
+        form
     }
 
     fn cycle_source(&mut self) {
@@ -1148,10 +1312,7 @@ impl App {
         }
         match service::get_host(&self.paths, &row.id) {
             Ok(Some(host)) => {
-                self.modal = Some(Modal::Form(FormState::from_host(
-                    &host,
-                    self.keyring.available,
-                )));
+                self.modal = Some(Modal::Form(self.edit_form(&host)));
             }
             Ok(None) => self.toast(
                 ToastLevel::Error,
@@ -1339,8 +1500,30 @@ impl App {
 /* Form / settings submit                                              */
 /* ------------------------------------------------------------------ */
 
+/// Masked display for a saved-or-typed credential field.
+///
+/// Typed input is masked by its character count; an untouched field with a
+/// saved credential shows a fixed six-star placeholder so its length never
+/// leaks. Returns `(display, is_placeholder)`.
+fn secret_display_value(typed: &str, saved: bool) -> (String, bool) {
+    if !typed.is_empty() {
+        ("*".repeat(typed.chars().count()), false)
+    } else if saved {
+        ("******".to_string(), true)
+    } else {
+        (String::new(), false)
+    }
+}
+
 fn parse_extra_options(raw: &str) -> Vec<String> {
     raw.split(|c| c == ';' || c == '\n')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn parse_tags(raw: &str) -> Vec<String> {
+    raw.split(|c| matches!(c, ';' | '；' | '\n'))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
@@ -1389,6 +1572,7 @@ fn form_to_record(app: &App, form: &FormState) -> Result<HostRecord, String> {
         proxy_jump: Some(form.proxy_jump.trim().to_string()).filter(|s| !s.is_empty()),
         extra_options: parse_extra_options(&form.extra_options),
         group: Some(form.group.trim().to_string()).filter(|s| !s.is_empty()),
+        tags: parse_tags(&form.tags),
         notes: form.notes.trim().to_string(),
         credentials: existing
             .as_ref()
@@ -1783,6 +1967,7 @@ fn input_spans(
     focused: bool,
     cursor_visible: bool,
     icons: &IconSet,
+    placeholder: bool,
 ) -> Vec<Span<'static>> {
     // Reserve the cursor cell whenever the field is focused so the closing
     // bracket stays put while the cursor blinks.
@@ -1792,7 +1977,9 @@ fn input_spans(
     let mut spans = vec![Span::styled("[ ", theme::border())];
     spans.push(Span::styled(
         shown,
-        if focused {
+        if placeholder {
+            theme::muted()
+        } else if focused {
             theme::form_focus()
         } else {
             theme::text()
@@ -2008,6 +2195,8 @@ fn row_actions(row: &RowItem) -> Vec<RowAction> {
     }
 }
 
+const ROW_TAG_MAX_WIDTH: usize = 14;
+
 fn row_line(
     row: &RowItem,
     selected: bool,
@@ -2076,11 +2265,31 @@ fn row_line(
     } else {
         theme::text()
     };
-    if left_width > used {
-        let alias = truncate_width(&row.alias, left_width.saturating_sub(used));
-        let alias_w = UnicodeWidthStr::width(alias.as_str());
-        spans.push(Span::styled(alias, alias_style));
-        used += alias_w;
+    let alias_avail = left_width.saturating_sub(used);
+    if alias_avail > 0 {
+        let alias_full_w = UnicodeWidthStr::width(row.alias.as_str());
+        if alias_full_w <= alias_avail {
+            spans.push(Span::styled(row.alias.clone(), alias_style));
+            used += alias_full_w;
+            for tag in &row.tags {
+                let inner = truncate_width(tag, ROW_TAG_MAX_WIDTH);
+                let label_w = UnicodeWidthStr::width(inner.as_str()) + 2;
+                let remaining = left_width.saturating_sub(used);
+                if remaining < 1 + label_w {
+                    break;
+                }
+                spans.push(Span::styled(" ", theme::muted()));
+                spans.push(Span::styled("[", theme::muted()));
+                spans.push(Span::styled(inner, theme::secondary()));
+                spans.push(Span::styled("]", theme::muted()));
+                used += 1 + label_w;
+            }
+        } else {
+            let alias = truncate_width(&row.alias, alias_avail);
+            let alias_w = UnicodeWidthStr::width(alias.as_str());
+            spans.push(Span::styled(alias, alias_style));
+            used += alias_w;
+        }
     }
     if left_width > used {
         spans.push(Span::raw(" ".repeat(left_width - used)));
@@ -2137,6 +2346,14 @@ fn detail_lines(app: &App, row: &RowItem, width: usize) -> Vec<Line<'static>> {
         row.group
             .clone()
             .unwrap_or_else(|| t!("panel.detail.ungrouped").to_string()),
+    ));
+    fields.push((
+        t!("panel.detail.tags").to_string(),
+        if row.tags.is_empty() {
+            "—".to_string()
+        } else {
+            row.tags.join(";")
+        },
     ));
     if row.managed {
         if let Some(h) = app.hosts_map.get(&row.id) {
@@ -2473,7 +2690,8 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         None
     };
-    let show_filters = app.group_filter.is_some() || app.source_filter != SourceFilter::All;
+    let show_filters =
+        app.group_filter != GroupFilter::All || app.source_filter != SourceFilter::All;
     let top_h = if show_filters {
         2u16.min(inner.height)
     } else {
@@ -2555,8 +2773,17 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         let y = inner.y + 1;
         let mut x = inner.x;
         let mut has_filter = false;
-        if let Some(g) = &app.group_filter {
-            let label = format!("{}: {}", t!("panel.detail.group"), truncate_width(g, 16));
+        if app.group_filter != GroupFilter::All {
+            let group_label = match &app.group_filter {
+                GroupFilter::Group(g) => g.clone(),
+                GroupFilter::Default => t!("panel.group.default").to_string(),
+                GroupFilter::All => String::new(),
+            };
+            let label = format!(
+                "{}: {}",
+                t!("panel.detail.group"),
+                truncate_width(&group_label, 16)
+            );
             x = draw_compact_text(
                 f,
                 app,
@@ -2565,11 +2792,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
                 right_x,
                 &label,
                 theme::active_filter(),
-                if app.groups.is_empty() {
-                    None
-                } else {
-                    Some(HitAction::Button(Btn::GroupCycle))
-                },
+                Some(HitAction::Button(Btn::GroupCycle)),
             );
             has_filter = true;
         }
@@ -2646,13 +2869,52 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     draw_bottom_bar(f, app, Rect::new(inner.x, bottom_bar_y, inner.width, 1));
 }
 
+enum ListEntry {
+    Header {
+        key: Option<String>,
+        label: String,
+        count: usize,
+        collapsed: bool,
+    },
+    Row(usize),
+}
+
+fn build_list_entries(app: &App) -> Vec<ListEntry> {
+    let show_headers = app.show_group_headers();
+    let mut counts: BTreeMap<Option<String>, usize> = BTreeMap::new();
+    for row in &app.rows {
+        *counts.entry(row.group.clone()).or_default() += 1;
+    }
+    let mut entries = Vec::new();
+    let mut last_group: Option<Option<String>> = None;
+    for (idx, row) in app.rows.iter().enumerate() {
+        let is_new_group = last_group.as_ref() != Some(&row.group);
+        if show_headers && is_new_group {
+            entries.push(ListEntry::Header {
+                key: row.group.clone(),
+                label: row
+                    .group
+                    .clone()
+                    .unwrap_or_else(|| t!("panel.group.default").to_string()),
+                count: *counts.get(&row.group).unwrap_or(&0),
+                collapsed: app.collapsed_groups.contains(&row.group),
+            });
+            last_group = Some(row.group.clone());
+        }
+        if !(show_headers && app.collapsed_groups.contains(&row.group)) {
+            entries.push(ListEntry::Row(idx));
+        }
+    }
+    entries
+}
+
 fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16) {
     if area.height == 0 || area.width == 0 {
         return;
     }
     if app.rows.is_empty() {
         let msg = if app.search.is_empty()
-            && app.group_filter.is_none()
+            && app.group_filter == GroupFilter::All
             && app.source_filter == SourceFilter::All
         {
             t!("panel.list.empty").to_string()
@@ -2665,42 +2927,77 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16) {
         f.render_widget(p, area);
         return;
     }
+    let entries = build_list_entries(app);
     let height = area.height as usize;
-    if app.selected < app.list_scroll {
-        app.list_scroll = app.selected;
+    let selected_line = entries
+        .iter()
+        .position(|entry| matches!(entry, ListEntry::Row(idx) if *idx == app.selected));
+    if let Some(sel) = selected_line {
+        if sel < app.list_scroll {
+            app.list_scroll = sel;
+        }
+        if sel >= app.list_scroll + height {
+            app.list_scroll = sel + 1 - height;
+        }
     }
-    if app.selected >= app.list_scroll + height {
-        app.list_scroll = app.selected + 1 - height;
-    }
-    if app.list_scroll + height > app.rows.len() {
-        app.list_scroll = app.rows.len().saturating_sub(height);
+    if app.list_scroll + height > entries.len() {
+        app.list_scroll = entries.len().saturating_sub(height);
     }
     let width = area.width as usize;
     let icons = app.icons();
     for i in 0..height {
-        let idx = app.list_scroll + i;
-        if idx >= app.rows.len() {
+        let line_idx = app.list_scroll + i;
+        let Some(entry) = entries.get(line_idx) else {
             break;
-        }
-        let row = app.rows[idx].clone();
-        let selected = idx == app.selected;
+        };
         let rect = Rect::new(area.x, area.y + i as u16, area.width, 1);
-        let hovered = app.mouse_pos.is_some_and(|(c, r)| {
-            c >= rect.x && c < rect.x + rect.width && r >= rect.y && r < rect.y + rect.height
-        });
-        let (line, action_hits) = row_line(&row, selected, hovered, width, panel_width, icons);
-        f.render_widget(Paragraph::new(Text::from(vec![line])), rect);
-        for (offset, len, action) in action_hits {
-            let ax = rect.x.saturating_add(offset as u16);
-            let aw = (len as u16).min(rect.x.saturating_add(rect.width).saturating_sub(ax));
-            if aw > 0 {
-                app.hits.push((
-                    Rect::new(ax, rect.y, aw, 1),
-                    HitAction::RowAction(idx, action),
-                ));
+        match entry {
+            ListEntry::Header {
+                key,
+                label,
+                count,
+                collapsed,
+            } => {
+                let arrow = if *collapsed {
+                    icons.get(Icon::CollapsedRight)
+                } else {
+                    icons.get(Icon::Expand)
+                };
+                let label_text = truncate_width(label, width.saturating_sub(5));
+                let line = Line::from(vec![
+                    Span::styled(format!("{arrow} "), theme::accent()),
+                    Span::styled(label_text, theme::secondary()),
+                    Span::styled(format!(" ({count})"), theme::muted()),
+                ]);
+                f.render_widget(Paragraph::new(Text::from(vec![line])), rect);
+                app.hits.push((rect, HitAction::GroupToggle(key.clone())));
+            }
+            ListEntry::Row(idx) => {
+                let idx = *idx;
+                let row = app.rows[idx].clone();
+                let selected = idx == app.selected;
+                let hovered = app.mouse_pos.is_some_and(|(c, r)| {
+                    c >= rect.x
+                        && c < rect.x + rect.width
+                        && r >= rect.y
+                        && r < rect.y + rect.height
+                });
+                let (line, action_hits) =
+                    row_line(&row, selected, hovered, width, panel_width, icons);
+                f.render_widget(Paragraph::new(Text::from(vec![line])), rect);
+                for (offset, len, action) in action_hits {
+                    let ax = rect.x.saturating_add(offset as u16);
+                    let aw = (len as u16).min(rect.x.saturating_add(rect.width).saturating_sub(ax));
+                    if aw > 0 {
+                        app.hits.push((
+                            Rect::new(ax, rect.y, aw, 1),
+                            HitAction::RowAction(idx, action),
+                        ));
+                    }
+                }
+                app.hits.push((rect, HitAction::Row(idx)));
             }
         }
-        app.hits.push((rect, HitAction::Row(idx)));
     }
 }
 
@@ -2858,11 +3155,37 @@ fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
     }
 }
 
-fn form_select_options(_form: &FormState, _field: usize) -> Option<(Vec<(String, String)>, usize)> {
-    None
+fn form_select_options(form: &FormState, field: usize) -> Option<(Vec<(String, String)>, usize)> {
+    if field != F_GROUP {
+        return None;
+    }
+    let mut options = vec![(String::new(), t!("panel.group.default").to_string())];
+    let mut names = form.known_groups.clone();
+    let current_group = form.group.trim().to_string();
+    if !current_group.is_empty() {
+        names.push(current_group.clone());
+    }
+    names.sort_by_key(|a| a.to_lowercase());
+    names.dedup();
+    for name in names {
+        options.push((name.clone(), name));
+    }
+    options.push((
+        GROUP_NEW_VALUE.to_string(),
+        t!("panel.group.new_option").to_string(),
+    ));
+    let current = options
+        .iter()
+        .position(|(value, _)| value == &current_group)
+        .unwrap_or(0);
+    Some((options, current))
 }
 
-fn form_apply_select(_form: &mut FormState, _field: usize, _value: &str) {}
+fn form_apply_select(form: &mut FormState, field: usize, value: &str) {
+    if field == F_GROUP && value != GROUP_NEW_VALUE {
+        form.group = value.to_string();
+    }
+}
 
 fn open_settings_select(state: &SettingsState, field: usize) -> Option<SelectState> {
     let (options, current) = settings_select_options(state, field)?;
@@ -3040,7 +3363,144 @@ fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
             draw_host_key_confirm(f, app, full_area, &prompt, focus)
         }
         Modal::Settings(state) => draw_settings_modal(f, app, full_area, &state),
+        Modal::GroupPicker { focus } => draw_group_picker(f, app, full_area, focus),
+        Modal::GroupInput {
+            rename_from,
+            value,
+            error,
+            ..
+        } => draw_group_input(
+            f,
+            app,
+            full_area,
+            rename_from.as_deref(),
+            &value,
+            error.as_deref(),
+        ),
+        Modal::GroupDeleteConfirm {
+            group,
+            count,
+            focus,
+        } => draw_confirm_modal(
+            f,
+            app,
+            full_area,
+            &t!("panel.group.delete_title"),
+            &t!("panel.group.delete_confirm", group = group, count = count),
+            &[
+                (t!("panel.modal.delete_cancel").as_ref(), Btn::DeleteCancel),
+                (
+                    t!("panel.modal.delete_confirm").as_ref(),
+                    Btn::DeleteConfirm,
+                ),
+            ],
+            focus,
+        ),
     }
+}
+
+fn draw_group_picker(f: &mut Frame, app: &mut App, full_area: Rect, focus: usize) {
+    let area = centered_rect(62, 50, full_area);
+    f.render_widget(Clear, area);
+    let (block, inner) = modal_block(&t!("panel.group.title"), area);
+    f.render_widget(block, area);
+    if inner.height < 4 || inner.width < 20 {
+        return;
+    }
+    let items = app.group_picker_items();
+    let hint = t!("panel.group.actions_hint").to_string();
+    let list_h = inner.height.saturating_sub(2);
+    let icons = app.icons();
+    for (i, (_, label, count)) in items.iter().enumerate() {
+        if i as u16 >= list_h {
+            break;
+        }
+        let selected = i == focus;
+        let marker = if selected {
+            icons.get(Icon::Selected)
+        } else {
+            " "
+        };
+        let text = format!("{marker} {label} ({count})");
+        let rect = Rect::new(inner.x, inner.y + i as u16, inner.width, 1);
+        f.render_widget(
+            Paragraph::new(truncate_width(&text, inner.width as usize)).style(if selected {
+                theme::selected()
+            } else {
+                theme::text()
+            }),
+            rect,
+        );
+        app.hits.push((rect, HitAction::GroupPickerItem(i)));
+    }
+    if inner.height >= 1 {
+        let hint_rect = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
+        f.render_widget(
+            Paragraph::new(truncate_width(&hint, inner.width as usize)).style(theme::muted()),
+            hint_rect,
+        );
+    }
+}
+
+fn draw_group_input(
+    f: &mut Frame,
+    app: &mut App,
+    full_area: Rect,
+    rename_from: Option<&str>,
+    value: &str,
+    error: Option<&str>,
+) {
+    let area = centered_rect(60, 34, full_area);
+    f.render_widget(Clear, area);
+    let title = if rename_from.is_some() {
+        t!("panel.group.rename_title").to_string()
+    } else {
+        t!("panel.group.new_title").to_string()
+    };
+    let (block, inner) = modal_block(&title, area);
+    f.render_widget(block, area);
+    if inner.height < 5 || inner.width < 20 {
+        return;
+    }
+    let box_spans = input_spans(
+        value,
+        inner.width as usize,
+        true,
+        app.search_cursor_visible,
+        app.icons(),
+        false,
+    );
+    f.render_widget(
+        Paragraph::new(Line::from(box_spans)),
+        Rect::new(inner.x, inner.y, inner.width, 1),
+    );
+    if inner.height >= 2 {
+        let (msg, style) = if let Some(err) = error {
+            (err.to_string(), theme::error())
+        } else {
+            (t!("panel.group.input_hint").to_string(), theme::muted())
+        };
+        f.render_widget(
+            Paragraph::new(truncate_width(&msg, inner.width as usize)).style(style),
+            Rect::new(inner.x, inner.y + 1, inner.width, 1),
+        );
+    }
+    let y = inner.y + inner.height - 1;
+    let buttons = [
+        (
+            Btn::FormCancel,
+            t!("panel.modal.form_cancel").to_string(),
+            false,
+            false,
+        ),
+        (
+            Btn::FormSave,
+            t!("panel.modal.form_save").to_string(),
+            true,
+            false,
+        ),
+    ];
+    draw_button_flow(f, app, inner, y, inner.y + inner.height, &buttons);
 }
 
 fn draw_confirm_modal(
@@ -3452,10 +3912,12 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let value_w = (inner.width as usize).saturating_sub(3 + label_w).max(4);
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut visible_rows: Vec<(usize, u16)> = Vec::new();
+    let mut group_anchor: Option<Rect> = None;
     for idx in FORM_ORDER {
         let row_no = lines.len() as u16;
         visible_rows.push((idx, row_no));
         let focused = form.focus == idx;
+        let select_open = app.select.as_ref().is_some_and(|s| s.field == idx);
         let required = matches!(idx, F_HOSTNAME | F_USER | F_PORT);
         let mut spans: Vec<Span<'static>> = Vec::new();
         spans.push(Span::styled(
@@ -3474,19 +3936,27 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
                 theme::secondary()
             },
         ));
-        let content = match idx {
-            F_PASSWORD => "*".repeat(form.password.chars().count()),
-            F_PASSPHRASE => "*".repeat(form.passphrase.chars().count()),
-            F_EXTRA => form.extra_options.clone(),
-            _ => form.text(idx).to_string(),
+        let (content, placeholder) = match idx {
+            F_PASSWORD => {
+                secret_display_value(&form.password, form.credentials_initial.password_saved)
+            }
+            F_PASSPHRASE => {
+                secret_display_value(&form.passphrase, form.credentials_initial.passphrase_saved)
+            }
+            F_EXTRA => (form.extra_options.clone(), false),
+            _ => (form.text(idx).to_string(), false),
         };
-        // Extra ssh options shows a trailing usage hint on wide dialogs.
-        let show_hint = idx == F_EXTRA && inner.width >= HEADER_LABEL_MIN_WIDTH;
-        let hint = if show_hint {
-            Some(t!("panel.form.extra_options_hint").to_string())
+        // Tags and extra ssh options show trailing usage hints on wide dialogs.
+        let hint = if inner.width >= HEADER_LABEL_MIN_WIDTH {
+            match idx {
+                F_TAGS => Some(t!("panel.form.tags_hint").to_string()),
+                F_EXTRA => Some(t!("panel.form.extra_options_hint").to_string()),
+                _ => None,
+            }
         } else {
             None
         };
+        let show_hint = hint.is_some();
         let hint_w = hint
             .as_ref()
             .map(|h| UnicodeWidthStr::width(h.as_str()) + 2)
@@ -3496,13 +3966,39 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         } else {
             value_w
         };
-        let box_spans = input_spans(
-            &content,
-            box_w,
-            focused,
-            app.search_cursor_visible,
-            app.icons(),
-        );
+        let box_spans = if idx == F_GROUP {
+            let label = if form.group.trim().is_empty() {
+                t!("panel.group.default").to_string()
+            } else {
+                form.group.trim().to_string()
+            };
+            let text = format!("[ {} {} ]", label, app.icons().get(Icon::Expand));
+            let shown = truncate_width(&text, box_w);
+            let shown_w = UnicodeWidthStr::width(shown.as_str());
+            group_anchor = Some(Rect::new(
+                inner.x + 3 + label_w as u16,
+                inner.y + row_no,
+                shown_w as u16,
+                1,
+            ));
+            vec![Span::styled(
+                shown,
+                if focused || select_open {
+                    theme::form_focus()
+                } else {
+                    theme::text()
+                },
+            )]
+        } else {
+            input_spans(
+                &content,
+                box_w,
+                focused,
+                app.search_cursor_visible,
+                app.icons(),
+                placeholder,
+            )
+        };
         let used = spans_width(&spans) + spans_width(&box_spans);
         spans.extend(box_spans);
         if let Some(hint) = hint {
@@ -3618,6 +4114,13 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &all);
     }
 
+    if let Some(sel) = app.select.clone() {
+        if sel.field == F_GROUP {
+            if let Some(anchor) = group_anchor {
+                draw_select_dropdown(f, app, inner, anchor, &sel);
+            }
+        }
+    }
     // Clickable field rows
     for (idx, row_no) in visible_rows {
         if row_no >= fields_h {
@@ -3723,6 +4226,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
                 focused,
                 app.search_cursor_visible,
                 app.icons(),
+                false,
             );
             let used = spans_width(&box_spans);
             spans.extend(box_spans);
@@ -3952,6 +4456,14 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
             KeyCode::Enter => {
                 if let Some(sel) = app.select.take() {
                     if let Some((value, _)) = sel.options.get(sel.cursor) {
+                        if sel.field == F_GROUP && value == GROUP_NEW_VALUE {
+                            return Some(Modal::GroupInput {
+                                form: Some(form),
+                                rename_from: None,
+                                value: String::new(),
+                                error: None,
+                            });
+                        }
                         form_apply_select(&mut form, sel.field, value);
                         form.focus = sel.field;
                     }
@@ -3998,6 +4510,10 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
                 }
                 return None;
             }
+            F_GROUP => {
+                app.select = open_form_select(&form, F_GROUP);
+                return Some(Modal::Form(form));
+            }
             _ => {
                 cycle_form_focus(&mut form, 1);
                 return Some(Modal::Form(form));
@@ -4036,6 +4552,9 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
         }
         (KeyCode::Char(c), _) => {
             let focus = form.focus;
+            if focus == F_GROUP {
+                return Some(Modal::Form(form));
+            }
             if focus == F_PORT && !c.is_ascii_digit() {
                 return Some(Modal::Form(form));
             }
@@ -4049,6 +4568,9 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
             return Some(Modal::Form(form));
         }
         (KeyCode::Backspace, _) => {
+            if form.focus == F_GROUP {
+                return Some(Modal::Form(form));
+            }
             if let Some(t) = form.text_mut(form.focus) {
                 t.pop();
             }
@@ -4267,6 +4789,85 @@ fn confirm_host_keys(
     }
 }
 
+fn submit_group_input(
+    app: &mut App,
+    form: Option<FormState>,
+    rename_from: Option<String>,
+    value: String,
+) -> Option<Modal> {
+    let name = value.trim().to_string();
+    if name.is_empty() {
+        return Some(Modal::GroupInput {
+            form,
+            rename_from,
+            value,
+            error: Some(t!("panel.group.name_empty").to_string()),
+        });
+    }
+    if let Err(e) = crate::validation::validate_group_name(&name) {
+        return Some(Modal::GroupInput {
+            form,
+            rename_from,
+            value,
+            error: Some(e),
+        });
+    }
+    if let Some(old) = rename_from {
+        return match service::rename_group(&app.paths, &old, &name) {
+            Ok(_) => {
+                if matches!(&app.group_filter, GroupFilter::Group(g) if g == &old) {
+                    app.group_filter = GroupFilter::Group(name.clone());
+                }
+                if app.collapsed_groups.remove(&Some(old.clone())) {
+                    app.collapsed_groups.insert(Some(name.clone()));
+                }
+                app.refresh_data(None);
+                app.toast(
+                    ToastLevel::Ok,
+                    t!("panel.group.renamed", old = old, new = name).to_string(),
+                );
+                None
+            }
+            Err(e) => Some(Modal::GroupInput {
+                form: None,
+                rename_from: Some(old),
+                value,
+                error: Some(t!("panel.group.rename_failed", error = e).to_string()),
+            }),
+        };
+    }
+    if let Some(mut form) = form {
+        form.group = name.clone();
+        if !form.known_groups.iter().any(|g| g == &name) {
+            form.known_groups.push(name);
+            form.known_groups.sort_by_key(|a| a.to_lowercase());
+        }
+        form.focus = F_GROUP;
+        return Some(Modal::Form(form));
+    }
+    None
+}
+
+fn execute_group_delete(app: &mut App, group: &str) {
+    match service::delete_group(&app.paths, group) {
+        Ok(_) => {
+            if matches!(&app.group_filter, GroupFilter::Group(g) if g == group) {
+                app.group_filter = GroupFilter::All;
+            }
+            app.collapsed_groups.remove(&Some(group.to_string()));
+            app.refresh_data(None);
+            app.toast(
+                ToastLevel::Ok,
+                t!("panel.group.deleted", group = group).to_string(),
+            );
+        }
+        Err(e) => app.toast(
+            ToastLevel::Error,
+            t!("panel.group.delete_failed", error = e).to_string(),
+        ),
+    }
+}
+
 fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal> {
     match modal {
         Modal::Form(form) => handle_form_key(app, form, key),
@@ -4472,6 +5073,112 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
                 _ => Some(Modal::DirtyConfirm { form, focus }),
             }
         }
+        Modal::GroupPicker { focus } => {
+            let items = app.group_picker_items();
+            let last = items.len().saturating_sub(1);
+            match key.code {
+                KeyCode::Esc => None,
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => Some(Modal::GroupPicker {
+                    focus: focus.saturating_sub(1),
+                }),
+                KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => Some(Modal::GroupPicker {
+                    focus: (focus + 1).min(last),
+                }),
+                KeyCode::Enter => {
+                    if let Some((filter, _, _)) = items.get(focus) {
+                        app.apply_group_filter(filter.clone());
+                    }
+                    None
+                }
+                KeyCode::Char('r') => match items.get(focus) {
+                    Some((GroupFilter::Group(g), _, _)) => Some(Modal::GroupInput {
+                        form: None,
+                        rename_from: Some(g.clone()),
+                        value: g.clone(),
+                        error: None,
+                    }),
+                    _ => Some(Modal::GroupPicker { focus }),
+                },
+                KeyCode::Char('d') => match items.get(focus) {
+                    Some((GroupFilter::Group(g), _, count)) => Some(Modal::GroupDeleteConfirm {
+                        group: g.clone(),
+                        count: *count,
+                        focus: 0,
+                    }),
+                    _ => Some(Modal::GroupPicker { focus }),
+                },
+                _ => Some(Modal::GroupPicker { focus }),
+            }
+        }
+        Modal::GroupInput {
+            form,
+            rename_from,
+            mut value,
+            error,
+        } => match key.code {
+            KeyCode::Esc => form.map(Modal::Form),
+            KeyCode::Enter => submit_group_input(app, form, rename_from, value),
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                Some(Modal::GroupInput {
+                    form,
+                    rename_from,
+                    value: String::new(),
+                    error: error.map(|_| String::new()).filter(|e| !e.is_empty()),
+                })
+            }
+            KeyCode::Backspace => {
+                value.pop();
+                Some(Modal::GroupInput {
+                    form,
+                    rename_from,
+                    value,
+                    error,
+                })
+            }
+            KeyCode::Char(c) if !c.is_control() => {
+                value.push(c);
+                Some(Modal::GroupInput {
+                    form,
+                    rename_from,
+                    value,
+                    error: None,
+                })
+            }
+            _ => Some(Modal::GroupInput {
+                form,
+                rename_from,
+                value,
+                error,
+            }),
+        },
+        Modal::GroupDeleteConfirm {
+            group,
+            count,
+            focus,
+        } => match key.code {
+            KeyCode::Esc => None,
+            KeyCode::Left | KeyCode::Up | KeyCode::BackTab => Some(Modal::GroupDeleteConfirm {
+                group,
+                count,
+                focus: 1 - focus.min(1),
+            }),
+            KeyCode::Right | KeyCode::Down | KeyCode::Tab => Some(Modal::GroupDeleteConfirm {
+                group,
+                count,
+                focus: 1 - focus.min(1),
+            }),
+            KeyCode::Enter => {
+                if focus.min(1) == 1 {
+                    execute_group_delete(app, &group);
+                }
+                None
+            }
+            _ => Some(Modal::GroupDeleteConfirm {
+                group,
+                count,
+                focus,
+            }),
+        },
     }
 }
 
@@ -4512,6 +5219,38 @@ fn delete_confirmed(app: &mut App, host_id: &str, alias: &str) {
 
 fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
     match modal {
+        Modal::GroupInput {
+            form,
+            rename_from,
+            value,
+            error,
+        } => match btn {
+            Btn::FormSave => submit_group_input(app, form, rename_from, value),
+            Btn::FormCancel => form.map(Modal::Form),
+            _ => Some(Modal::GroupInput {
+                form,
+                rename_from,
+                value,
+                error,
+            }),
+        },
+        Modal::GroupDeleteConfirm {
+            group,
+            count,
+            focus,
+        } => match btn {
+            Btn::DeleteConfirm => {
+                execute_group_delete(app, &group);
+                None
+            }
+            Btn::DeleteCancel => None,
+            _ => Some(Modal::GroupDeleteConfirm {
+                group,
+                count,
+                focus,
+            }),
+        },
+        Modal::GroupPicker { focus } => Some(Modal::GroupPicker { focus }),
         Modal::DeleteConfirm { host_id, alias, .. } => match btn {
             Btn::DeleteConfirm => {
                 delete_confirmed(app, &host_id, &alias);
@@ -4700,7 +5439,7 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
             KeyCode::Esc => {
                 app.search_mode = false;
                 app.search.clear();
-                app.group_filter = None;
+                app.group_filter = GroupFilter::All;
                 app.source_filter = SourceFilter::All;
                 app.rebuild_rows(None);
             }
@@ -4728,11 +5467,20 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('j') | KeyCode::Down => app.move_selection(1),
         KeyCode::Char('k') | KeyCode::Up => app.move_selection(-1),
         KeyCode::Home => {
-            app.selected = 0;
+            app.selected = app
+                .rows
+                .iter()
+                .position(|r| !app.row_hidden_by_collapse(r))
+                .unwrap_or(app.rows.len());
+            app.list_scroll = 0;
         }
         KeyCode::End => {
             if !app.rows.is_empty() {
-                app.selected = app.rows.len() - 1;
+                app.selected = app
+                    .rows
+                    .iter()
+                    .rposition(|r| !app.row_hidden_by_collapse(r))
+                    .unwrap_or(app.rows.len());
             }
         }
         KeyCode::PageDown => app.move_selection(10),
@@ -4743,11 +5491,12 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
             app.hits.clear();
         }
         KeyCode::Char('n') => {
-            let group = app.group_filter.clone();
-            app.modal = Some(Modal::Form(FormState::new_blank(
-                group,
-                app.keyring.available,
-            )));
+            let group = match &app.group_filter {
+                GroupFilter::Group(g) => Some(g.clone()),
+                _ => None,
+            };
+            let form = app.new_form(group);
+            app.modal = Some(Modal::Form(form));
         }
         KeyCode::Char('i') => app.scan_external_now(),
         KeyCode::Char('e') => app.open_form_for_selected(),
@@ -4755,7 +5504,8 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('c') => app.copy_selected_external(),
         KeyCode::Char('h') => app.hide_selected_external(),
         KeyCode::Char('H') => app.restore_hidden_external(),
-        KeyCode::Char('g') => app.cycle_group(),
+        KeyCode::Char('g') => app.open_group_picker(),
+        KeyCode::Char('z') => app.toggle_selected_group_collapse(),
         KeyCode::Char('x') => app.cycle_source(),
         KeyCode::Char('s') => {
             open_settings_modal(app);
@@ -4769,10 +5519,12 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
             if !app.search.is_empty() {
                 app.search.clear();
                 app.rebuild_rows(None);
-            } else if app.group_filter.is_some() || app.source_filter != SourceFilter::All {
-                app.group_filter = None;
+            } else if app.group_filter != GroupFilter::All || app.source_filter != SourceFilter::All
+            {
+                app.group_filter = GroupFilter::All;
                 app.source_filter = SourceFilter::All;
                 app.rebuild_rows(None);
+                app.fix_selected_visible();
             } else {
                 app.request_close();
             }
@@ -4784,7 +5536,7 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
 
 fn handle_button(app: &mut App, btn: Btn) {
     match btn {
-        Btn::GroupCycle => app.cycle_group(),
+        Btn::GroupCycle => app.open_group_picker(),
         Btn::SourceCycle => app.cycle_source(),
         Btn::Search => {
             app.search_mode = true;
@@ -4795,11 +5547,12 @@ fn handle_button(app: &mut App, btn: Btn) {
             app.rebuild_rows(None);
         }
         Btn::New => {
-            let group = app.group_filter.clone();
-            app.modal = Some(Modal::Form(FormState::new_blank(
-                group,
-                app.keyring.available,
-            )));
+            let group = match &app.group_filter {
+                GroupFilter::Group(g) => Some(g.clone()),
+                _ => None,
+            };
+            let form = app.new_form(group);
+            app.modal = Some(Modal::Form(form));
         }
         Btn::Layout => app.switch_layout_toggle(),
         Btn::Settings => {
@@ -4836,6 +5589,14 @@ fn apply_select_choice(app: &mut App, modal: Modal, option_idx: usize) -> Option
         }
         (Modal::Form(mut form), Some(sel)) => {
             if let Some((value, _)) = sel.options.get(option_idx) {
+                if sel.field == F_GROUP && value == GROUP_NEW_VALUE {
+                    return Some(Modal::GroupInput {
+                        form: Some(form),
+                        rename_from: None,
+                        value: String::new(),
+                        error: None,
+                    });
+                }
                 form_apply_select(&mut form, sel.field, value);
                 form.focus = sel.field;
             }
@@ -4924,8 +5685,24 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                     HitAction::SelectOption(_) => {
                         app.modal = Some(modal);
                     }
+                    HitAction::GroupPickerItem(i) => match modal {
+                        Modal::GroupPicker { .. } => {
+                            let filter = app
+                                .group_picker_items()
+                                .get(i)
+                                .map(|(filter, _, _)| filter.clone());
+                            if let Some(filter) = filter {
+                                app.apply_group_filter(filter);
+                            }
+                            app.modal = None;
+                        }
+                        other => app.modal = Some(other),
+                    },
                     HitAction::Button(btn) => {
                         app.modal = handle_modal_button(app, modal, btn);
+                    }
+                    HitAction::GroupToggle(_) => {
+                        app.modal = Some(modal);
                     }
                     HitAction::OpenRepo => {
                         open_repo_url();
@@ -4965,7 +5742,11 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                 return;
             }
             match hit {
-                HitAction::SelectField(_) | HitAction::SelectOption(_) | HitAction::OpenRepo => {}
+                HitAction::SelectField(_)
+                | HitAction::SelectOption(_)
+                | HitAction::GroupPickerItem(_)
+                | HitAction::OpenRepo => {}
+                HitAction::GroupToggle(key) => app.toggle_group_collapse(key),
                 HitAction::Button(btn) => handle_button(app, btn),
                 HitAction::RowAction(idx, action) => {
                     if idx < app.rows.len() {
@@ -5236,7 +6017,8 @@ mod tests {
             manual_external_scan: false,
             rows: Vec::new(),
             groups: Vec::new(),
-            group_filter: None,
+            group_filter: GroupFilter::All,
+            collapsed_groups: BTreeSet::new(),
             source_filter: SourceFilter::All,
             search: String::new(),
             search_mode: false,
@@ -5292,6 +6074,7 @@ mod tests {
         let mut prod = HostRecord::new("prod", "10.0.0.1");
         prod.user = Some("deploy".into());
         prod.group = Some("web".into());
+        prod.tags = vec!["db".into(), "prod".into()];
         prod.notes = "production db".into();
         service::create_host(paths, &prod).unwrap();
         let mut stage = HostRecord::new("staging", "10.0.0.2");
@@ -5879,6 +6662,8 @@ mod tests {
         assert!(text.contains("prod"), "{text}");
         assert!(!text.contains("10.0.0.1"), "{text}");
         assert!(!text.contains("web"), "{text}");
+        assert!(text.contains("[db]"), "tags shown: {text}");
+        assert!(text.contains("[prod]"), "tags shown: {text}");
         assert!(!text.contains(test_icons().get(Icon::Host)), "{text}");
         assert!(!text.contains(test_icons().get(Icon::HostActive)), "{text}");
         let (selected_only, _) = row_line(&row, true, false, 80, 100, test_icons());
@@ -6320,6 +7105,445 @@ mod tests {
         assert!(text.contains("[ 0.30▏ ]"), "{text}");
     }
 
+    fn form_row<'a>(text: &'a str, key: &str, fallback_en: &str, fallback_zh: &str) -> &'a str {
+        text.lines()
+            .find(|line| {
+                line.contains(key) || line.contains(fallback_en) || line.contains(fallback_zh)
+            })
+            .unwrap_or_else(|| panic!("row {key} not found in:\n{text}"))
+    }
+
+    #[test]
+    fn saved_secret_shows_placeholder_and_untouched_save_keeps_old() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let hosts = storage::load_hosts(&paths).unwrap();
+        let id = hosts
+            .hosts
+            .values()
+            .find(|h| h.alias == "prod")
+            .unwrap()
+            .id
+            .clone();
+        service::set_host_secret(&paths, &id, &CredentialKind::Password, "old-secret").unwrap();
+        service::set_host_secret(&paths, &id, &CredentialKind::Passphrase, "old-phrase").unwrap();
+        let host = service::get_host(&paths, &id).unwrap().unwrap();
+        assert!(host.credentials.password_saved);
+        assert!(host.credentials.passphrase_saved);
+        let mut app = test_app(paths.clone());
+        app.modal = Some(Modal::Form(FormState::from_host(&host, true)));
+        let text = render_text(&mut app, 110, 34);
+        let pass = form_row(
+            &text,
+            t!("panel.form.password").as_ref(),
+            "Login password",
+            "登录密码",
+        );
+        assert!(
+            pass.contains("[ ****** ]"),
+            "saved password placeholder: {pass}"
+        );
+        let phrase = form_row(&text, "Private key", "Private key", "私钥口令");
+        assert!(
+            phrase.contains("[ ****** ]"),
+            "saved passphrase placeholder: {phrase}"
+        );
+        // Saving without editing the password must keep the existing keyring entry.
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = BTN_SAVE;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none(), "save completed");
+        assert_eq!(
+            current()
+                .credentials()
+                .get(&id, &CredentialKind::Password)
+                .unwrap()
+                .as_deref(),
+            Some("old-secret")
+        );
+        assert!(
+            service::get_host(&paths, &id)
+                .unwrap()
+                .unwrap()
+                .credentials
+                .password_saved
+        );
+        assert_eq!(
+            current()
+                .credentials()
+                .get(&id, &CredentialKind::Passphrase)
+                .unwrap()
+                .as_deref(),
+            Some("old-phrase")
+        );
+    }
+
+    #[test]
+    fn edited_secret_replaces_saved_value_and_clearing_restores_placeholder() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let hosts = storage::load_hosts(&paths).unwrap();
+        let id = hosts
+            .hosts
+            .values()
+            .find(|h| h.alias == "prod")
+            .unwrap()
+            .id
+            .clone();
+        service::set_host_secret(&paths, &id, &CredentialKind::Password, "old-secret").unwrap();
+        let host = service::get_host(&paths, &id).unwrap().unwrap();
+        let mut app = test_app(paths.clone());
+        app.modal = Some(Modal::Form(FormState::from_host(&host, true)));
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = F_PASSWORD;
+        }
+        for c in "newpass".chars() {
+            press_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
+        }
+        let text = render_text(&mut app, 110, 34);
+        let pass = form_row(
+            &text,
+            t!("panel.form.password").as_ref(),
+            "Login password",
+            "登录密码",
+        );
+        assert!(
+            pass.contains("[ *******▏ ]"),
+            "typed password stars: {pass}"
+        );
+        // Clear the typed input back to empty: placeholder returns and save keeps old.
+        for _ in 0..7 {
+            press_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+            );
+        }
+        let text = render_text(&mut app, 110, 34);
+        let pass = form_row(
+            &text,
+            t!("panel.form.password").as_ref(),
+            "Login password",
+            "登录密码",
+        );
+        assert!(pass.contains("[ ******▏ ]"), "placeholder restored: {pass}");
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = BTN_SAVE;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        assert_eq!(
+            current()
+                .credentials()
+                .get(&id, &CredentialKind::Password)
+                .unwrap()
+                .as_deref(),
+            Some("old-secret")
+        );
+        // Type a new password and save: keyring is replaced, placeholder returns on reopen.
+        let host = service::get_host(&paths, &id).unwrap().unwrap();
+        app.modal = Some(Modal::Form(FormState::from_host(&host, true)));
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = F_PASSWORD;
+        }
+        for c in "newpass".chars() {
+            press_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
+        }
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = BTN_SAVE;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        assert_eq!(
+            current()
+                .credentials()
+                .get(&id, &CredentialKind::Password)
+                .unwrap()
+                .as_deref(),
+            Some("newpass")
+        );
+        let host = service::get_host(&paths, &id).unwrap().unwrap();
+        app.modal = Some(Modal::Form(FormState::from_host(&host, true)));
+        let text = render_text(&mut app, 110, 34);
+        let pass = form_row(
+            &text,
+            t!("panel.form.password").as_ref(),
+            "Login password",
+            "登录密码",
+        );
+        assert!(
+            pass.contains("[ ****** ]"),
+            "placeholder after reopen: {pass}"
+        );
+    }
+
+    #[test]
+    fn tags_parse_normalize_filter_and_narrow_row() {
+        assert_eq!(
+            parse_tags(" prod ; db ； db\n新标签; my tag "),
+            vec!["prod", "db", "db", "新标签", "my tag"]
+        );
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths.clone());
+        let prod = app
+            .rows
+            .iter()
+            .find(|r| r.alias == "prod")
+            .cloned()
+            .unwrap();
+        assert_eq!(prod.tags, vec!["db", "prod"]);
+        let (line, _) = row_line(&prod, false, false, 80, 100, test_icons());
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.contains("prod [db] [prod]"), "{text}");
+        let (narrow, _) = row_line(&prod, false, false, 8, 100, test_icons());
+        let narrow_text: String = narrow.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            !narrow_text.contains('['),
+            "tags omitted when narrow: {narrow_text}"
+        );
+        // Search matches tags.
+        app.search = "db".into();
+        app.rebuild_rows(None);
+        assert_eq!(app.rows.len(), 1);
+        assert_eq!(app.rows[0].alias, "prod");
+        // Editing form joins tags with semicolons and saving normalizes sort/dedup.
+        let host = service::get_host(&paths, &prod.id).unwrap().unwrap();
+        let mut form = FormState::from_host(&host, true);
+        assert_eq!(form.tags, "db;prod");
+        form.tags = " prod; db; prod; 新标签 ".into();
+        let record = form_to_record(&app, &form).expect("record");
+        let saved = service::update_host(&paths, &record).expect("saved");
+        assert_eq!(saved.tags, vec!["db", "prod", "新标签"]);
+        // Spaces inside a tag are allowed; control characters are still rejected.
+        let mut spaced = HostRecord::new("spaced", "10.0.0.9");
+        spaced.tags = vec!["my tag".into()];
+        assert!(validation::validate_host(&spaced).is_ok());
+        let mut bad = HostRecord::new("bad", "10.0.0.9");
+        bad.tags = vec!["bad\ttag".into()];
+        assert!(validation::validate_host(&bad).is_err());
+    }
+
+    #[test]
+    fn group_sections_default_group_and_collapse() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut boxhost = HostRecord::new("box", "10.0.0.9");
+        boxhost.user = Some("root".into());
+        service::create_host(&paths, &boxhost).unwrap();
+        let mut app = test_app(paths);
+        let default_label = t!("panel.group.default").to_string();
+        let text = render_text(&mut app, 100, 34);
+        assert!(text.contains("edge (1)"), "{text}");
+        assert!(text.contains("web (1)"), "{text}");
+        assert!(text.contains(&format!("{default_label} (1)")), "{text}");
+        assert_eq!(app.rows[app.selected].alias, "staging");
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE),
+        );
+        let text = render_text(&mut app, 100, 34);
+        assert!(
+            text.contains(&format!(
+                "{} edge (1)",
+                test_icons().get(Icon::CollapsedRight)
+            )),
+            "{text}"
+        );
+        assert!(!text.contains("staging"), "collapsed row hidden: {text}");
+        assert_eq!(app.rows[app.selected].alias, "prod");
+        let (x, y) = app
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                HitAction::GroupToggle(Some(g)) if g == "edge" => Some((rect.x + 1, rect.y)),
+                _ => None,
+            })
+            .expect("edge header hit");
+        handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x, y);
+        let text = render_text(&mut app, 100, 34);
+        assert!(text.contains("staging"), "expanded: {text}");
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        );
+        match &app.modal {
+            Some(Modal::GroupPicker { focus }) => assert_eq!(*focus, 0),
+            _ => panic!("group picker missing"),
+        }
+        for _ in 0..3 {
+            press_key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.group_filter, GroupFilter::Default);
+        assert_eq!(app.rows.len(), 1);
+        assert_eq!(app.rows[0].alias, "box");
+        let text = render_text(&mut app, 100, 34);
+        assert!(text.contains(&format!("{default_label} (1)")), "{text}");
+    }
+
+    #[test]
+    fn group_picker_renames_and_deletes_groups() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths.clone());
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        );
+        press_key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.group_filter, GroupFilter::Group("edge".into()));
+        assert_eq!(app.rows.len(), 1);
+        assert_eq!(app.rows[0].alias, "staging");
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        );
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
+        );
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::GroupInput { rename_from: Some(old), value, .. })
+                if old == "edge" && value == "edge"
+        ));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        );
+        for c in "ops".chars() {
+            press_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none(), "rename modal should close");
+        assert_eq!(app.group_filter, GroupFilter::Group("ops".into()));
+        let hosts = storage::load_hosts(&paths).unwrap();
+        let staging = hosts.hosts.values().find(|h| h.alias == "staging").unwrap();
+        assert_eq!(staging.group.as_deref(), Some("ops"));
+        assert!(app.groups.contains(&"ops".to_string()));
+        assert!(!app.groups.contains(&"edge".to_string()));
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
+        );
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
+        );
+        assert!(matches!(app.modal, Some(Modal::GroupDeleteConfirm { .. })));
+        press_key(&mut app, KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        assert_eq!(app.group_filter, GroupFilter::All);
+        let hosts = storage::load_hosts(&paths).unwrap();
+        let staging = hosts.hosts.values().find(|h| h.alias == "staging").unwrap();
+        assert_eq!(staging.group, None);
+        assert!(!app.groups.contains(&"ops".to_string()));
+    }
+
+    #[test]
+    fn group_form_single_select_and_create_new_group() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths.clone());
+        let host = app
+            .hosts_map
+            .values()
+            .find(|h| h.alias == "prod")
+            .cloned()
+            .unwrap();
+        let mut form = app.edit_form(&host);
+        assert_eq!(form.group, "web");
+        let (opts, cur) = form_select_options(&form, F_GROUP).unwrap();
+        assert_eq!(opts[0].0, "");
+        assert_eq!(opts[0].1, t!("panel.group.default").to_string());
+        assert!(opts.iter().any(|(v, _)| v == "edge"));
+        assert!(opts.iter().any(|(v, _)| v == GROUP_NEW_VALUE));
+        assert_eq!(cur, opts.iter().position(|(v, _)| v == "web").unwrap());
+        app.modal = Some(Modal::Form(form));
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = F_GROUP;
+        }
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+        );
+        assert!(matches!(&app.modal, Some(Modal::Form(f)) if f.group == "web"));
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.select.is_some());
+        press_key(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::Form(f)) if f.group.is_empty()));
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = F_GROUP;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        for _ in 0..10 {
+            press_key(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::GroupInput { .. })));
+        for c in "ops".chars() {
+            press_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            );
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(&app.modal, Some(Modal::Form(f)) if f.group == "ops"));
+        if let Some(Modal::Form(f)) = &mut app.modal {
+            f.focus = BTN_SAVE;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.modal.is_none());
+        let saved = service::get_host(&paths, &host.id).unwrap().unwrap();
+        assert_eq!(saved.group.as_deref(), Some("ops"));
+        let text = render_text(&mut app, 100, 34);
+        assert!(text.contains("ops (1)"), "{text}");
+    }
+
+    #[test]
+    fn unsaved_secret_fields_stay_empty() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut app = test_app(paths);
+        let host = app
+            .hosts_map
+            .values()
+            .find(|h| h.alias == "prod")
+            .unwrap()
+            .clone();
+        assert!(!host.credentials.password_saved);
+        assert!(!host.credentials.passphrase_saved);
+        app.modal = Some(Modal::Form(FormState::from_host(&host, true)));
+        let text = render_text(&mut app, 110, 34);
+        let pass = form_row(
+            &text,
+            t!("panel.form.password").as_ref(),
+            "Login password",
+            "登录密码",
+        );
+        assert!(!pass.contains("******"), "unsaved password empty: {pass}");
+        assert!(pass.contains("[  ]"), "unsaved password box empty: {pass}");
+        let phrase = form_row(&text, "Private key", "Private key", "私钥口令");
+        assert!(
+            !phrase.contains("******"),
+            "unsaved passphrase empty: {phrase}"
+        );
+    }
+
     #[test]
     fn settings_help_icon_shows_field_help() {
         let (_dir, paths) = temp_paths();
@@ -6402,6 +7626,10 @@ mod tests {
         assert!(
             !t!("panel.form.password").to_string().contains('('),
             "parenthetical notes moved out of labels"
+        );
+        assert!(
+            text.contains(t!("panel.form.tags").as_ref()),
+            "tags field: {text}"
         );
         let mut form = FormState::new_blank(None, true);
         assert_eq!(form.focus, F_ALIAS);
@@ -6530,6 +7758,24 @@ mod tests {
         assert!(matches!(app.modal, Some(Modal::Error { .. })));
         press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(matches!(app.modal, Some(Modal::Form(_))));
+    }
+
+    #[test]
+    fn tags_hint_is_responsive() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        app.modal = Some(Modal::Form(FormState::new_blank(None, true)));
+        let hint = t!("panel.form.tags_hint").to_string();
+        let wide = render_text(&mut app, 100, 30);
+        assert!(
+            wide.contains(&hint),
+            "wide form should show tags hint: {wide}"
+        );
+        let narrow = render_text(&mut app, 60, 30);
+        assert!(
+            !narrow.contains(&hint),
+            "narrow form should hide tags hint: {narrow}"
+        );
     }
 
     #[test]

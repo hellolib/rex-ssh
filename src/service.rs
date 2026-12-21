@@ -6,7 +6,7 @@ use crate::platform::current;
 use crate::settings::ResolvedSettings;
 use crate::ssh_config::{ensure_include, remove_include, write_managed_config};
 use crate::storage::{load_hosts, save_hosts, save_settings_patch, DataLock};
-use crate::validation::{normalize_identity_path, validate_host};
+use crate::validation::{normalize_identity_path, validate_group_name, validate_host};
 use rust_i18n::t;
 
 #[derive(Debug, Clone)]
@@ -23,6 +23,7 @@ pub struct ListedHost {
     pub user: Option<String>,
     pub port: Option<u16>,
     pub group: Option<String>,
+    pub tags: Vec<String>,
     pub notes: String,
     pub source: HostSource,
     pub source_label: String,
@@ -227,6 +228,7 @@ pub fn list_hosts(paths: &Paths) -> Result<HostList, String> {
             user: h.user.clone(),
             port: h.port,
             group: h.group.clone(),
+            tags: h.tags.clone(),
             notes: h.notes.clone(),
             source: HostSource::Managed,
             source_label: "managed".into(),
@@ -246,6 +248,7 @@ pub fn list_hosts(paths: &Paths) -> Result<HostList, String> {
             user: h.user.clone(),
             port: h.port,
             group: None,
+            tags: Vec::new(),
             notes: String::new(),
             source: HostSource::External,
             source_label: h.source_file.clone(),
@@ -324,6 +327,15 @@ pub fn normalize_host_for_save(paths: &Paths, input: &HostRecord) -> HostRecord 
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    let mut tags: Vec<String> = h
+        .tags
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    tags.sort();
+    tags.dedup();
+    h.tags = tags;
     h.extra_options = h
         .extra_options
         .iter()
@@ -469,6 +481,51 @@ pub fn retry_pending_cleanup(paths: &Paths) -> Result<(), String> {
         save_hosts(paths, &hosts)?;
     }
     Ok(())
+}
+
+pub fn rename_group(paths: &Paths, old: &str, new: &str) -> Result<usize, String> {
+    let new = new.trim();
+    validate_group_name(new)?;
+    if old == new {
+        return Ok(0);
+    }
+    paths
+        .ensure_data_dir()
+        .map_err(|e| t!("service.create_data_dir_failed", error = e).to_string())?;
+    let _lock = DataLock::acquire(&paths.lock_file)
+        .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
+    let mut hosts = load_hosts(paths)?;
+    let mut changed = 0usize;
+    for host in hosts.hosts.values_mut() {
+        if host.group.as_deref() == Some(old) {
+            host.group = Some(new.to_string());
+            changed += 1;
+        }
+    }
+    if changed > 0 {
+        save_hosts(paths, &hosts)?;
+    }
+    Ok(changed)
+}
+
+pub fn delete_group(paths: &Paths, group: &str) -> Result<usize, String> {
+    paths
+        .ensure_data_dir()
+        .map_err(|e| t!("service.create_data_dir_failed", error = e).to_string())?;
+    let _lock = DataLock::acquire(&paths.lock_file)
+        .map_err(|e| t!("service.lock_failed", error = e).to_string())?;
+    let mut hosts = load_hosts(paths)?;
+    let mut changed = 0usize;
+    for host in hosts.hosts.values_mut() {
+        if host.group.as_deref() == Some(group) {
+            host.group = None;
+            changed += 1;
+        }
+    }
+    if changed > 0 {
+        save_hosts(paths, &hosts)?;
+    }
+    Ok(changed)
 }
 
 pub fn set_host_secret(

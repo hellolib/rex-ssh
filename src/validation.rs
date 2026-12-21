@@ -198,9 +198,21 @@ pub fn validate_host(host: &HostRecord) -> Result<(), String> {
         return Err(t!("validation.notes_too_long").to_string());
     }
     if let Some(group) = host.group.as_deref() {
-        if group.chars().any(|c| c.is_control()) || group.len() > 128 {
-            return Err(t!("validation.group_invalid").to_string());
+        if !group.is_empty() {
+            validate_group_name(group)?;
         }
+    }
+    for tag in &host.tags {
+        if tag.is_empty() || tag.len() > 64 || tag.chars().any(char::is_control) {
+            return Err(t!("validation.tag_invalid", tag = format!("{tag:?}")).to_string());
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_group_name(group: &str) -> Result<(), String> {
+    if group.trim().is_empty() || group.chars().any(|c| c.is_control()) || group.len() > 128 {
+        return Err(t!("validation.group_invalid").to_string());
     }
     Ok(())
 }
