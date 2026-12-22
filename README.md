@@ -2,7 +2,9 @@
   <img src="assets/logo/rex-ssh-wordmark.png" alt="rex-ssh" width="560">
 </p>
 
-[English](README.md) | [中文](README-zh.md)
+<p align="center">
+  <a href="README.md">English</a> | <a href="README-zh.md">中文</a>
+</p>
 
 SSH connection manager plugin for [Rex](https://superlogical.com/rex/). It adds a
 terminal UI panel for managing SSH hosts, with a generated OpenSSH config fragment,

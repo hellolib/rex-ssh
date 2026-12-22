@@ -2,7 +2,9 @@
   <img src="assets/logo/rex-ssh-wordmark.png" alt="rex-ssh" width="560">
 </p>
 
-[English](README.md) | [中文](README-zh.md)
+<p align="center">
+  <a href="README.md">English</a> | <a href="README-zh.md">中文</a>
+</p>
 
 [Rex](https://superlogical.com/rex/) 的 SSH 连接管理插件。它提供一个终端 UI 面板来管理 SSH 主机，并自动生成 OpenSSH 配置片段、使用系统钥匙串保存凭据，支持一键连接。
 
