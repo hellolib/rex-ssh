@@ -58,10 +58,13 @@ and `require("rex-ssh").setup{}` block in `~/.config/rex/init.lua`, then reloads
 All steps are user-level and idempotent; modified configs are backed up under
 `~/.local/share/rex-ssh/backups/` (up to 5 per file).
 
-macOS: install from a checkout with `./install.sh --from-source`. If `rex` is not on
-`PATH`, the installer and the plugin fall back to the CLI bundled in
-`Rex Server.app`. Saved credentials go to the login Keychain under service `rex-ssh`;
-macOS may prompt for Keychain access the first time `rex-ssh` reads them.
+macOS: install the same way as above. Releases ship `rex-ssh-macos-aarch64` and
+`rex-ssh-macos-x86_64` binaries and the installer checks them against `SHA256SUMS`
+before use; `./install.sh --from-source` is only for building with a local Rust
+toolchain. If `rex` is not on `PATH`, the installer and the plugin fall back to the
+CLI bundled in `Rex Server.app`. Saved credentials go to the login Keychain under
+service `rex-ssh`; macOS may prompt for Keychain access the first time `rex-ssh`
+reads them.
 
 ## Configuration
 

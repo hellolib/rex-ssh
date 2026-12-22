@@ -49,7 +49,7 @@ curl -fsSL https://github.com/hellolib/rex-ssh/releases/latest/download/install.
 
 安装脚本会把 Lua 插件复制到 `~/.config/rex/rex-ssh/`，安装 `~/.local/bin/rex-ssh`（以及 `rex-ssh-askpass` 软链接），运行 `rex-ssh init` 创建数据目录、托管 ssh_config 片段、在 `~/.ssh/config` 中添加托管 `Include`，并在 `~/.config/rex/init.lua` 中添加 `require("rex-ssh").setup{}` 配置块，然后重载 Rex。所有步骤都在用户级完成且可重复执行；修改过的配置会备份到 `~/.local/share/rex-ssh/backups/`（每个文件最多保留 5 份）。
 
-macOS：从源码目录使用 `./install.sh --from-source` 安装。如果 `rex` 不在 `PATH` 中，安装脚本和插件会改用 `Rex Server.app` 内置的 CLI。保存的凭据会存入登录 Keychain，服务名为 `rex-ssh`；首次读取时 macOS 可能会弹出钥匙串访问授权提示。
+macOS：安装方式和上面相同。release 提供 `rex-ssh-macos-aarch64` 和 `rex-ssh-macos-x86_64` 二进制，安装脚本会先校验 `SHA256SUMS`；`./install.sh --from-source` 只用于本地 Rust 工具链编译。如果 `rex` 不在 `PATH` 中，安装脚本和插件会改用 `Rex Server.app` 内置的 CLI。保存的凭据会存入登录 Keychain，服务名为 `rex-ssh`；首次读取时 macOS 可能会弹出钥匙串访问授权提示。
 
 ## 配置
 
