@@ -56,6 +56,9 @@ fn expand_home(raw: &str, home: &Path) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/") {
         return home.join(rest);
     }
+    if let Some(rest) = raw.strip_prefix("~\\") {
+        return home.join(rest);
+    }
     PathBuf::from(raw)
 }
 

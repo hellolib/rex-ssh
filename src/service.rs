@@ -52,6 +52,46 @@ impl HostList {
 pub const INIT_LUA_START: &str = "-- >>> rex-ssh managed load >>>";
 pub const INIT_LUA_END: &str = "-- <<< rex-ssh managed load <<<";
 const INIT_LUA_BODY: &str = "require(\"rex-ssh\").setup{}";
+const PLUGIN_INIT_LUA: &str = include_str!("../lua/init.lua");
+const PLUGIN_BRIDGE_LUA: &str = include_str!("../lua/bridge.lua");
+
+pub fn install_plugin_lua(paths: &Paths) -> Result<(), String> {
+    let fs = current().fs();
+    fs.ensure_dir(&paths.code_dir).map_err(|e| {
+        t!(
+            "service.create_data_dir_failed",
+            error = format!("{}: {e}", paths.code_dir.display())
+        )
+        .to_string()
+    })?;
+    for (name, content) in [
+        ("init.lua", PLUGIN_INIT_LUA),
+        ("bridge.lua", PLUGIN_BRIDGE_LUA),
+    ] {
+        let target = paths.code_dir.join(name);
+        let existing = fs.read_to_string_if_exists(&target).map_err(|e| {
+            t!(
+                "service.read_failed",
+                path = target.display().to_string(),
+                error = e
+            )
+            .to_string()
+        })?;
+        if existing.as_deref() == Some(content) {
+            continue;
+        }
+        fs.write_atomic(&target, content.as_bytes(), 0o644)
+            .map_err(|e| {
+                t!(
+                    "service.write_failed",
+                    path = target.display().to_string(),
+                    error = e
+                )
+                .to_string()
+            })?;
+    }
+    Ok(())
+}
 
 pub fn ensure_init_lua(paths: &Paths) -> Result<(), String> {
     paths
@@ -211,6 +251,7 @@ pub fn ensure_ready(paths: &Paths) -> Result<(), String> {
     write_managed_config(paths, &hosts)?;
     ensure_include(paths)?;
     ensure_init_lua(paths)?;
+    install_plugin_lua(paths)?;
     retry_pending_cleanup(paths)?;
     Ok(())
 }

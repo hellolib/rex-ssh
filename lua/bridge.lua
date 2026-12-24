@@ -1,5 +1,5 @@
 -- rex-ssh rex bridge: runs inside `rex do` (detached by lua/init.lua) and
--- translates Unix-socket JSON requests from the Rust panel into Rex API calls.
+-- translates local-socket JSON requests from the Rust panel into Rex API calls.
 --
 -- Request:  {"id": "...", "method": "...", "params": {...}}
 -- Response: {"id": "...", "ok": true, "result": {...}}
@@ -21,7 +21,10 @@ local window_id = arg("window_id", "")
 local client_id = arg("client_id", "")
 local panel_bin = arg("panel_bin", "")
 local setup_json = arg("setup_json", "{}")
-local home = arg("home", "/tmp")
+local home = arg("home", (os.getenv("TEMP") or os.getenv("TMP") or "/tmp"))
+
+local IS_WINDOWS = package.config:sub(1, 1) == "\\"
+  or (os.getenv("OS") or ""):lower():find("windows", 1, true) ~= nil
 
 local helper = nil
 local stdout_buf = ""
@@ -59,6 +62,8 @@ local function current_endpoint()
     return ""
   end
   local fallback
+  local pipe_fallback
+  local tcp_fallback
   for _, listener in ipairs(status.listeners) do
     local ep = listener.endpoint
     if type(ep) == "string" and ep:match("^unix://") then
@@ -68,9 +73,23 @@ local function current_endpoint()
       if not fallback then
         fallback = ep
       end
+    elseif type(ep) == "string" and ep:match("^npipe://") then
+      if listener.primary then
+        return ep
+      end
+      if not pipe_fallback then
+        pipe_fallback = ep
+      end
+    elseif type(ep) == "string" and ep:match("^tcp://127%.0%.0%.1:") then
+      if listener.primary then
+        return ep
+      end
+      if not tcp_fallback then
+        tcp_fallback = ep
+      end
     end
   end
-  return fallback or ""
+  return fallback or pipe_fallback or tcp_fallback or ""
 end
 
 local function list_sessions()
@@ -187,12 +206,13 @@ local function terminal_layout(alias, env, label)
       block_env[tostring(k)] = tostring(v)
     end
   end
+  local ssh_cmd = IS_WINDOWS and "ssh.exe" or "ssh"
   return rex.layout.block{
     flavor = "com.superlogical.terminal.shell",
     label = label or alias,
     options = {
       cwd = home,
-      command = { "ssh", alias },
+      command = { ssh_cmd, alias },
       env = block_env,
     },
   }
@@ -242,13 +262,24 @@ local function create_session_with_window(label, window_label, layout, focus)
     window_id = created.initial_windows[1].window_id
   end
   if not window_id then
-    -- Fall back to creating a window explicitly.
+    -- Fall back to creating a window explicitly. Rex 1.x requires the script's
+    -- connection to be attached to the target session first.
+    rex.call("session.attach", { session_id = created.session_id })
     local nw, nwerr = rex.call("session.new_window", {
       session_id = created.session_id,
       window_label = window_label,
       layout = layout,
       focus = focus ~= false,
     })
+    if type(nw) ~= "table" then
+      rex.call("session.attach", { session_id = created.session_id })
+      nw, nwerr = rex.call("session.new_window", {
+        session_id = created.session_id,
+        window_label = window_label,
+        layout = layout,
+        focus = focus ~= false,
+      })
+    end
     if type(nw) ~= "table" then
       return created.session_id, nil, nwerr or "session.new_window failed"
     end
@@ -405,6 +436,15 @@ function actions.switch_layout(params)
       focus = true,
       layout = new_layout,
     })
+    if not created then
+      rex.call("session.attach", { session_id = session_id })
+      created, err = rex.call("session.new_layer", {
+        session_id = session_id,
+        bounds = { off, off, overlay_ratio, overlay_ratio },
+        focus = true,
+        layout = new_layout,
+      })
+    end
   else
     local p = {
       session_id = session_id,
@@ -418,6 +458,10 @@ function actions.switch_layout(params)
       p.anchor_id = anchor_id
     end
     created, err = rex.call("session.new_split", p)
+    if not created then
+      rex.call("session.attach", { session_id = session_id })
+      created, err = rex.call("session.new_split", p)
+    end
   end
   if type(created) ~= "table" or type(created.block_ids) ~= "table" or not created.block_ids[1] then
     return nil, "err.create_panel_failed", { error = tostring(err or "") }
@@ -557,7 +601,13 @@ local function helper_pid()
   if own then
     return own
   end
-  local content = read_file(sock .. ".pid")
+  local pid_file = sock .. ".pid"
+  if IS_WINDOWS and sock:sub(1, 9) == "\\\\.\\pipe\\" then
+    local name = sock:sub(10):gsub("[^%w%-_]", "_")
+    local tmp = (os.getenv("TEMP") or os.getenv("TMP") or ".")
+    pid_file = tmp .. "\\rex-ssh-" .. name .. ".pid"
+  end
+  local content = read_file(pid_file)
   if content then
     return tonumber(trim(content):match("^%d+"))
   end
@@ -575,11 +625,19 @@ local function cleanup()
   -- bridge that lost the bind race must leave the active socket and pid file
   -- alone, otherwise it disconnects the live panel.
   if own_pid then
-    local content = read_file(sock .. ".pid")
+    local pid_file = sock .. ".pid"
+    if IS_WINDOWS and sock:sub(1, 9) == "\\\\.\\pipe\\" then
+      local name = sock:sub(10):gsub("[^%w%-_]", "_")
+      local tmp = (os.getenv("TEMP") or os.getenv("TMP") or ".")
+      pid_file = tmp .. "\\rex-ssh-" .. name .. ".pid"
+    end
+    local content = read_file(pid_file)
     local recorded = content and tonumber(trim(content):match("^%d+"))
     if recorded and tostring(recorded) == tostring(own_pid) then
-      pcall(os.remove, sock)
-      pcall(os.remove, sock .. ".pid")
+      if not IS_WINDOWS then
+        pcall(os.remove, sock)
+      end
+      pcall(os.remove, pid_file)
     end
   end
 end
@@ -592,7 +650,15 @@ local function tick()
   end
   local pid = own_helper_pid() or helper_pid()
   if pid then
-    local r = rex.exec({ "kill", "-0", tostring(pid) })
+    local r
+    if IS_WINDOWS then
+      r = rex.exec({ "tasklist", "/FI", "PID eq " .. tostring(pid), "/NH" })
+      if r and r.ok and type(r.stdout) == "string" then
+        r = { ok = r.stdout:find(tostring(pid), 1, true) ~= nil }
+      end
+    else
+      r = rex.exec({ "kill", "-0", tostring(pid) })
+    end
     if not r or not r.ok then
       log("helper process is gone; exiting")
       cleanup()

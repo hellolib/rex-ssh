@@ -32,11 +32,13 @@ keyring-backed credentials and one-key connect.
 
 ## Requirements
 
-- Rex server with a local Unix endpoint (Linux and macOS)
-- OpenSSH (`ssh`)
+- Rex server with a local endpoint (Unix socket on Linux/macOS, named pipe or
+  loopback TCP on Windows)
+- OpenSSH (`ssh`; on Windows, the built-in OpenSSH Client in
+  `C:\Windows\System32\OpenSSH`)
 - A system credential store for saved passwords: Secret Service on Linux, Keychain
-  on macOS. Without one, credentials can still be typed at the terminal prompt or
-  provided by `ssh-agent` / keys.
+  on macOS, Windows Credential Manager on Windows. Without one, credentials can
+  still be typed at the terminal prompt or provided by `ssh-agent` / keys.
 - Rust toolchain only when building from source
 
 ## Install
@@ -54,7 +56,7 @@ curl -fsSL https://github.com/hellolib/rex-ssh/releases/latest/download/install.
 ```
 
 The installer copies the Lua plugin to `~/.config/rex/rex-ssh/`, installs
-`~/.local/bin/rex-ssh` (+ `rex-ssh-askpass` symlink), runs `rex-ssh init` to create
+`~/.local/bin/rex-ssh`, runs `rex-ssh init` to create
 the data directory, managed ssh_config fragment, managed `Include` in `~/.ssh/config`
 and `require("rex-ssh").setup{}` block in `~/.config/rex/init.lua`, then reloads Rex.
 All steps are user-level and idempotent; modified configs are backed up under
@@ -67,6 +69,13 @@ toolchain. If `rex` is not on `PATH`, the installer and the plugin fall back to 
 CLI bundled in `Rex Server.app`. Saved credentials go to the login Keychain under
 service `rex-ssh`; macOS may prompt for Keychain access the first time `rex-ssh`
 reads them.
+
+Windows: releases ship `rex-ssh-windows-x86_64.exe` and `install.ps1`. Run
+`powershell -ExecutionPolicy Bypass -File install.ps1` (downloads and verifies the
+binary, installs to `%LOCALAPPDATA%\Programs\rex-ssh\rex-ssh.exe`, then runs
+`rex-ssh.exe init`), or copy the binary manually and run `rex-ssh.exe init`. `init`
+also writes the embedded Lua plugin next to `%APPDATA%\rex\rex-ssh`. Saved
+credentials go to Windows Credential Manager under service `rex-ssh`.
 
 ## Configuration
 

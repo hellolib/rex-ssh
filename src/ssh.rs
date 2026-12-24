@@ -15,7 +15,20 @@ pub fn ssh_bin() -> String {
     std::env::var("REX_SSH_SSH_BIN")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "ssh".to_string())
+        .unwrap_or_else(|| {
+            #[cfg(target_os = "windows")]
+            {
+                let system = std::path::Path::new(r"C:\Windows\System32\OpenSSH\ssh.exe");
+                if system.exists() {
+                    return system.to_string_lossy().into_owned();
+                }
+                "ssh.exe".to_string()
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                "ssh".to_string()
+            }
+        })
 }
 
 fn ssh_sibling_tool(name: &str) -> String {
@@ -23,18 +36,49 @@ fn ssh_sibling_tool(name: &str) -> String {
     let path = Path::new(&ssh);
     if path.components().count() > 1 {
         if let Some(parent) = path.parent() {
+            #[cfg(target_os = "windows")]
+            let candidate = parent.join(format!("{name}.exe"));
+            #[cfg(not(target_os = "windows"))]
             let candidate = parent.join(name);
             if candidate.exists() {
                 return candidate.to_string_lossy().into_owned();
             }
         }
     }
-    name.to_string()
+    #[cfg(target_os = "windows")]
+    {
+        let system =
+            std::path::Path::new(r"C:\Windows\System32\OpenSSH").join(format!("{name}.exe"));
+        if system.exists() {
+            return system.to_string_lossy().into_owned();
+        }
+        format!("{name}.exe")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        name.to_string()
+    }
 }
 
-pub fn ensure_askpass_link(paths: &Paths) -> Result<(), String> {
+pub fn askpass_program(paths: &Paths) -> Result<String, String> {
+    if paths.askpass_override {
+        return Ok(paths.askpass_path.to_string_lossy().into_owned());
+    }
     let exe = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
-    current().fs().ensure_symlink(&exe, &paths.askpass_path)
+    Ok(exe.to_string_lossy().into_owned())
+}
+
+pub fn ensure_askpass_ready(paths: &Paths) -> Result<(), String> {
+    if paths.askpass_override {
+        if !current().fs().is_file(&paths.askpass_path) {
+            return Err(format!(
+                "REX_SSH_ASKPASS is not a file: {}",
+                paths.askpass_path.display()
+            ));
+        }
+        return Ok(());
+    }
+    askpass_program(paths).map(|_| ())
 }
 
 fn credential_kinds_env(host: &HostRecord, secrets: &TestSecrets) -> String {
@@ -60,7 +104,11 @@ fn apply_askpass_env(
     grant: Option<(&Path, &str)>,
     allow_tty: bool,
 ) {
-    cmd.env("SSH_ASKPASS", paths.askpass_path.to_string_lossy().as_ref());
+    let program = askpass_program(paths).unwrap_or_default();
+    cmd.env("SSH_ASKPASS", program);
+    if !paths.askpass_override {
+        cmd.env("REX_SSH_ASKPASS_MODE", "1");
+    }
     cmd.env("SSH_ASKPASS_REQUIRE", "force");
     cmd.env("REX_SSH_HOST_ID", &host.id);
     cmd.env("REX_SSH_ASKPASS_HOST", &host.hostname);
@@ -95,13 +143,14 @@ pub fn connection_askpass_env(paths: &Paths, host: &HostRecord) -> BTreeMap<Stri
     if !current().credentials().probe().available {
         return env;
     }
-    if ensure_askpass_link(paths).is_err() {
+    if ensure_askpass_ready(paths).is_err() {
         return env;
     }
-    env.insert(
-        "SSH_ASKPASS".into(),
-        paths.askpass_path.to_string_lossy().into_owned(),
-    );
+    let program = askpass_program(paths).unwrap_or_default();
+    env.insert("SSH_ASKPASS".into(), program);
+    if !paths.askpass_override {
+        env.insert("REX_SSH_ASKPASS_MODE".into(), "1".into());
+    }
     env.insert("SSH_ASKPASS_REQUIRE".into(), "force".into());
     env.insert("REX_SSH_HOST_ID".into(), host.id.clone());
     env.insert("REX_SSH_ASKPASS_HOST".into(), host.hostname.clone());
@@ -205,18 +254,15 @@ fn config_path_for_ssh(paths: &Paths) -> String {
     if current().fs().exists(&paths.ssh_config) {
         paths.ssh_config.to_string_lossy().into_owned()
     } else {
-        "/dev/null".to_string()
-    }
-}
-
-fn false_program() -> String {
-    let fs = current().fs();
-    for p in ["/bin/false", "/usr/bin/false"] {
-        if fs.exists(Path::new(p)) {
-            return p.to_string();
+        #[cfg(target_os = "windows")]
+        {
+            "NUL".to_string()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            "/dev/null".to_string()
         }
     }
-    "/bin/false".to_string()
 }
 
 fn base_test_command(paths: &Paths, host: &HostRecord, print_config: bool) -> (Command, String) {
@@ -318,7 +364,7 @@ fn build_test_command_with_secrets(
     let keyring_ok = (host.credentials.password_saved && !secrets.clear_password
         || host.credentials.passphrase_saved && !secrets.clear_passphrase)
         && current().credentials().probe().available;
-    let askpass_ok = ensure_askpass_link(paths).is_ok();
+    let askpass_ok = ensure_askpass_ready(paths).is_ok();
     if askpass_ok && (grant.is_some() || (!kinds.is_empty() && keyring_ok)) {
         let grant_ref = grant
             .as_ref()
@@ -326,7 +372,11 @@ fn build_test_command_with_secrets(
         apply_askpass_env(&mut cmd, paths, host, &kinds, grant_ref, false);
     } else {
         // Never let the test hang on a tty password prompt.
-        cmd.env("SSH_ASKPASS", false_program());
+        cmd.env("SSH_ASKPASS", askpass_program(paths).unwrap_or_default());
+        if !paths.askpass_override {
+            cmd.env("REX_SSH_ASKPASS_MODE", "1");
+        }
+        cmd.env("REX_SSH_ASKPASS_FAIL", "1");
         cmd.env("SSH_ASKPASS_REQUIRE", "force");
         cmd.env("REX_SSH_ASKPASS_ALLOW_TTY", "0");
     }

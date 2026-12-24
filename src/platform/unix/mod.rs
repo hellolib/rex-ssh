@@ -1,17 +1,17 @@
 pub mod fs;
 pub mod ipc;
-pub mod keyring;
+
 pub mod process;
 pub mod signal;
 pub mod terminal;
 
+use crate::platform::native_keyring::{KeyringProbePolicy, NativeCredentialStore};
 use crate::platform::traits::{
     CredentialStore, FileSystem, LocalIpc, Platform, ProcessManager, SignalHandler, TerminalInput,
     UrlOpener,
 };
 use fs::UnixFileSystem;
 use ipc::UnixLocalIpc;
-use keyring::{KeyringProbePolicy, NativeCredentialStore};
 use process::UnixProcessManager;
 use signal::UnixSignalHandler;
 use std::path::{Path, PathBuf};

@@ -1359,7 +1359,7 @@ impl App {
                 let has_saved =
                     record.credentials.password_saved || record.credentials.passphrase_saved;
                 if has_saved && self.keyring.available {
-                    if ssh::ensure_askpass_link(&self.paths).is_ok() {
+                    if ssh::ensure_askpass_ready(&self.paths).is_ok() {
                         for (k, v) in ssh::connection_askpass_env(&self.paths, &record) {
                             env.insert(k, serde_json::Value::String(v));
                         }

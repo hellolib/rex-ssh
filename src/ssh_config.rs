@@ -137,11 +137,12 @@ pub fn write_managed_config(paths: &Paths, hosts: &HostsFile) -> Result<bool, St
 }
 
 pub fn include_line(managed_path: &Path) -> String {
-    let raw = managed_path.to_string_lossy();
-    if let Some(home) = std::env::var_os("HOME") {
+    let raw = managed_path.to_string_lossy().replace('\\', "/");
+    let home_env = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    if let Some(home) = home_env {
         let home = PathBuf::from(home);
         if let Ok(rest) = managed_path.strip_prefix(&home) {
-            return format!("Include ~/{}", rest.to_string_lossy());
+            return format!("Include ~/{}", rest.to_string_lossy().replace('\\', "/"));
         }
     }
     format!("Include {}", quote_ssh_value(&raw))
@@ -298,7 +299,10 @@ fn include_target_matches(paths: &Paths, raw: &str) -> bool {
     if value.is_empty() {
         return false;
     }
-    let expanded = if let Some(rest) = value.strip_prefix("~/") {
+    let expanded = if let Some(rest) = value
+        .strip_prefix("~/")
+        .or_else(|| value.strip_prefix("~\\"))
+    {
         Some(paths.home.join(rest))
     } else {
         Some(PathBuf::from(value))
@@ -309,7 +313,23 @@ fn include_target_matches(paths: &Paths, raw: &str) -> bool {
     let fs = current().fs();
     let expected = fs.resolve_symlink_target(&paths.managed_ssh_config);
     let actual = fs.resolve_symlink_target(&expanded);
-    actual == expected
+    path_eq(&actual, &expected)
+}
+
+fn path_eq(a: &Path, b: &Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let normalize = |path: &Path| {
+            path.components()
+                .map(|component| component.as_os_str().to_string_lossy().to_ascii_lowercase())
+                .collect::<Vec<_>>()
+        };
+        normalize(a) == normalize(b)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        a == b
+    }
 }
 
 pub fn include_is_active(paths: &Paths) -> bool {

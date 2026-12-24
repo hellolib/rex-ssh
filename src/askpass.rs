@@ -197,6 +197,9 @@ where
 }
 
 pub fn run_askpass_main(args: &[String]) -> i32 {
+    if std::env::var("REX_SSH_ASKPASS_FAIL").ok().as_deref() == Some("1") {
+        return 1;
+    }
     let prompt = if let Some(p) = args.get(1) {
         p.clone()
     } else {

@@ -46,8 +46,18 @@ find_rex_cli() {
 }
 
 HOME_DIR="${HOME:?HOME is not set}"
-CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME_DIR/.config}"
-DATA_HOME="${XDG_DATA_HOME:-$HOME_DIR/.local/share}"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    IS_WINDOWS=1
+    CONFIG_HOME="${XDG_CONFIG_HOME:-${APPDATA:-$HOME_DIR/AppData/Roaming}}"
+    DATA_HOME="${XDG_DATA_HOME:-${LOCALAPPDATA:-$HOME_DIR/AppData/Local}}"
+    ;;
+  *)
+    IS_WINDOWS=0
+    CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME_DIR/.config}"
+    DATA_HOME="${XDG_DATA_HOME:-$HOME_DIR/.local/share}"
+    ;;
+esac
 if [ -n "${REX_CONFIG:-}" ]; then
   case "$REX_CONFIG" in
     *.lua) REX_CONFIG_DIR="$(dirname "$REX_CONFIG")" ;;
@@ -58,8 +68,13 @@ else
 fi
 CODE_DIR="${REX_SSH_CODE_DIR:-$REX_CONFIG_DIR/rex-ssh}"
 DATA_DIR="${REX_SSH_DATA_DIR:-$DATA_HOME/rex-ssh}"
-BIN_PATH="${REX_SSH_BIN:-$HOME_DIR/.local/bin/rex-ssh}"
-ASKPASS_PATH="${REX_SSH_ASKPASS:-$(dirname "$BIN_PATH")/rex-ssh-askpass}"
+if [ "$IS_WINDOWS" = "1" ]; then
+  BIN_PATH="${REX_SSH_BIN:-$DATA_HOME/Programs/rex-ssh/rex-ssh.exe}"
+  ASKPASS_PATH="${REX_SSH_ASKPASS:-$(dirname "$BIN_PATH")/rex-ssh-askpass.exe}"
+else
+  BIN_PATH="${REX_SSH_BIN:-$HOME_DIR/.local/bin/rex-ssh}"
+  ASKPASS_PATH="${REX_SSH_ASKPASS:-$(dirname "$BIN_PATH")/rex-ssh-askpass}"
+fi
 SSH_DIR="${REX_SSH_SSH_DIR:-$HOME_DIR/.ssh}"
 SSH_CONFIG="${REX_SSH_SSH_CONFIG:-$SSH_DIR/config}"
 INIT_LUA="${REX_SSH_INIT_LUA:-$REX_CONFIG_DIR/init.lua}"
@@ -124,10 +139,28 @@ PY
 purge_keyring_fallback() {
   local hosts_file="$DATA_DIR/hosts.json"
   [ -f "$hosts_file" ] || return 0
-  command -v python3 >/dev/null 2>&1 || { warn "python3 not found; remove keyring entries manually (service rex-ssh)"; return 1; }
   case "$(uname -s)" in
     Darwin)
       command -v security >/dev/null 2>&1 || { warn "security not found; remove keyring entries manually (service rex-ssh)"; return 1; }
+      ;;
+    MINGW*|MSYS*|CYGWIN*)
+      command -v powershell.exe >/dev/null 2>&1 || { warn "powershell.exe not found; remove Credential Manager entries manually (service rex-ssh)"; return 1; }
+      MSYS_NO_PATHCONV=1 HOSTS_FILE="$hosts_file" powershell.exe -NoProfile -Command '
+        $ErrorActionPreference = "Stop"
+        $h = Get-Content -LiteralPath $env:HOSTS_FILE -Raw | ConvertFrom-Json
+        $ids = @()
+        if ($h.hosts) { $ids += $h.hosts.PSObject.Properties.Name }
+        if ($h.pending_cleanup) { $ids += $h.pending_cleanup }
+        $ids = $ids | Select-Object -Unique
+        foreach ($id in $ids) {
+          foreach ($kind in @("password","passphrase")) {
+            $target = "host:" + $id + ":" + $kind + ".rex-ssh"
+            & cmdkey.exe /delete:$target | Out-Null
+          }
+        }
+        exit 0
+      ' 2>/dev/null || { warn "failed to remove Credential Manager entries (service rex-ssh); remove them manually"; return 1; }
+      return 0
       ;;
     *)
       if ! command -v secret-tool >/dev/null 2>&1; then
@@ -136,6 +169,7 @@ purge_keyring_fallback() {
       fi
       ;;
   esac
+  command -v python3 >/dev/null 2>&1 || { warn "python3 not found; remove keyring entries manually (service rex-ssh)"; return 1; }
   local ids
   ids="$(python3 - "$hosts_file" <<'PY'
 import json, sys
@@ -175,6 +209,11 @@ PY
 }
 
 if [ -x "$BIN_PATH" ] || [ -f "$BIN_PATH" ]; then
+  if [ "$IS_WINDOWS" = "1" ]; then
+    # Running rex-ssh helpers may keep the data directory busy (legacy layout
+    # placed the binary inside %LOCALAPPDATA%\rex-ssh\bin).
+    MSYS_NO_PATHCONV=1 taskkill.exe /IM rex-ssh.exe /F >/dev/null 2>&1 || true
+  fi
   info "remove config markers with $BIN_PATH uninit"
   if [ "$PURGE" = "1" ]; then
     if ! "$BIN_PATH" uninit --purge; then

@@ -125,6 +125,10 @@ fn test_connection_cli(alias: &str) -> i32 {
 fn main() {
     rex_ssh::i18n::init_locale();
     let args: Vec<String> = std::env::args().collect();
+    let askpass_mode = std::env::var("REX_SSH_ASKPASS_MODE").ok().as_deref() == Some("1");
+    if askpass_mode {
+        std::process::exit(run_askpass_main(&args));
+    }
     let arg0 = args.first().cloned().unwrap_or_default();
     let invoked_as_askpass = std::path::Path::new(&arg0)
         .file_name()
