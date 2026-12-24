@@ -2357,7 +2357,7 @@ fn row_line(
         for (action, label) in actions.iter().zip(labels.iter()) {
             let w = UnicodeWidthStr::width(label.as_str());
             action_hits.push((offset, w, *action));
-            spans.push(Span::styled(label.clone(), theme::secondary()));
+            spans.push(Span::styled(label.clone(), theme::accent()));
             offset += w;
         }
     }
@@ -2831,7 +2831,8 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         .as_ref()
         .is_some_and(|toast| Instant::now() < toast.expires);
     let extra_rows = u16::from(warning.is_some()) + u16::from(toast_active);
-    let bottom_h = (1 + extra_rows).min(inner.height.saturating_sub(top_h));
+    // 1 hint row + 1 blank gap row keeping the content clear of the bottom hint.
+    let bottom_h = (2 + extra_rows).min(inner.height.saturating_sub(top_h));
     let right_x = inner.x + inner.width;
 
     // Row 1: labeled left actions, left search, and close on the right.
@@ -7587,7 +7588,7 @@ mod tests {
         let text = render_text(&mut app, 44, 20);
         let lines: Vec<&str> = text.lines().collect();
         let hint_text = t!("panel.main.bottom_hint").to_string();
-        let hint_prefix = hint_text.split("  ").next().unwrap_or("");
+        let hint_prefix = hint_text.split(" · ").next().unwrap_or("");
         let hint = lines
             .iter()
             .position(|line| line.contains(hint_prefix))

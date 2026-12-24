@@ -262,7 +262,7 @@ panel:
     action_copy: "Import"
     action_hide: "Hide"
   main:
-    bottom_hint: "n new  Enter connect  i scan  / search  Esc close"
+    bottom_hint: "↑↓ select · Enter connect · / search · n new · i scan · d delete · s settings · Esc close"
     hover_new: "New host (n)"
     hover_layout: "Switch layout (l)"
     hover_settings: "Settings (s)"

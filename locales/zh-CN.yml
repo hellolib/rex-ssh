@@ -262,7 +262,7 @@ panel:
     action_copy: "导入"
     action_hide: "隐藏"
   main:
-    bottom_hint: "n 新建  Enter 连接  i 扫描  / 搜索  Esc 关闭"
+    bottom_hint: "↑↓ 选择 · Enter 连接 · / 搜索 · n 新建 · i 扫描 · d 删除 · s 设置 · Esc 关闭"
     hover_new: "新建主机 (n)"
     hover_layout: "切换布局 (l)"
     hover_settings: "设置 (s)"
