@@ -31,6 +31,7 @@ impl ResolvedSettings {
             "open_mode" => self.file.open_mode.is_some(),
             "auto_import_external" => self.file.auto_import_external.is_some(),
             "jump_on_open" => self.file.jump_on_open.is_some(),
+            "confirm_delete" => self.file.confirm_delete.is_some(),
             "language" => self.file.language.is_some(),
             _ => false,
         };
@@ -44,6 +45,7 @@ impl ResolvedSettings {
             "open_mode" => self.setup.open_mode.is_some(),
             "auto_import_external" => self.setup.auto_import_external.is_some(),
             "jump_on_open" => self.setup.jump_on_open.is_some(),
+            "confirm_delete" => self.setup.confirm_delete.is_some(),
             "language" => self.setup.language.is_some(),
             _ => false,
         };

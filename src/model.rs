@@ -107,6 +107,8 @@ pub struct SettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump_on_open: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm_delete: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
 }
 
@@ -119,6 +121,7 @@ impl Default for SettingsPatch {
             open_mode: None,
             auto_import_external: None,
             jump_on_open: None,
+            confirm_delete: None,
             language: None,
         }
     }
@@ -132,6 +135,7 @@ pub struct EffectiveSettings {
     pub open_mode: String,
     pub auto_import_external: bool,
     pub jump_on_open: bool,
+    pub confirm_delete: bool,
     pub language: String,
 }
 
@@ -144,6 +148,7 @@ impl Default for EffectiveSettings {
             open_mode: "tab".to_string(),
             auto_import_external: false,
             jump_on_open: true,
+            confirm_delete: true,
             language: "auto".to_string(),
         }
     }
@@ -186,6 +191,9 @@ impl EffectiveSettings {
         }
         if let Some(v) = patch.jump_on_open {
             self.jump_on_open = v;
+        }
+        if let Some(v) = patch.confirm_delete {
+            self.confirm_delete = v;
         }
         if let Some(v) = &patch.language {
             let normalized = normalize_lower(v).replace('_', "-");

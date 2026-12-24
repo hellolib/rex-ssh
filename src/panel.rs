@@ -560,6 +560,7 @@ struct SettingsState {
     open_mode: String,
     auto_import_external: bool,
     jump_on_open: bool,
+    confirm_delete: bool,
     language: String,
     show_help: bool,
     reset_pending: bool,
@@ -570,13 +571,14 @@ struct SettingsState {
 const S_LAYOUT: usize = 0;
 const S_RATIO: usize = 1;
 const S_OVERLAY_RATIO: usize = 2;
-const S_OPEN_MODE: usize = 3;
-const S_AUTO_IMPORT: usize = 4;
-const S_JUMP_ON_OPEN: usize = 5;
-const S_LANGUAGE: usize = 6;
-const S_BTN_SAVE: usize = 7;
-const S_BTN_RESET: usize = 8;
-const S_BTN_CANCEL: usize = 9;
+const S_LANGUAGE: usize = 3;
+const S_OPEN_MODE: usize = 4;
+const S_AUTO_IMPORT: usize = 5;
+const S_JUMP_ON_OPEN: usize = 6;
+const S_CONFIRM_DELETE: usize = 7;
+const S_BTN_SAVE: usize = 8;
+const S_BTN_RESET: usize = 9;
+const S_BTN_CANCEL: usize = 10;
 
 #[derive(Debug, Clone)]
 enum Modal {
@@ -1333,11 +1335,15 @@ impl App {
             );
             return;
         }
-        self.modal = Some(Modal::DeleteConfirm {
-            host_id: row.id,
-            alias: row.alias,
-            focus: 0,
-        });
+        if self.settings.effective.confirm_delete {
+            self.modal = Some(Modal::DeleteConfirm {
+                host_id: row.id,
+                alias: row.alias,
+                focus: 0,
+            });
+        } else {
+            delete_confirmed(self, &row.id, &row.alias);
+        }
     }
 
     fn connect_selected(&mut self) {
@@ -1451,6 +1457,7 @@ impl App {
             open_mode: None,
             auto_import_external: None,
             jump_on_open: None,
+            confirm_delete: None,
             language: None,
         };
         if let Err(e) = service::save_settings(&self.paths, &patch) {
@@ -1478,6 +1485,7 @@ impl App {
                     open_mode: None,
                     auto_import_external: None,
                     jump_on_open: None,
+                    confirm_delete: None,
                     language: None,
                 };
                 let _ = service::save_settings(&self.paths, &restore);
@@ -1764,6 +1772,8 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
         auto_import_external: (state.auto_import_external != eff.auto_import_external)
             .then_some(state.auto_import_external),
         jump_on_open: (state.jump_on_open != eff.jump_on_open).then_some(state.jump_on_open),
+        confirm_delete: (state.confirm_delete != eff.confirm_delete)
+            .then_some(state.confirm_delete),
         language: (state.language != eff.language).then(|| state.language.clone()),
     };
     if let Err(e) = service::save_settings(&app.paths, &patch) {
@@ -1846,6 +1856,7 @@ fn stage_settings_reset(app: &mut App, state: &SettingsState) -> Option<Modal> {
     next.open_mode = base.open_mode;
     next.auto_import_external = base.auto_import_external;
     next.jump_on_open = base.jump_on_open;
+    next.confirm_delete = base.confirm_delete;
     next.language = base.language;
     next.reset_pending = true;
     next.error = None;
@@ -3367,6 +3378,10 @@ fn settings_select_options(
             select_bool_options(),
             if state.jump_on_open { 1 } else { 0 },
         )),
+        S_CONFIRM_DELETE => Some((
+            select_bool_options(),
+            if state.confirm_delete { 1 } else { 0 },
+        )),
         S_LANGUAGE => {
             let options = vec![
                 (
@@ -3409,6 +3424,7 @@ fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
         }
         S_AUTO_IMPORT => state.auto_import_external = value == "on",
         S_JUMP_ON_OPEN => state.jump_on_open = value == "on",
+        S_CONFIRM_DELETE => state.confirm_delete = value == "on",
         S_LANGUAGE => state.language = value.to_string(),
         _ => {}
     }
@@ -4627,7 +4643,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
 }
 
 fn section_line(_icons: &IconSet, title: &str, _width: usize) -> Line<'static> {
-    Line::from(Span::styled(title.to_string(), theme::secondary()))
+    Line::from(Span::styled(title.to_string(), theme::muted()))
 }
 
 fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &SettingsState) {
@@ -4658,6 +4674,11 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             state.overlay_ratio.clone(),
         ));
     }
+    fields.push((
+        S_LANGUAGE,
+        t!("panel.settings.language").to_string(),
+        settings_select_value_label(state, S_LANGUAGE).unwrap_or_default(),
+    ));
     fields.extend([
         (
             S_OPEN_MODE,
@@ -4675,9 +4696,9 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             on_off(state.jump_on_open),
         ),
         (
-            S_LANGUAGE,
-            t!("panel.settings.language").to_string(),
-            settings_select_value_label(state, S_LANGUAGE).unwrap_or_default(),
+            S_CONFIRM_DELETE,
+            t!("panel.settings.confirm_delete").to_string(),
+            on_off(state.confirm_delete),
         ),
     ]);
     let desired_rows = fields.len() as u16 + 2 + 4 + u16::from(state.error.is_some());
@@ -5105,10 +5126,11 @@ fn settings_visible_items(state: &SettingsState) -> Vec<usize> {
     vec![
         S_LAYOUT,
         ratio_field,
+        S_LANGUAGE,
         S_OPEN_MODE,
         S_AUTO_IMPORT,
         S_JUMP_ON_OPEN,
-        S_LANGUAGE,
+        S_CONFIRM_DELETE,
         S_BTN_SAVE,
         S_BTN_RESET,
         S_BTN_CANCEL,
@@ -5165,6 +5187,7 @@ fn settings_toggle_focus(state: &mut SettingsState) {
         }
         S_AUTO_IMPORT => state.auto_import_external = !state.auto_import_external,
         S_JUMP_ON_OPEN => state.jump_on_open = !state.jump_on_open,
+        S_CONFIRM_DELETE => state.confirm_delete = !state.confirm_delete,
         S_LANGUAGE => {
             state.language = match state.language.as_str() {
                 "auto" => "zh-CN",
@@ -5237,7 +5260,8 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                 S_BTN_SAVE => save_settings_modal(app, &state),
                 S_BTN_RESET => stage_settings_reset(app, &state),
                 S_BTN_CANCEL => None,
-                S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_LANGUAGE => {
+                S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_CONFIRM_DELETE
+                | S_LANGUAGE => {
                     app.select = open_settings_select(&state, state.focus);
                     Some(Modal::Settings(state))
                 }
@@ -5988,6 +6012,7 @@ fn open_settings_modal(app: &mut App) {
         open_mode: eff.open_mode.clone(),
         auto_import_external: eff.auto_import_external,
         jump_on_open: eff.jump_on_open,
+        confirm_delete: eff.confirm_delete,
         language: eff.language.clone(),
         show_help: false,
         reset_pending: false,
@@ -6976,8 +7001,13 @@ mod tests {
         assert!(text.contains(&overlay_label), "{text}");
         assert!(!text.contains(&sidecar_label), "{text}");
 
-        // Overlay layout: layout -> overlay ratio -> open mode.
+        // Overlay layout: layout -> overlay ratio -> language -> open mode.
         press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        match &app.modal {
+            Some(Modal::Settings(state)) => assert_eq!(state.focus, S_LANGUAGE),
+            _ => panic!("settings modal missing"),
+        }
         press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         match &app.modal {
             Some(Modal::Settings(state)) => assert_eq!(state.focus, S_OPEN_MODE),

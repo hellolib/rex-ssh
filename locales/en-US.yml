@@ -192,6 +192,7 @@ panel:
     open_mode_tab: "tab"
     open_mode_session: "session"
     auto_import_external: "Auto-import external hosts"
+    confirm_delete: "Confirm deletes"
     jump_on_open: "Jump to opened tab"
     "on": "on"
     "off": "off"

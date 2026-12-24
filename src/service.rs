@@ -712,6 +712,9 @@ pub fn save_settings(paths: &Paths, patch: &SettingsPatch) -> Result<(), String>
     if patch.jump_on_open.is_some() {
         merged.jump_on_open = patch.jump_on_open;
     }
+    if patch.confirm_delete.is_some() {
+        merged.confirm_delete = patch.confirm_delete;
+    }
     if patch.language.is_some() {
         merged.language = patch.language.clone();
     }

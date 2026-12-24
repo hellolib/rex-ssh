@@ -11,6 +11,7 @@
 --   open_mode       "tab" | "session" (default "tab")
 --   auto_import_external  show unmanaged hosts from ~/.ssh/config (default false)
 --   jump_on_open    focus/switch to the opened tab or session (default true)
+--   confirm_delete  ask before deleting a managed host (default true)
 --   language        "auto" | "zh-CN" | "en-US" (default "auto")
 --   bin             path to the rex-ssh binary (default: $REX_SSH_BIN or
 --                   ~/.local/bin/rex-ssh)
@@ -199,6 +200,7 @@ local function settings_file_patch()
     "open_mode",
     "auto_import_external",
     "jump_on_open",
+    "confirm_delete",
     "language",
   }) do
     if data[field] ~= nil then
@@ -217,6 +219,7 @@ local function setup_patch(opts)
     "open_mode",
     "auto_import_external",
     "jump_on_open",
+    "confirm_delete",
     "language",
   }) do
     if opts[field] ~= nil then
