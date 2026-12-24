@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- macOS: default shortcut is `cmd+alt+s` (matches README), runtime dir falls
+  back to `$TMPDIR/rex-ssh-<uid>` and long socket paths are hashed to fit the
+  BSD 104-byte `sockaddr_un` limit
+
 ## v0.3.1
 
 - Persist groups so empty groups survive host removal and form cancellation, and list them in the panel

@@ -4,7 +4,8 @@
 --   require("rex-ssh").setup{}
 --
 -- setup options:
---   key             shortcut to toggle the manager panel (default "ctrl+alt+s")
+--   key             shortcut to toggle the manager panel
+--                   (default "cmd+alt+s" on macOS, "ctrl+alt+s" elsewhere)
 --   panel_layout    "sidecar" | "overlay" (default "overlay")
 --   panel_ratio     sidecar width ratio when panel_layout = "sidecar" (default 0.30)
 --   overlay_ratio   overlay width/height ratio when panel_layout = "overlay" (default 0.70)
@@ -20,6 +21,7 @@ local M = {}
 
 local active_opts = {}
 local BIN_DEFAULT_NAME = "rex-ssh"
+local MACOS = nil
 
 local function trim(s)
   if type(s) ~= "string" then
@@ -68,6 +70,20 @@ local function run_capture(argv)
   return r
 end
 
+local function is_macos()
+  if MACOS == nil then
+    MACOS = false
+    if package.config:sub(1, 1) ~= "\\" then
+      local r = run_capture({ "uname", "-s" })
+      if r and type(r.stdout) == "string" then
+        MACOS = trim(r.stdout) == "Darwin"
+      end
+    end
+  end
+  return MACOS
+end
+
+
 local function home_dir()
   local h = getenv("HOME")
   if h then
@@ -110,6 +126,12 @@ local function runtime_dir()
   local xdg = getenv("XDG_RUNTIME_DIR")
   if xdg then
     return expand_home(xdg) .. "/rex-ssh"
+  end
+  -- macOS has no XDG_RUNTIME_DIR; $TMPDIR is already per-user, matching the
+  -- Rust fallback (std::env::temp_dir()).
+  local tmp = getenv("TMPDIR")
+  if tmp then
+    return (tmp:gsub("/+$", "")) .. "/rex-ssh-" .. current_uid()
   end
   return "/tmp/rex-ssh-" .. current_uid()
 end
@@ -298,13 +320,29 @@ local function sanitize_name(s)
   return (tostring(s):gsub("[^%w]", "-"))
 end
 
+local function short_hash(text)
+  local h = 5381
+  for i = 1, #text do
+    h = (h * 33 + text:byte(i)) % 4294967296
+  end
+  return string.format("%08x", h)
+end
+
 local function socket_path(session_id, window_id)
   local uid = current_uid()
   local scope = sanitize_name(session_id)
   if window_id and window_id ~= "" then
     scope = scope .. "-" .. sanitize_name(window_id)
   end
-  return runtime_dir() .. "/" .. sanitize_name(uid) .. "-" .. scope .. ".sock"
+  local dir = runtime_dir()
+  local user = sanitize_name(uid)
+  local path = dir .. "/" .. user .. "-" .. scope .. ".sock"
+  -- sockaddr_un.sun_path is 104 bytes on macOS/BSD (108 on Linux); fall back
+  -- to a short hashed scope when the readable name would not fit.
+  if #path > 100 then
+    path = dir .. "/" .. user .. "-" .. short_hash(user .. "-" .. scope) .. ".sock"
+  end
+  return path
 end
 
 local function find_panel(session_id, window_id)
@@ -474,7 +512,7 @@ function M.setup(opts)
   active_opts = opts
   local key = opts.key
   if key == nil then
-    key = "ctrl+alt+s"
+    key = is_macos() and "cmd+alt+s" or "ctrl+alt+s"
   end
   rex.action{
     name = "rex_ssh_open",
