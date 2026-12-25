@@ -5,7 +5,7 @@
 --
 -- setup options:
 --   key             shortcut to toggle the manager panel
---                   (default "cmd+alt+s" on macOS, "ctrl+alt+s" elsewhere)
+--                   (default "cmd+option+s" on macOS, "ctrl+alt+s" elsewhere)
 --   panel_layout    "sidecar" | "overlay" (default "overlay")
 --   panel_ratio     sidecar width ratio when panel_layout = "sidecar" (default 0.30)
 --   overlay_ratio   overlay width/height ratio when panel_layout = "overlay" (default 0.70)
@@ -512,7 +512,7 @@ function M.setup(opts)
   active_opts = opts
   local key = opts.key
   if key == nil then
-    key = is_macos() and "cmd+alt+s" or "ctrl+alt+s"
+    key = is_macos() and "cmd+option+s" or "ctrl+alt+s"
   end
   rex.action{
     name = "rex_ssh_open",

@@ -2993,8 +2993,8 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             let scrollbar_x = inner.x + inner.width.saturating_sub(1);
             draw_list(f, app, content, inner.width, Some(scrollbar_x));
         } else {
-            let detail_w = ((content.width as u32 * 48 / 100) as u16)
-                .clamp(28, 42)
+            let detail_w = ((content.width as u32 * 40 / 100) as u16)
+                .clamp(30, 38)
                 .min(content.width.saturating_sub(24));
             let list_w = content.width.saturating_sub(detail_w + 1);
             let chunks = Layout::default()
@@ -3275,17 +3275,17 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     if area.height == 0 || area.width == 0 {
         return;
     }
-    let Some(row) = app.selected_row_cloned() else {
-        f.render_widget(
-            Paragraph::new(t!("panel.detail.empty").to_string()).style(theme::muted()),
-            area,
-        );
-        return;
-    };
     let inner = if area.width > 4 {
         Rect::new(area.x + 2, area.y, area.width - 4, area.height)
     } else {
         area
+    };
+    let Some(row) = app.selected_row_cloned() else {
+        f.render_widget(
+            Paragraph::new(t!("panel.detail.empty").to_string()).style(theme::muted()),
+            inner,
+        );
+        return;
     };
     let lines = detail_lines(app, &row, inner.width as usize);
     let p = Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false });

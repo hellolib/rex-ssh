@@ -55,11 +55,11 @@ macOS：安装方式和上面相同。release 提供 `rex-ssh-macos-aarch64` 和
 
 ## 配置
 
-默认快捷键在 Linux 上是 `ctrl+alt+s`，在 macOS 上是 `cmd+alt+s`（切换面板）。可在 `~/.config/rex/init.lua` 中覆盖：
+默认快捷键在 Linux 上是 `ctrl+alt+s`，在 macOS 上是 `cmd+option+s`（切换面板）。可在 `~/.config/rex/init.lua` 中覆盖：
 
 ```lua
 require("rex-ssh").setup{
-  key = "cmd+alt+s",            -- macOS 写法；Linux 使用 "ctrl+alt+s"
+  key = "cmd+option+s",            -- macOS 写法；Linux 使用 "ctrl+alt+s"
   panel_layout = "overlay",     -- 或 "sidecar"
   panel_ratio = 0.30,           -- sidecar 布局宽度比例
   overlay_ratio = 0.70,         -- overlay 悬浮窗大小比例（宽高）
@@ -80,7 +80,7 @@ require("rex-ssh").setup{
 
 ## 使用
 
-使用 `ctrl+alt+s`（Linux）/ `cmd+alt+s`（macOS）或 `rex_ssh_open` 动作打开面板。顶部按钮包括：新建（`+`）、布局、设置、搜索和关闭按钮；宽屏显示图标+文字，窄屏折叠为图标。右下角的关于按钮使用简单的 `i` 符号，显示版本、仓库链接和使用帮助。
+使用 `ctrl+alt+s`（Linux）/ `cmd+option+s`（macOS）或 `rex_ssh_open` 动作打开面板。顶部按钮包括：新建（`+`）、布局、设置、搜索和关闭按钮；宽屏显示图标+文字，窄屏折叠为图标。右下角的关于按钮使用简单的 `i` 符号，显示版本、仓库链接和使用帮助。
 
 | 按键 | 操作 |
 | --- | --- |

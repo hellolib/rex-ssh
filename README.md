@@ -70,11 +70,11 @@ reads them.
 
 ## Configuration
 
-Default shortcut is `ctrl+alt+s` on Linux and `cmd+alt+s` on macOS (toggle panel). Overrides in `~/.config/rex/init.lua`:
+Default shortcut is `ctrl+alt+s` on Linux and `cmd+option+s` on macOS (toggle panel). Overrides in `~/.config/rex/init.lua`:
 
 ```lua
 require("rex-ssh").setup{
-  key = "cmd+alt+s",            -- macOS; use "ctrl+alt+s" on Linux
+  key = "cmd+option+s",            -- macOS; use "ctrl+alt+s" on Linux
   panel_layout = "overlay",     -- or "sidecar"
   panel_ratio = 0.30,           -- sidecar width ratio
   overlay_ratio = 0.70,         -- overlay size ratio (width and height)
@@ -107,7 +107,7 @@ switched by operating system, and there is no ASCII fallback mode.
 
 ## Usage
 
-Open the panel with `ctrl+alt+s` (Linux) / `cmd+alt+s` (macOS) or the `rex_ssh_open`
+Open the panel with `ctrl+alt+s` (Linux) / `cmd+option+s` (macOS) or the `rex_ssh_open`
 action. Header buttons: New (`+`), Layout, Settings, Search and the close button;
 buttons show labels on wide panels and collapse to icons on narrow panels. The
 About button at the bottom-right uses a simple `i` symbol and shows the version,

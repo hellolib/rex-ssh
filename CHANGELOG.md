@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- macOS: default shortcut is `cmd+alt+s` (matches README), runtime dir falls
+- macOS: default shortcut is `cmd+option+s` (matches README), runtime dir falls
   back to `$TMPDIR/rex-ssh-<uid>` and long socket paths are hashed to fit the
   BSD 104-byte `sockaddr_un` limit
 
