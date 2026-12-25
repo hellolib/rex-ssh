@@ -1,10 +1,15 @@
 # Changelog
 
-## Unreleased
+## v0.3.2
 
 - macOS: default shortcut is `cmd+option+s` (matches README), runtime dir falls
   back to `$TMPDIR/rex-ssh-<uid>` and long socket paths are hashed to fit the
   BSD 104-byte `sockaddr_un` limit
+- Settings: add `confirm_delete` option and move language into the appearance
+  section
+- Bottom hint and row styling align with rex-snippets
+- Detail pane divider moves right (40% of content width, clamped to 30-38) and
+  the empty detail text is inset like the detail body
 
 ## v0.3.1
 
