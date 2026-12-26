@@ -579,6 +579,7 @@ const S_CONFIRM_DELETE: usize = 7;
 const S_BTN_SAVE: usize = 8;
 const S_BTN_RESET: usize = 9;
 const S_BTN_CANCEL: usize = 10;
+const S_HELP: usize = 11;
 
 #[derive(Debug, Clone)]
 enum Modal {
@@ -1531,7 +1532,7 @@ fn parse_extra_options(raw: &str) -> Vec<String> {
 }
 
 fn parse_tags(raw: &str) -> Vec<String> {
-    raw.split(|c| matches!(c, ';' | '；' | '\n'))
+    raw.split(|c| matches!(c, ';' | '；' | ',' | '，' | '\n'))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
@@ -1723,7 +1724,7 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
     let ratio: f64 = match state.panel_ratio.trim().parse() {
         Ok(r) => r,
         Err(_) => {
-            let msg = t!("panel.error.ratio_range", min = 0.05, max = 0.90).to_string();
+            let msg = t!("panel.error.ratio_range", min = "0.05", max = "0.90").to_string();
             return Some(error_modal(
                 error_title(),
                 msg,
@@ -1734,7 +1735,12 @@ fn save_settings_modal(app: &mut App, state: &SettingsState) -> Option<Modal> {
     let overlay_ratio: f64 = match state.overlay_ratio.trim().parse() {
         Ok(r) => r,
         Err(_) => {
-            let msg = t!("panel.error.overlay_ratio_range", min = 0.05, max = 0.90).to_string();
+            let msg = t!(
+                "panel.error.overlay_ratio_range",
+                min = "0.05",
+                max = "0.90"
+            )
+            .to_string();
             return Some(error_modal(
                 error_title(),
                 msg,
@@ -2554,22 +2560,48 @@ fn detail_lines(app: &App, row: &RowItem, width: usize) -> Vec<Line<'static>> {
     }
     lines.push(Line::from(""));
 
+    let value_indent = label_w + 2;
+    let stacked = width < value_indent + 12;
     for (label, value, style) in connection
         .into_iter()
         .chain(org.into_iter())
         .chain(credentials.into_iter())
     {
-        let pad = label_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
         let value_style = match style {
             DetailStyle::Normal => theme::text(),
             DetailStyle::Muted => theme::muted(),
             DetailStyle::Success => theme::success(),
             DetailStyle::Error => theme::error(),
         };
-        lines.push(Line::from(vec![
-            Span::styled(format!("{label}{}  ", " ".repeat(pad)), theme::muted()),
-            Span::styled(value, value_style),
-        ]));
+        if stacked {
+            lines.push(Line::from(Span::styled(
+                truncate_width(&label, width),
+                theme::muted(),
+            )));
+            let wrap_w = width.saturating_sub(2).max(4);
+            for part in wrap_width(&value, wrap_w) {
+                lines.push(Line::from(vec![
+                    Span::styled("  ", theme::text()),
+                    Span::styled(part, value_style),
+                ]));
+            }
+        } else {
+            let pad = label_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
+            let value_w = width.saturating_sub(value_indent).max(4);
+            for (i, part) in wrap_width(&value, value_w).into_iter().enumerate() {
+                if i == 0 {
+                    lines.push(Line::from(vec![
+                        Span::styled(format!("{label}{}  ", " ".repeat(pad)), theme::muted()),
+                        Span::styled(part, value_style),
+                    ]));
+                } else {
+                    lines.push(Line::from(vec![
+                        Span::styled(" ".repeat(value_indent), theme::text()),
+                        Span::styled(part, value_style),
+                    ]));
+                }
+            }
+        }
     }
 
     lines
@@ -4664,13 +4696,13 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     if state.panel_layout == "sidecar" {
         fields.push((
             S_RATIO,
-            t!("panel.settings.ratio", min = 0.05, max = 0.90).to_string(),
+            t!("panel.settings.ratio", min = "0.05", max = "0.90").to_string(),
             state.panel_ratio.clone(),
         ));
     } else {
         fields.push((
             S_OVERLAY_RATIO,
-            t!("panel.settings.overlay_ratio", min = 0.05, max = 0.90).to_string(),
+            t!("panel.settings.overlay_ratio", min = "0.05", max = "0.90").to_string(),
             state.overlay_ratio.clone(),
         ));
     }
@@ -4846,7 +4878,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     let help_w = (UnicodeWidthStr::width(help_text.as_str()) as u16).min(inner.width);
     if help_w > 0 {
         let help_rect = Rect::new(inner.x, btn_y, help_w, 1);
-        let style = if state.show_help {
+        let style = if state.show_help || state.focus == S_HELP {
             theme::form_focus()
         } else {
             theme::accent()
@@ -5134,6 +5166,7 @@ fn settings_visible_items(state: &SettingsState) -> Vec<usize> {
         S_BTN_SAVE,
         S_BTN_RESET,
         S_BTN_CANCEL,
+        S_HELP,
     ]
 }
 
@@ -5250,9 +5283,15 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
             return Some(Modal::Settings(state));
         }
         KeyCode::Char(' ') => {
-            if state.focus != S_RATIO && state.focus != S_OVERLAY_RATIO {
+            if state.focus == S_HELP {
+                state.show_help = !state.show_help;
+            } else if state.focus != S_RATIO && state.focus != S_OVERLAY_RATIO {
                 app.select = open_settings_select(&state, state.focus);
             }
+            return Some(Modal::Settings(state));
+        }
+        KeyCode::Char('i') => {
+            state.show_help = !state.show_help;
             return Some(Modal::Settings(state));
         }
         KeyCode::Enter => {
@@ -5260,6 +5299,10 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                 S_BTN_SAVE => save_settings_modal(app, &state),
                 S_BTN_RESET => stage_settings_reset(app, &state),
                 S_BTN_CANCEL => None,
+                S_HELP => {
+                    state.show_help = !state.show_help;
+                    Some(Modal::Settings(state))
+                }
                 S_LAYOUT | S_OPEN_MODE | S_AUTO_IMPORT | S_JUMP_ON_OPEN | S_CONFIRM_DELETE
                 | S_LANGUAGE => {
                     app.select = open_settings_select(&state, state.focus);
@@ -6995,8 +7038,11 @@ mod tests {
         let (_dir, paths) = temp_paths();
         let mut app = test_app(paths);
         handle_button(&mut app, Btn::Settings);
-        let sidecar_label = t!("panel.settings.ratio", min = 0.05, max = 0.90).to_string();
-        let overlay_label = t!("panel.settings.overlay_ratio", min = 0.05, max = 0.90).to_string();
+        let sidecar_label = t!("panel.settings.ratio", min = "0.05", max = "0.90").to_string();
+        let overlay_label =
+            t!("panel.settings.overlay_ratio", min = "0.05", max = "0.90").to_string();
+        assert!(overlay_label.contains("0.90"), "label: {overlay_label}");
+        assert!(sidecar_label.contains("0.90"), "label: {sidecar_label}");
         let text = render_text(&mut app, 100, 30);
         assert!(text.contains(&overlay_label), "{text}");
         assert!(!text.contains(&sidecar_label), "{text}");
@@ -7970,6 +8016,10 @@ mod tests {
             parse_tags(" prod ; db ； db\n新标签; my tag "),
             vec!["prod", "db", "db", "新标签", "my tag"]
         );
+        assert_eq!(
+            parse_tags("prod, db，新标签; my tag"),
+            vec!["prod", "db", "新标签", "my tag"]
+        );
         let (_dir, paths) = temp_paths();
         seed_hosts(&paths);
         let mut app = test_app(paths.clone());
@@ -8033,6 +8083,60 @@ mod tests {
             assert!(
                 text.contains(&label),
                 "missing localized detail label {key} ({label}):\n{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn detail_lines_wrap_aligned_and_stack() {
+        let (_dir, paths) = temp_paths();
+        seed_hosts(&paths);
+        let mut host = HostRecord::new("wide", "10.0.0.5");
+        host.notes =
+            "a long note value that needs to wrap across several lines of the detail pane".into();
+        service::create_host(&paths, &host).unwrap();
+        let mut app = test_app(paths);
+        let row = app
+            .rows
+            .iter()
+            .find(|r| r.alias == "wide")
+            .cloned()
+            .unwrap();
+        let line_text =
+            |line: &Line| -> String { line.spans.iter().map(|s| s.content.as_ref()).collect() };
+
+        // Wide enough for label + value: continuations align with the value.
+        let width = 60usize;
+        let lines = detail_lines(&app, &row, width);
+        let texts: Vec<String> = lines.iter().map(line_text).collect();
+        for t in &texts {
+            assert!(
+                UnicodeWidthStr::width(t.as_str()) <= width,
+                "line too wide ({width}): {t}"
+            );
+        }
+        let notes_label = t!("panel.detail.notes").to_string();
+        let notes_line = texts.iter().find(|t| t.contains(&notes_label)).unwrap();
+        let after = &notes_line[notes_label.len()..];
+        let leading = after.chars().take_while(|c| *c == ' ').count();
+        let value_indent = UnicodeWidthStr::width(&notes_line[..notes_label.len() + leading]);
+        let notes_idx = texts.iter().position(|t| t.contains(&notes_label)).unwrap();
+        let continuation = &texts[notes_idx + 1];
+        assert!(
+            continuation.starts_with(&" ".repeat(value_indent)),
+            "continuation not aligned at {value_indent}: {continuation}"
+        );
+
+        // Too narrow for two columns: label gets its own line, value indents 2.
+        let narrow_width = 16usize;
+        let lines = detail_lines(&app, &row, narrow_width);
+        let texts: Vec<String> = lines.iter().map(line_text).collect();
+        let notes_idx = texts.iter().position(|t| *t == notes_label).unwrap();
+        assert!(texts[notes_idx + 1].starts_with("  "));
+        for t in texts.iter().skip(3) {
+            assert!(
+                UnicodeWidthStr::width(t.as_str()) <= narrow_width,
+                "stacked line too wide ({narrow_width}): {t}"
             );
         }
     }
@@ -8497,6 +8601,42 @@ mod tests {
             !phrase.contains("******"),
             "unsaved passphrase empty: {phrase}"
         );
+    }
+
+    #[test]
+    fn settings_help_reachable_by_keyboard() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        handle_button(&mut app, Btn::Settings);
+        render_text(&mut app, 100, 30);
+        // Tabbing past the cancel button reaches the help item.
+        if let Some(Modal::Settings(state)) = &mut app.modal {
+            state.focus = S_BTN_CANCEL;
+        }
+        press_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::Settings(state)) if state.focus == S_HELP
+        ));
+        press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::Settings(state)) if state.show_help
+        ));
+        press_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::Settings(state)) if !state.show_help
+        ));
+        // The `i` shortcut toggles the same help overlay.
+        press_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE),
+        );
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::Settings(state)) if state.show_help
+        ));
     }
 
     #[test]

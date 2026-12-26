@@ -164,7 +164,7 @@ panel:
     proxy_jump: "ProxyJump"
     group: "Group"
     tags: "Tags"
-    tags_hint: "(separate tags with ;)"
+    tags_hint: "(separate tags with ; or ,)"
     notes: "Notes"
     extra_options: "Extra ssh options"
     extra_options_hint: "(separate options with ;)"
@@ -263,7 +263,7 @@ panel:
     action_copy: "Import"
     action_hide: "Hide"
   main:
-    bottom_hint: "↑↓ select · Enter connect · / search · n new · i scan · d delete · s settings · Esc close"
+    bottom_hint: "↑↓ select · Enter connect · / search · n new · i scan · d delete · s settings · l layout · Esc close"
     hover_new: "New host (n)"
     hover_layout: "Switch layout (l)"
     hover_settings: "Settings (s)"

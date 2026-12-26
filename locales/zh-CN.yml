@@ -164,7 +164,7 @@ panel:
     proxy_jump: "ProxyJump"
     group: "分组"
     tags: "标签"
-    tags_hint: "(多标签使用;隔开)"
+    tags_hint: "(多标签使用 ; 或 , 隔开)"
     notes: "备注"
     extra_options: "额外ssh选项"
     extra_options_hint: "(多参数使用;隔开)"
@@ -263,7 +263,7 @@ panel:
     action_copy: "导入"
     action_hide: "隐藏"
   main:
-    bottom_hint: "↑↓ 选择 · Enter 连接 · / 搜索 · n 新建 · i 扫描 · d 删除 · s 设置 · Esc 关闭"
+    bottom_hint: "↑↓ 选择 · Enter 连接 · / 搜索 · n 新建 · i 扫描 · d 删除 · s 设置 · l 布局 · Esc 关闭"
     hover_new: "新建主机 (n)"
     hover_layout: "切换布局 (l)"
     hover_settings: "设置 (s)"

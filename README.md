@@ -23,7 +23,7 @@ keyring-backed credentials and one-key connect.
 - Deleting a non-empty group asks how to handle its hosts: move them to the default group, or delete the hosts together with the group (including managed ssh_config entries and keyring credentials)
 - Managed hosts stored in `hosts.json`, exported to an `Include`d ssh_config fragment
 - Import / read-only view of existing `~/.ssh/config` hosts (including `Include` files); external hosts can be hidden or imported as managed hosts
-- Create, edit, copy and delete hosts with validation; optional group, semicolon-separated tags and notes
+- Create, edit, copy and delete hosts with validation; optional group, semicolon- or comma-separated tags and notes
 - Tags are shown in host rows as `#tag`, matched by search and listed in host details
 - Saved password/passphrase state is shown as `******` placeholders without exposing secrets and is preserved when saving untouched; secrets live in the system keyring (Linux Secret Service, macOS Keychain) with `rex-ssh askpass`
 - Test Connection uses unsaved form values, shows the result at the bottom of the form and never modifies `known_hosts`
