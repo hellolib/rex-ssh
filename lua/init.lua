@@ -23,18 +23,6 @@ local active_opts = {}
 local BIN_DEFAULT_NAME = "rex-ssh"
 local MACOS = nil
 
-local function is_windows()
-  local sep = package.config:sub(1, 1)
-  if sep == "\\" then
-    return true
-  end
-  local os_name = getenv("OS")
-  return os_name ~= nil and os_name:lower():find("windows", 1, true) ~= nil
-end
-
-local IS_WINDOWS = is_windows()
-local PATH_SEP = IS_WINDOWS and "\\" or "/"
-
 local function trim(s)
   if type(s) ~= "string" then
     return ""
@@ -51,6 +39,18 @@ local function getenv(name)
   end
   return nil
 end
+
+local function is_windows()
+  local sep = package.config:sub(1, 1)
+  if sep == "\\" then
+    return true
+  end
+  local os_name = getenv("OS")
+  return os_name ~= nil and os_name:lower():find("windows", 1, true) ~= nil
+end
+
+local IS_WINDOWS = is_windows()
+local PATH_SEP = IS_WINDOWS and "\\" or "/"
 
 local function expand_home(path)
   if type(path) ~= "string" then
