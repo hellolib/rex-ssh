@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.4.0
+
+- Windows support: native named-pipe IPC, loopback TCP fallback, Credential
+  Manager, system OpenSSH client, embedded Lua plugin, `install.ps1` and
+  `rex-ssh-windows-x86_64.exe` release asset
+- Settings help overlay is reachable from the keyboard (Tab + Enter, space, or
+  `i`), and the `i` item is part of the settings focus cycle
+- Ratio labels and validation errors consistently display `0.05-0.90`; bottom
+  hint now includes the `l` layout shortcut
+- Detail pane wraps long values with aligned continuation lines, or switches to
+  a stacked label/value layout in narrow panes instead of breaking columns
+- Tags accept commas as well as semicolons (`,` / `;`, full-width forms too);
+  the form hint and READMEs document both separators
+
 ## v0.3.2
 
 - macOS: default shortcut is `cmd+option+s` (matches README), runtime dir falls
