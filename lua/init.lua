@@ -15,13 +15,25 @@
 --   confirm_delete  ask before deleting a managed host (default true)
 --   language        "auto" | "zh-CN" | "en-US" (default "auto")
 --   bin             path to the rex-ssh binary (default: $REX_SSH_BIN or
---                   ~/.local/bin/rex-ssh)
+--                   ~/.local/bin/rex-ssh; on Windows %LOCALAPPDATA%\Programs\rex-ssh\rex-ssh.exe)
 
 local M = {}
 
 local active_opts = {}
 local BIN_DEFAULT_NAME = "rex-ssh"
 local MACOS = nil
+
+local function is_windows()
+  local sep = package.config:sub(1, 1)
+  if sep == "\\" then
+    return true
+  end
+  local os_name = getenv("OS")
+  return os_name ~= nil and os_name:lower():find("windows", 1, true) ~= nil
+end
+
+local IS_WINDOWS = is_windows()
+local PATH_SEP = IS_WINDOWS and "\\" or "/"
 
 local function trim(s)
   if type(s) ~= "string" then
@@ -44,11 +56,14 @@ local function expand_home(path)
   if type(path) ~= "string" then
     return path
   end
-  local home = getenv("HOME") or ""
+  local home = getenv("HOME") or getenv("USERPROFILE") or ""
   if path == "~" then
     return home
   end
   if path:sub(1, 2) == "~/" then
+    return home .. path:sub(2)
+  end
+  if path:sub(1, 2) == "~\\" then
     return home .. path:sub(2)
   end
   return path
@@ -85,15 +100,77 @@ end
 
 
 local function home_dir()
-  local h = getenv("HOME")
+  local h = getenv("HOME") or getenv("USERPROFILE")
   if h then
     return h
   end
-  local r = run_capture({ "sh", "-c", "printf %s \"$HOME\"" })
-  if r and type(r.stdout) == "string" and r.stdout ~= "" then
-    return trim(r.stdout)
+  if not IS_WINDOWS then
+    local r = run_capture({ "sh", "-c", "printf %s \"$HOME\"" })
+    if r and type(r.stdout) == "string" and r.stdout ~= "" then
+      return trim(r.stdout)
+    end
+  end
+  local drive = getenv("HOMEDRIVE")
+  local hpath = getenv("HOMEPATH")
+  if drive and hpath then
+    return drive .. hpath
+  end
+  if IS_WINDOWS then
+    return getenv("SystemDrive") and (getenv("SystemDrive") .. "\\Users\\Default") or "C:\\"
   end
   return "/tmp"
+end
+
+local function local_app_data()
+  return getenv("LOCALAPPDATA") or (home_dir() .. PATH_SEP .. "AppData" .. PATH_SEP .. "Local")
+end
+
+local function app_data()
+  return getenv("APPDATA") or (home_dir() .. PATH_SEP .. "AppData" .. PATH_SEP .. "Roaming")
+end
+
+local function default_bin_path()
+  if IS_WINDOWS then
+    return local_app_data() .. PATH_SEP .. "Programs" .. PATH_SEP .. "rex-ssh" .. PATH_SEP .. "rex-ssh.exe"
+  end
+  return home_dir() .. "/.local/bin/rex-ssh"
+end
+
+local function default_code_dir()
+  local rex_config = getenv("REX_CONFIG")
+  if rex_config then
+    if rex_config:lower():match("%.lua$") then
+      return rex_config:gsub("[\\/][^\\/]+$", "") .. PATH_SEP .. "rex-ssh"
+    end
+    return rex_config .. PATH_SEP .. "rex-ssh"
+  end
+  if IS_WINDOWS then
+    local cfg = getenv("XDG_CONFIG_HOME") or app_data()
+    return cfg .. PATH_SEP .. "rex" .. PATH_SEP .. "rex-ssh"
+  end
+  local cfg = getenv("XDG_CONFIG_HOME") or (home_dir() .. "/.config")
+  return cfg .. "/rex/rex-ssh"
+end
+
+local function command_exists(name)
+  if IS_WINDOWS then
+    local r = run_capture({ "where", name })
+    if r and r.ok and type(r.stdout) == "string" then
+      local p = trim(r.stdout:match("[^\r\n]+") or "")
+      if p ~= "" then
+        return p
+      end
+    end
+    return nil
+  end
+  local r = run_capture({ "sh", "-c", "command -v " .. name .. " 2>/dev/null" })
+  if r and type(r.stdout) == "string" and r.stdout ~= "" then
+    local p = trim(r.stdout)
+    if p ~= "" then
+      return p
+    end
+  end
+  return nil
 end
 
 local function data_dir()
@@ -103,18 +180,24 @@ local function data_dir()
   end
   local xdg = getenv("XDG_DATA_HOME")
   if xdg then
-    return expand_home(xdg) .. "/rex-ssh"
+    return expand_home(xdg) .. PATH_SEP .. "rex-ssh"
+  end
+  if IS_WINDOWS then
+    return local_app_data() .. PATH_SEP .. "rex-ssh"
   end
   return home_dir() .. "/.local/share/rex-ssh"
 end
 
 local function current_uid()
   local uid = getenv("UID") or ""
-  if uid == "" then
+  if uid == "" and not IS_WINDOWS then
     local r = run_capture({ "id", "-u" })
     if r and r.ok and type(r.stdout) == "string" then
       uid = trim(r.stdout)
     end
+  end
+  if uid == "" and IS_WINDOWS then
+    uid = getenv("USERNAME") or ""
   end
   if uid == "" then
     uid = "0"
@@ -123,6 +206,9 @@ local function current_uid()
 end
 
 local function runtime_dir()
+  if IS_WINDOWS then
+    return local_app_data() .. PATH_SEP .. "Temp" .. PATH_SEP .. "rex-ssh"
+  end
   local xdg = getenv("XDG_RUNTIME_DIR")
   if xdg then
     return expand_home(xdg) .. "/rex-ssh"
@@ -142,13 +228,13 @@ local function code_dir()
   end)
   local source = ok and info and info.source or ""
   local path = source:match("^@(.*)$") or source
-  if path:find("/") then
-    return path:match("^(.*)/[^/]+$") or "."
+  if path:find("[\\/]") then
+    return path:match("^(.*)[\\/][^\\/]+$") or "."
   end
   if active_opts.code_dir then
     return active_opts.code_dir
   end
-  return home_dir() .. "/.config/rex/rex-ssh"
+  return default_code_dir()
 end
 
 local function rex_bin()
@@ -156,32 +242,51 @@ local function rex_bin()
   if override and override ~= "" then
     return override
   end
-  local r = run_capture({ "sh", "-c", "command -v rex 2>/dev/null" })
-  if r and r.ok and type(r.stdout) == "string" then
-    local p = trim(r.stdout)
-    if p ~= "" then
-      return p
-    end
+  local found = command_exists(IS_WINDOWS and "rex.exe" or "rex")
+  if found then
+    return found
   end
   -- The Rex server often runs from a systemd unit whose PATH does not
   -- include ~/.local/bin, and on macOS the server app is launched with a
   -- minimal PATH that may not include its bundled CLI; fall back to the
   -- common install locations and the macOS app bundle.
-  for _, candidate in ipairs({
-    home_dir() .. "/.local/bin/rex",
-    "/usr/local/bin/rex",
-    "/opt/homebrew/bin/rex",
-    "/usr/bin/rex",
-    home_dir()
-      .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
-  }) do
+  local candidates = {}
+  if IS_WINDOWS then
+    local local_app = local_app_data()
+    local program_files = getenv("ProgramFiles") or "C:\\Program Files"
+    local program_files_x86 = getenv("ProgramFiles(x86)")
+    candidates = {
+      local_app .. PATH_SEP .. "Superlogical" .. PATH_SEP .. "Rex" .. PATH_SEP .. "bin" .. PATH_SEP .. "rex.exe",
+      local_app .. PATH_SEP .. "Programs" .. PATH_SEP .. "Rex" .. PATH_SEP .. "rex.exe",
+      local_app .. PATH_SEP .. "Programs" .. PATH_SEP .. "Rex Server" .. PATH_SEP .. "rex.exe",
+      program_files .. PATH_SEP .. "Rex" .. PATH_SEP .. "rex.exe",
+      program_files .. PATH_SEP .. "Rex Server" .. PATH_SEP .. "rex.exe",
+      home_dir() .. PATH_SEP .. ".local" .. PATH_SEP .. "bin" .. PATH_SEP .. "rex.exe",
+      "C:\\Program Files\\Rex\\rex.exe",
+      "C:\\Program Files\\Rex Server\\rex.exe",
+    }
+    if program_files_x86 and program_files_x86 ~= "" then
+      candidates[#candidates + 1] =
+        program_files_x86 .. PATH_SEP .. "Rex Server" .. PATH_SEP .. "rex.exe"
+    end
+  else
+    candidates = {
+      home_dir() .. "/.local/bin/rex",
+      "/usr/local/bin/rex",
+      "/opt/homebrew/bin/rex",
+      "/usr/bin/rex",
+      home_dir()
+        .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
+    }
+  end
+  for _, candidate in ipairs(candidates) do
     local f = io.open(candidate, "r")
     if f then
       f:close()
       return candidate
     end
   end
-  return "rex"
+  return IS_WINDOWS and "rex.exe" or "rex"
 end
 
 local function plugin_bin(opts)
@@ -190,7 +295,7 @@ local function plugin_bin(opts)
     candidate = getenv("REX_SSH_BIN")
   end
   if not candidate or candidate == "" then
-    return expand_home(home_dir() .. "/.local/bin/rex-ssh")
+    return default_bin_path()
   end
   return expand_home(candidate)
 end
@@ -302,6 +407,8 @@ local function server_endpoint()
     return ""
   end
   local fallback
+  local pipe_fallback
+  local tcp_fallback
   for _, listener in ipairs(status.listeners) do
     local ep = listener.endpoint
     if type(ep) == "string" and ep:match("^unix://") then
@@ -311,9 +418,23 @@ local function server_endpoint()
       if not fallback then
         fallback = ep
       end
+    elseif type(ep) == "string" and ep:match("^npipe://") then
+      if listener.primary then
+        return ep
+      end
+      if not pipe_fallback then
+        pipe_fallback = ep
+      end
+    elseif type(ep) == "string" and ep:match("^tcp://127%.0%.0%.1:") then
+      if listener.primary then
+        return ep
+      end
+      if not tcp_fallback then
+        tcp_fallback = ep
+      end
     end
   end
-  return fallback or ""
+  return fallback or pipe_fallback or tcp_fallback or ""
 end
 
 local function sanitize_name(s)
@@ -333,6 +454,9 @@ local function socket_path(session_id, window_id)
   local scope = sanitize_name(session_id)
   if window_id and window_id ~= "" then
     scope = scope .. "-" .. sanitize_name(window_id)
+  end
+  if IS_WINDOWS then
+    return "\\\\.\\pipe\\rex-ssh-" .. sanitize_name(uid) .. "-" .. scope
   end
   local dir = runtime_dir()
   local user = sanitize_name(uid)
@@ -367,6 +491,11 @@ local function find_panel(session_id, window_id)
     end
   end
   return nil
+end
+
+local function session_has_windows(session_id)
+  local view = rex.call("session.view", { session_id = session_id })
+  return type(view) == "table" and type(view.windows) == "table" and #view.windows > 0
 end
 
 local function close_panel(session_id, panel)
@@ -416,7 +545,7 @@ local function ensure_bridge(opts, ctx, session_id, window_id, sock, setup_json)
 
   local endpoint = server_endpoint()
   if endpoint == "" then
-    rex.log("rex-ssh: no local unix server endpoint found")
+    rex.log("rex-ssh: no local server endpoint found")
     return false
   end
 
@@ -436,7 +565,7 @@ local function ensure_bridge(opts, ctx, session_id, window_id, sock, setup_json)
     rex_bin(),
     "-S", endpoint,
     "do",
-    code_dir() .. "/bridge.lua",
+    code_dir() .. PATH_SEP .. "bridge.lua",
     "--session", session_id,
     "--args", args_json,
   }
@@ -479,6 +608,23 @@ function M.open_panel(ctx, opts)
   local layout_name, ratio, overlay_ratio = effective_layout(opts)
   local layout = panel_layout_node(opts, setup_json, sock)
   local created, err
+  -- Rex 1.x rejects session.new_layer / session.new_split with 409 when the
+  -- session is empty. Opening the panel as the first window guarantees a
+  -- visible panel instead of failing silently.
+  if not session_has_windows(session_id) then
+    rex.call("session.attach", { session_id = session_id })
+    created, err = rex.call("session.new_window", {
+      session_id = session_id,
+      window_label = "rex-ssh",
+      layout = layout,
+      focus = true,
+    })
+    if not created then
+      rex.log("rex-ssh: failed to open panel in empty session: " .. tostring(err))
+      return false
+    end
+    return true
+  end
   if layout_name == "overlay" then
     created, err = rex.call("session.new_layer", {
       session_id = session_id,
@@ -486,6 +632,17 @@ function M.open_panel(ctx, opts)
       focus = true,
       layout = layout,
     })
+    if not created then
+      -- A fresh `rex do` connection may not be attached to the target session
+      -- yet; attach and retry once before giving up.
+      rex.call("session.attach", { session_id = session_id })
+      created, err = rex.call("session.new_layer", {
+        session_id = session_id,
+        bounds = overlay_bounds(overlay_ratio),
+        focus = true,
+        layout = layout,
+      })
+    end
   else
     local params = {
       session_id = session_id,
@@ -499,6 +656,10 @@ function M.open_panel(ctx, opts)
       params.anchor_id = ctx.block_id
     end
     created, err = rex.call("session.new_split", params)
+    if not created then
+      rex.call("session.attach", { session_id = session_id })
+      created, err = rex.call("session.new_split", params)
+    end
   end
   if not created then
     rex.log("rex-ssh: failed to open panel: " .. tostring(err))

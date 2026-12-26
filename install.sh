@@ -47,7 +47,11 @@ find_rex_cli() {
     "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex" \
     "$HOME/.local/bin/rex" \
     "/usr/local/bin/rex" \
-    "/opt/homebrew/bin/rex"; do
+    "/opt/homebrew/bin/rex" \
+    "${LOCALAPPDATA:-$HOME/AppData/Local}/Superlogical/Rex/bin/rex.exe" \
+    "${LOCALAPPDATA:-$HOME/AppData/Local}/Programs/Rex/rex.exe" \
+    "${PROGRAMFILES:-C:/Program Files}/Rex Server/rex.exe" \
+    "${PROGRAMFILES:-C:/Program Files}/Rex/rex.exe"; do
     if [ -x "$candidate" ]; then
       printf '%s\n' "$candidate"
       return 0
@@ -57,8 +61,18 @@ find_rex_cli() {
 }
 
 HOME_DIR="${HOME:?HOME is not set}"
-CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME_DIR/.config}"
-DATA_HOME="${XDG_DATA_HOME:-$HOME_DIR/.local/share}"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    IS_WINDOWS=1
+    CONFIG_HOME="${XDG_CONFIG_HOME:-${APPDATA:-$HOME_DIR/AppData/Roaming}}"
+    DATA_HOME="${XDG_DATA_HOME:-${LOCALAPPDATA:-$HOME_DIR/AppData/Local}}"
+    ;;
+  *)
+    IS_WINDOWS=0
+    CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME_DIR/.config}"
+    DATA_HOME="${XDG_DATA_HOME:-$HOME_DIR/.local/share}"
+    ;;
+esac
 if [ -n "${REX_CONFIG:-}" ]; then
   case "$REX_CONFIG" in
     *.lua) REX_CONFIG_DIR="$(dirname "$REX_CONFIG")" ;;
@@ -70,8 +84,13 @@ fi
 
 CODE_DIR="${REX_SSH_CODE_DIR:-$REX_CONFIG_DIR/rex-ssh}"
 DATA_DIR="${REX_SSH_DATA_DIR:-$DATA_HOME/rex-ssh}"
-BIN_PATH="${REX_SSH_BIN:-$HOME_DIR/.local/bin/rex-ssh}"
-ASKPASS_PATH="${REX_SSH_ASKPASS:-$(dirname "$BIN_PATH")/rex-ssh-askpass}"
+if [ "$IS_WINDOWS" = "1" ]; then
+  BIN_PATH="${REX_SSH_BIN:-$DATA_HOME/Programs/rex-ssh/rex-ssh.exe}"
+  ASKPASS_PATH="${REX_SSH_ASKPASS:-$(dirname "$BIN_PATH")/rex-ssh-askpass.exe}"
+else
+  BIN_PATH="${REX_SSH_BIN:-$HOME_DIR/.local/bin/rex-ssh}"
+  ASKPASS_PATH="${REX_SSH_ASKPASS:-$(dirname "$BIN_PATH")/rex-ssh-askpass}"
+fi
 REPO_URL="${REX_SSH_REPO:-https://github.com/hellolib/rex-ssh.git}"
 REPO_SLUG="${REX_SSH_RELEASE_REPO:-hellolib/rex-ssh}"
 VERSION="${REX_SSH_VERSION:-latest}"
@@ -154,6 +173,7 @@ else
   case "$OS" in
     Linux) OS_NAME="linux" ;;
     Darwin) OS_NAME="macos" ;;
+    MINGW*|MSYS*|CYGWIN*) OS_NAME="windows" ;;
     *) die "unsupported OS: $OS" ;;
   esac
   case "$ARCH" in
@@ -162,6 +182,9 @@ else
     *) die "unsupported architecture: $ARCH" ;;
   esac
   ASSET="rex-ssh-${OS_NAME}-${ARCH_NAME}"
+  if [ "$IS_WINDOWS" = "1" ]; then
+    ASSET="${ASSET}.exe"
+  fi
   if [ "$VERSION" = "latest" ]; then
     BASE_URL="https://github.com/$REPO_SLUG/releases/latest/download"
   else
@@ -191,8 +214,11 @@ else
   install_binary_atomic "$TMP_DIR/$ASSET"
 fi
 
-# Askpass entry point: a symlink named rex-ssh-askpass to the same binary.
-ln -sf "$BIN_PATH" "$ASKPASS_PATH"
+# Askpass: the binary calls itself with REX_SSH_ASKPASS_MODE=1. A symlink is
+# kept on Unix for backwards compatibility with explicit `rex-ssh-askpass` use.
+if [ "$IS_WINDOWS" != "1" ]; then
+  ln -sf "$BIN_PATH" "$ASKPASS_PATH"
+fi
 
 # ---------------------------------------------------------------------------
 # 3. Initialize data, managed ssh config, Include and Rex init.lua
@@ -212,7 +238,6 @@ fi
 
 info "installed rex-ssh"
 printf '    binary : %s\n' "$BIN_PATH"
-printf '    askpass: %s\n' "$ASKPASS_PATH"
 printf '    code   : %s\n' "$CODE_DIR"
 printf '    data   : %s\n' "$DATA_DIR"
 printf '    ssh    : %s (Include managed fragment %s/ssh_config)\n' "$SSH_CONFIG" "$DATA_DIR"

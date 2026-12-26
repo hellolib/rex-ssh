@@ -27,6 +27,7 @@ struct SocketCleanup {
 impl Drop for SocketCleanup {
     fn drop(&mut self) {
         let fs = current().fs();
+        #[cfg(not(target_os = "windows"))]
         let _ = fs.remove_file(&self.socket);
         let _ = fs.remove_file(&self.pid_path);
     }
@@ -63,6 +64,26 @@ fn prune_pending(pending: &Arc<Mutex<HashMap<String, PendingRequest>>>) {
     }
 }
 
+fn pid_path_for(socket_path: &str) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(name) = socket_path.strip_prefix(r"\\.\pipe\") {
+            let sanitized: String = name
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            return std::env::temp_dir().join(format!("rex-ssh-{sanitized}.pid"));
+        }
+    }
+    PathBuf::from(format!("{socket_path}.pid"))
+}
+
 fn helper_loop(socket_path: &str) -> Result<(), String> {
     let path = PathBuf::from(socket_path);
     let ipc = current().ipc();
@@ -70,7 +91,7 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
         ipc.prepare_runtime_dir(parent)?;
     }
     let listener = ipc.bind_listener(&path).map_err(|e| e.to_string())?;
-    let pid_path = PathBuf::from(format!("{socket_path}.pid"));
+    let pid_path = pid_path_for(socket_path);
     let fs = current().fs();
     let _ = fs.remove_file(&pid_path);
     let _ = fs.write_atomic(
@@ -97,7 +118,7 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
             match reader.read_line(&mut line) {
                 Ok(0) => break,
                 Ok(_) => {
-                    let trimmed = line.trim();
+                    let trimmed = line.trim().trim_start_matches('\u{feff}');
                     if trimmed.is_empty() {
                         continue;
                     }
@@ -175,7 +196,7 @@ fn handle_client(
     let mut write_stream = stream;
     let writer_thread = std::thread::spawn(move || {
         for line in rx {
-            if write_stream.write_all(line.as_bytes()).is_err() {
+            if let Err(e) = write_stream.write_all(line.as_bytes()) {
                 break;
             }
             if write_stream.write_all(b"\n").is_err() {

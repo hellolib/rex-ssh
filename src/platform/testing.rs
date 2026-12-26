@@ -3,11 +3,26 @@ use crate::platform::traits::{
     CredentialStore, FileSystem, LocalIpc, Platform, ProcessManager, SignalHandler, TerminalInput,
     UrlOpener,
 };
-use crate::platform::unix::fs::UnixFileSystem;
-use crate::platform::unix::ipc::UnixLocalIpc;
-use crate::platform::unix::process::UnixProcessManager;
-use crate::platform::unix::signal::UnixSignalHandler;
-use crate::platform::unix::terminal::UnixTerminal;
+#[cfg(unix)]
+use crate::platform::unix::fs::UnixFileSystem as PlatformFileSystem;
+#[cfg(unix)]
+use crate::platform::unix::ipc::UnixLocalIpc as PlatformLocalIpc;
+#[cfg(unix)]
+use crate::platform::unix::process::UnixProcessManager as PlatformProcessManager;
+#[cfg(unix)]
+use crate::platform::unix::signal::UnixSignalHandler as PlatformSignalHandler;
+#[cfg(unix)]
+use crate::platform::unix::terminal::UnixTerminal as PlatformTerminal;
+#[cfg(target_os = "windows")]
+use crate::platform::windows::fs::WindowsFileSystem as PlatformFileSystem;
+#[cfg(target_os = "windows")]
+use crate::platform::windows::ipc::WindowsLocalIpc as PlatformLocalIpc;
+#[cfg(target_os = "windows")]
+use crate::platform::windows::process::WindowsProcessManager as PlatformProcessManager;
+#[cfg(target_os = "windows")]
+use crate::platform::windows::signal::WindowsSignalHandler as PlatformSignalHandler;
+#[cfg(target_os = "windows")]
+use crate::platform::windows::terminal::WindowsTerminal as PlatformTerminal;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -68,24 +83,24 @@ impl UrlOpener for TestUrlOpener {
 
 struct TestPlatform {
     credentials: MemoryCredentialStore,
-    fs: UnixFileSystem,
-    processes: UnixProcessManager,
-    terminal: UnixTerminal,
-    ipc: UnixLocalIpc,
+    fs: PlatformFileSystem,
+    processes: PlatformProcessManager,
+    terminal: PlatformTerminal,
+    ipc: PlatformLocalIpc,
     urls: TestUrlOpener,
-    signals: UnixSignalHandler,
+    signals: PlatformSignalHandler,
 }
 
 impl TestPlatform {
     fn new() -> Self {
         Self {
             credentials: MemoryCredentialStore::new(),
-            fs: UnixFileSystem::new(),
-            processes: UnixProcessManager::new(),
-            terminal: UnixTerminal::new(),
-            ipc: UnixLocalIpc::new(),
+            fs: PlatformFileSystem::new(),
+            processes: PlatformProcessManager::new(),
+            terminal: PlatformTerminal::new(),
+            ipc: PlatformLocalIpc::new(),
             urls: TestUrlOpener,
-            signals: UnixSignalHandler::new(),
+            signals: PlatformSignalHandler::new(),
         }
     }
 }
@@ -120,7 +135,14 @@ impl Platform for TestPlatform {
     }
 
     fn runtime_dir(&self, xdg_runtime_dir: Option<&Path>, home: &Path) -> PathBuf {
-        crate::platform::unix::runtime_dir(xdg_runtime_dir, home)
+        #[cfg(unix)]
+        {
+            crate::platform::unix::runtime_dir(xdg_runtime_dir, home)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            crate::platform::windows::runtime_dir(xdg_runtime_dir, home)
+        }
     }
 }
 

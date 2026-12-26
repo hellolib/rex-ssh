@@ -30,9 +30,9 @@
 
 ## 运行要求
 
-- 带本地 Unix 端点的 Rex 服务（Linux 和 macOS）
-- OpenSSH（`ssh`）
-- 保存密码需要系统凭据存储：Linux 使用 Secret Service，macOS 使用 Keychain。没有凭据存储时，仍可在终端提示中手动输入密码，或使用 `ssh-agent` / SSH 密钥。
+- 带本地端点的 Rex 服务（Linux/macOS 使用 Unix socket，Windows 使用命名管道或本机回环 TCP）
+- OpenSSH（`ssh`；Windows 使用系统自带 `C:\Windows\System32\OpenSSH` 中的 OpenSSH Client）
+- 保存密码需要系统凭据存储：Linux 使用 Secret Service，macOS 使用 Keychain，Windows 使用 Credential Manager。没有凭据存储时，仍可在终端提示中手动输入密码，或使用 `ssh-agent` / SSH 密钥。
 - 仅在从源码构建时需要 Rust 工具链
 
 ## 安装
@@ -49,9 +49,11 @@
 curl -fsSL https://github.com/hellolib/rex-ssh/releases/latest/download/install.sh | bash
 ```
 
-安装脚本会把 Lua 插件复制到 `~/.config/rex/rex-ssh/`，安装 `~/.local/bin/rex-ssh`（以及 `rex-ssh-askpass` 软链接），运行 `rex-ssh init` 创建数据目录、托管 ssh_config 片段、在 `~/.ssh/config` 中添加托管 `Include`，并在 `~/.config/rex/init.lua` 中添加 `require("rex-ssh").setup{}` 配置块，然后重载 Rex。所有步骤都在用户级完成且可重复执行；修改过的配置会备份到 `~/.local/share/rex-ssh/backups/`（每个文件最多保留 5 份）。
+安装脚本会把 Lua 插件复制到 `~/.config/rex/rex-ssh/`，安装 `~/.local/bin/rex-ssh`，运行 `rex-ssh init` 创建数据目录、托管 ssh_config 片段、在 `~/.ssh/config` 中添加托管 `Include`，并在 `~/.config/rex/init.lua` 中添加 `require("rex-ssh").setup{}` 配置块，然后重载 Rex。所有步骤都在用户级完成且可重复执行；修改过的配置会备份到 `~/.local/share/rex-ssh/backups/`（每个文件最多保留 5 份）。
 
 macOS：安装方式和上面相同。release 提供 `rex-ssh-macos-aarch64` 和 `rex-ssh-macos-x86_64` 二进制，安装脚本会先校验 `SHA256SUMS`；`./install.sh --from-source` 只用于本地 Rust 工具链编译。如果 `rex` 不在 `PATH` 中，安装脚本和插件会改用 `Rex Server.app` 内置的 CLI。保存的凭据会存入登录 Keychain，服务名为 `rex-ssh`；首次读取时 macOS 可能会弹出钥匙串访问授权提示。
+
+Windows：release 提供 `rex-ssh-windows-x86_64.exe` 和 `install.ps1`。运行 `powershell -ExecutionPolicy Bypass -File install.ps1`（下载校验后安装到 `%LOCALAPPDATA%\Programs\rex-ssh\rex-ssh.exe` 并执行 `rex-ssh.exe init`），或手动复制二进制后运行 `rex-ssh.exe init`。`init` 也会把内嵌的 Lua 插件写到 `%APPDATA%\rex\rex-ssh`。保存的凭据写入 Windows Credential Manager，服务名为 `rex-ssh`。
 
 ## 配置
 

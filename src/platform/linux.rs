@@ -1,5 +1,5 @@
+use crate::platform::native_keyring::KeyringProbePolicy;
 use crate::platform::traits::Platform;
-use crate::platform::unix::keyring::KeyringProbePolicy;
 use crate::platform::unix::UnixPlatform;
 use std::sync::Arc;
 

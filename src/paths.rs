@@ -17,6 +17,7 @@ pub struct Paths {
     pub init_lua: PathBuf,
     pub bin_path: PathBuf,
     pub askpass_path: PathBuf,
+    pub askpass_override: bool,
     pub runtime_dir: PathBuf,
 }
 
@@ -25,6 +26,9 @@ fn expand_tilde(raw: &str, home: &Path) -> PathBuf {
         return home.to_path_buf();
     }
     if let Some(rest) = raw.strip_prefix("~/") {
+        return home.join(rest);
+    }
+    if let Some(rest) = raw.strip_prefix("~\\") {
         return home.join(rest);
     }
     PathBuf::from(raw)
@@ -42,11 +46,34 @@ impl Paths {
                 .map(|(_, v)| v.clone())
                 .filter(|v| !v.trim().is_empty())
         };
+        #[cfg(target_os = "windows")]
+        let home = PathBuf::from(
+            get("HOME")
+                .or_else(|| get("USERPROFILE"))
+                .or_else(|| match (get("HOMEDRIVE"), get("HOMEPATH")) {
+                    (Some(drive), Some(path)) => Some(format!("{drive}{path}")),
+                    _ => None,
+                })
+                .unwrap_or_else(|| "C:\\".to_string()),
+        );
+        #[cfg(not(target_os = "windows"))]
         let home = PathBuf::from(get("HOME").unwrap_or_else(|| "/".to_string()));
 
+        #[cfg(target_os = "windows")]
+        let xdg_config = get("XDG_CONFIG_HOME")
+            .or_else(|| get("APPDATA"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"));
+        #[cfg(target_os = "windows")]
+        let xdg_data = get("XDG_DATA_HOME")
+            .or_else(|| get("LOCALAPPDATA"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        #[cfg(not(target_os = "windows"))]
         let xdg_config = get("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".config"));
+        #[cfg(not(target_os = "windows"))]
         let xdg_data = get("XDG_DATA_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".local/share"));
@@ -81,15 +108,23 @@ impl Paths {
             .unwrap_or_else(|| rex_config_dir.join("init.lua"));
         let bin_path = get("REX_SSH_BIN")
             .map(|v| expand_tilde(&v, &home))
-            .unwrap_or_else(|| home.join(".local/bin/rex-ssh"));
+            .unwrap_or_else(|| {
+                #[cfg(target_os = "windows")]
+                {
+                    xdg_data
+                        .join("Programs")
+                        .join("rex-ssh")
+                        .join("rex-ssh.exe")
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    home.join(".local/bin/rex-ssh")
+                }
+            });
+        let askpass_override = get("REX_SSH_ASKPASS").is_some();
         let askpass_path = get("REX_SSH_ASKPASS")
             .map(|v| expand_tilde(&v, &home))
-            .unwrap_or_else(|| {
-                bin_path
-                    .parent()
-                    .map(|d| d.join("rex-ssh-askpass"))
-                    .unwrap_or_else(|| PathBuf::from("rex-ssh-askpass"))
-            });
+            .unwrap_or_else(|| bin_path.clone());
         let xdg_runtime = get("XDG_RUNTIME_DIR").map(|v| expand_tilde(&v, &home));
         let runtime_dir = crate::platform::current().runtime_dir(xdg_runtime.as_deref(), &home);
 
@@ -108,6 +143,7 @@ impl Paths {
             init_lua,
             bin_path,
             askpass_path,
+            askpass_override,
             runtime_dir,
         }
     }

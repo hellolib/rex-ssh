@@ -1,5 +1,7 @@
 pub mod traits;
 
+pub mod native_keyring;
+
 #[cfg(unix)]
 mod unix;
 
@@ -7,6 +9,8 @@ mod unix;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[cfg(test)]
 mod testing;
@@ -43,8 +47,15 @@ fn default_platform() -> Arc<dyn Platform> {
     {
         macos::platform()
     }
-    #[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos"))))]
+    #[cfg(all(not(test), target_os = "windows"))]
     {
-        compile_error!("rex-ssh currently supports Linux and macOS only")
+        windows::platform()
+    }
+    #[cfg(all(
+        not(test),
+        not(any(target_os = "linux", target_os = "macos", target_os = "windows"))
+    ))]
+    {
+        compile_error!("rex-ssh currently supports Linux, macOS and Windows only")
     }
 }

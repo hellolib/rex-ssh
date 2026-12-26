@@ -243,7 +243,8 @@ pub fn quote_ssh_value(value: &str) -> String {
 }
 
 pub fn normalize_identity_path(path: &str, home: &std::path::Path) -> String {
-    let expanded = if let Some(rest) = path.strip_prefix("~/") {
+    let expanded = if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"))
+    {
         home.join(rest).to_string_lossy().into_owned()
     } else if path == "~" {
         home.to_string_lossy().into_owned()
