@@ -67,12 +67,20 @@ CLI bundled in `Rex Server.app`. Saved credentials go to the login Keychain unde
 service `rex-ssh`; macOS may prompt for Keychain access the first time `rex-ssh`
 reads them.
 
-Windows: releases ship `rex-ssh-windows-x86_64.exe` and `install.ps1`. Run
-`powershell -ExecutionPolicy Bypass -File install.ps1` (downloads and verifies the
-binary, installs to `%LOCALAPPDATA%\Programs\rex-ssh\rex-ssh.exe`, then runs
-`rex-ssh.exe init`), or copy the binary manually and run `rex-ssh.exe init`. `init`
-also writes the embedded Lua plugin next to `%APPDATA%\rex\rex-ssh`. Saved
-credentials go to Windows Credential Manager under service `rex-ssh`.
+On Windows use PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+# or from a release:
+irm https://github.com/hellolib/rex-ssh/releases/latest/download/install.ps1 | iex
+```
+
+`install.ps1` downloads `rex-ssh-windows-x86_64.exe` (or installs
+`REX_SSH_BIN_SRC`), verifies `SHA256SUMS`, installs to
+`%LOCALAPPDATA%\Programs\rex-ssh\rex-ssh.exe`, and runs `rex-ssh.exe init`. `init`
+writes the embedded Lua plugin to `%APPDATA%\rex\rex-ssh`; you can also copy the
+binary manually and run `rex-ssh.exe init`. Saved credentials go to Windows
+Credential Manager under service `rex-ssh`.
 
 ## Configuration
 

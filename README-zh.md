@@ -50,7 +50,15 @@ curl -fsSL https://github.com/hellolib/rex-ssh/releases/latest/download/install.
 
 macOS：安装方式和上面相同。release 提供 `rex-ssh-macos-aarch64` 和 `rex-ssh-macos-x86_64` 二进制，安装脚本会先校验 `SHA256SUMS`；`./install.sh --from-source` 只用于本地 Rust 工具链编译。如果 `rex` 不在 `PATH` 中，安装脚本和插件会改用 `Rex Server.app` 内置的 CLI。保存的凭据会存入登录 Keychain，服务名为 `rex-ssh`；首次读取时 macOS 可能会弹出钥匙串访问授权提示。
 
-Windows：release 提供 `rex-ssh-windows-x86_64.exe` 和 `install.ps1`。运行 `powershell -ExecutionPolicy Bypass -File install.ps1`（下载校验后安装到 `%LOCALAPPDATA%\Programs\rex-ssh\rex-ssh.exe` 并执行 `rex-ssh.exe init`），或手动复制二进制后运行 `rex-ssh.exe init`。`init` 也会把内嵌的 Lua 插件写到 `%APPDATA%\rex\rex-ssh`。保存的凭据写入 Windows Credential Manager，服务名为 `rex-ssh`。
+Windows 下使用 PowerShell 安装：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+# 或直接从 release 安装：
+irm https://github.com/hellolib/rex-ssh/releases/latest/download/install.ps1 | iex
+```
+
+`install.ps1` 会下载 `rex-ssh-windows-x86_64.exe`（或使用 `REX_SSH_BIN_SRC`），校验 `SHA256SUMS`，安装到 `%LOCALAPPDATA%\Programs\rex-ssh\rex-ssh.exe` 并执行 `rex-ssh.exe init`。`init` 会把内嵌的 Lua 插件写到 `%APPDATA%\rex\rex-ssh`；也可手动复制二进制后运行 `rex-ssh.exe init`。保存的凭据写入 Windows Credential Manager，服务名为 `rex-ssh`。
 
 ## 配置
 
