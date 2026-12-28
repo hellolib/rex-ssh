@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Input boxes keep the tail of long values visible behind a leading ellipsis
+  (`…`) instead of cutting the end, and a focused non-empty field shows a
+  trailing `×` clear glyph that empties the field on click.
 - Modal key hints share one line in the bottom-left corner of the dialog, with
   buttons always right-aligned (wrapped rows included) so the hint never has to
   wrap or push the dialog taller.
