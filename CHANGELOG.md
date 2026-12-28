@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Inline status lines (form validation errors, settings errors, ssh group input
+  errors, test results) keep one blank row above and below, and every dialog
+  keeps exactly one blank row between its content and the button row.
 - Input boxes keep the tail of long values visible behind a leading ellipsis
   (`…`) instead of cutting the end, and a focused non-empty field shows a
   trailing `×` clear glyph that empties the field on click.

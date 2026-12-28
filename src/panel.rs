@@ -3787,7 +3787,7 @@ fn draw_group_input(
     value: &str,
     error: Option<&str>,
 ) {
-    let rows = if error.is_some() { 8 } else { 7 };
+    let rows = if error.is_some() { 7 } else { 5 };
     let area = centered_rect_rows(MODAL_WIDTH_PERCENT, rows, full_area);
     f.render_widget(Clear, area);
     let title = if rename_from.is_some() {
@@ -3797,7 +3797,7 @@ fn draw_group_input(
     };
     let (block, inner) = modal_block(&title, area);
     f.render_widget(block, area);
-    if inner.height < 4 || inner.width < 20 {
+    if inner.height < 3 || inner.width < 20 {
         return;
     }
     let label_w = if inner.width >= 64 {
@@ -3841,10 +3841,10 @@ fn draw_group_input(
         }
     }
     if let Some(err) = error {
-        if inner.height >= 2 {
+        if inner.height >= 4 {
             f.render_widget(
                 Paragraph::new(truncate_width(err, inner.width as usize)).style(theme::error()),
-                Rect::new(inner.x, inner.y + 1, inner.width, 1),
+                Rect::new(inner.x, inner.y + 2, inner.width, 1),
             );
         }
     }
@@ -3946,9 +3946,9 @@ fn draw_group_delete_modal(
     };
     let btn_rows = button_rows_needed(inner_w, &buttons);
     let extra = if count == 0 {
-        1 + btn_rows
+        btn_rows
     } else {
-        1 + choice_rows + 1 + btn_rows
+        choice_rows + 1 + btn_rows
     };
     let area = centered_rect_rows(MODAL_WIDTH_PERCENT, msg_lines + extra + 3, full_area);
     f.render_widget(Clear, area);
@@ -4064,11 +4064,11 @@ fn draw_confirm_modal(
     let percent_x = MODAL_WIDTH_PERCENT;
     let text_w = modal_width(percent_x, full_area).saturating_sub(4).max(4) as usize;
     let msg_lines = wrapped_line_count(message, text_w);
-    let area = centered_rect_rows(percent_x, msg_lines + 5, full_area);
+    let area = centered_rect_rows(percent_x, msg_lines + 4, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(title, area);
     f.render_widget(block, area);
-    let msg_h = inner.height.saturating_sub(3);
+    let msg_h = inner.height.saturating_sub(2);
     let msg_rect = Rect::new(inner.x, inner.y, inner.width, msg_h);
     f.render_widget(wrapped_text(message, inner.width as usize), msg_rect);
     let y = inner.y + inner.height.saturating_sub(1);
@@ -4093,11 +4093,11 @@ fn draw_message_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str
     let percent_x = MODAL_WIDTH_PERCENT;
     let text_w = modal_width(percent_x, full_area).saturating_sub(4).max(4) as usize;
     let msg_lines = wrapped_line_count(message, text_w);
-    let area = centered_rect_rows(percent_x, msg_lines + 5, full_area);
+    let area = centered_rect_rows(percent_x, msg_lines + 4, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(title, area);
     f.render_widget(block, area);
-    let msg_h = inner.height.saturating_sub(3);
+    let msg_h = inner.height.saturating_sub(2);
     if inner.width > 0 && msg_h > 0 {
         f.render_widget(
             Paragraph::new(wrapped_text(message, inner.width as usize)),
@@ -4126,14 +4126,14 @@ fn draw_error_modal(f: &mut Frame, app: &mut App, full_area: Rect, title: &str, 
     let percent_x = MODAL_WIDTH_PERCENT;
     let text_w = modal_width(percent_x, full_area).saturating_sub(4).max(4) as usize;
     let msg_lines = wrapped_line_count(message, text_w);
-    let area = centered_rect_rows(percent_x, msg_lines + 5, full_area);
+    let area = centered_rect_rows(percent_x, msg_lines + 4, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(title, area);
     f.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
         return;
     }
-    let msg_h = inner.height.saturating_sub(3);
+    let msg_h = inner.height.saturating_sub(2);
     if msg_h > 0 {
         f.render_widget(
             Paragraph::new(wrapped_text(message, inner.width as usize)),
@@ -4486,11 +4486,31 @@ fn draw_host_key_confirm(
     prompt: &crate::ssh::HostKeyPrompt,
     focus: usize,
 ) {
-    let area = centered_rect(MODAL_WIDTH_PERCENT, 52, full_area);
+    let buttons = [
+        (
+            Btn::HostKeyCancel,
+            t!("panel.host_key.cancel").to_string(),
+            focus == 1,
+            false,
+        ),
+        (
+            Btn::HostKeyConfirm,
+            t!("panel.host_key.confirm").to_string(),
+            focus == 0,
+            false,
+        ),
+    ];
+    let est_inner_w = modal_width(MODAL_WIDTH_PERCENT, full_area).saturating_sub(4);
+    let btn_rows = button_rows_needed(est_inner_w, &buttons);
+    // intro + warning + blank + one row per fingerprint + one blank above the
+    // buttons + the button rows + the two border rows.
+    let rows = (2 + prompt.entries.len() as u16) + 1 + btn_rows + 2;
+    let rows = rows.max(6);
+    let area = centered_rect_rows(MODAL_WIDTH_PERCENT, rows, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(&t!("panel.host_key.title"), area);
     f.render_widget(block, area);
-    if inner.width < 20 || inner.height < 6 {
+    if inner.width < 20 || inner.height < 4 {
         return;
     }
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -4505,7 +4525,6 @@ fn draw_host_key_confirm(
         truncate_width(&t!("panel.host_key.warning"), inner.width as usize),
         theme::secondary(),
     )));
-    lines.push(Line::from(""));
     for entry in &prompt.entries {
         let type_label = match entry.key_type.as_str() {
             "ssh-ed25519" => "ED25519",
@@ -4522,27 +4541,12 @@ fn draw_host_key_confirm(
             Span::styled(entry.fingerprint.clone(), theme::text()),
         ]));
     }
-    let text_h = inner.height.saturating_sub(3);
+    let text_h = inner.height.saturating_sub(btn_rows + 1);
     f.render_widget(
         Paragraph::new(Text::from(lines)),
         Rect::new(inner.x, inner.y, inner.width, text_h),
     );
     let y = inner.y + inner.height.saturating_sub(1);
-    let buttons = [
-        (
-            Btn::HostKeyCancel,
-            t!("panel.host_key.cancel").to_string(),
-            focus == 1,
-            false,
-        ),
-        (
-            Btn::HostKeyConfirm,
-            t!("panel.host_key.confirm").to_string(),
-            focus == 0,
-            false,
-        ),
-    ];
-    let btn_rows = button_rows_needed(inner.width, &buttons);
     draw_button_flow(f, app, inner, y, inner.y + inner.height, &buttons);
     draw_modal_hint(
         f,
@@ -4592,8 +4596,13 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     ];
     let all = [buttons[0].clone(), test_button.clone(), buttons[1].clone()];
     let btn_rows = button_rows_needed(inner_w_est, &all);
-    let status_h = error_h + keyring_h + result_h;
-    let desired_rows = field_rows + 1 + status_h + btn_rows + 3;
+    let status_lines = error_h + keyring_h + result_h;
+    let status_block = if status_lines > 0 {
+        status_lines + 1
+    } else {
+        0
+    };
+    let desired_rows = field_rows + status_block + 1 + btn_rows + 2;
     let area = centered_rect_rows(MODAL_WIDTH_PERCENT, desired_rows, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(&title, area);
@@ -4601,7 +4610,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     if inner.height < 6 || inner.width < 20 {
         return;
     }
-    let fields_h = inner.height.saturating_sub(status_h + btn_rows + 2);
+    let fields_h = field_rows;
     let label_w = if inner.width >= 64 {
         18usize
     } else if inner.width >= 44 {
@@ -4718,7 +4727,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
 
     let fields_rect = Rect::new(inner.x, inner.y, inner.width, fields_h);
     f.render_widget(Paragraph::new(Text::from(lines)), fields_rect);
-    let mut y = inner.y + inner.height.saturating_sub(btn_rows + status_h + 1);
+    let mut y = inner.y + field_rows + if status_lines > 0 { 1 } else { 0 };
     if let Some(err) = &form.error {
         f.render_widget(
             Paragraph::new(truncate_width(
@@ -4864,7 +4873,30 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             on_off(state.show_key_hints),
         ),
     ]);
-    let desired_rows = fields.len() as u16 + 2 + 5 + u16::from(state.error.is_some());
+    let buttons = [
+        (
+            Btn::SettingsCancel,
+            t!("panel.modal.settings_cancel").to_string(),
+            state.focus == S_BTN_CANCEL,
+            false,
+        ),
+        (
+            Btn::SettingsReset,
+            t!("panel.modal.settings_reset").to_string(),
+            state.focus == S_BTN_RESET,
+            false,
+        ),
+        (
+            Btn::SettingsSave,
+            t!("panel.modal.settings_save").to_string(),
+            state.focus == S_BTN_SAVE,
+            false,
+        ),
+    ];
+    let est_inner_w = modal_width(MODAL_WIDTH_PERCENT, full_area).saturating_sub(4);
+    let btn_rows = button_rows_needed(est_inner_w, &buttons);
+    let status_h = if state.error.is_some() { 2 } else { 0 };
+    let desired_rows = fields.len() as u16 + 2 + 3 + btn_rows + status_h;
     let area = centered_rect_rows(MODAL_WIDTH_PERCENT, desired_rows, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(&t!("panel.settings.title"), area);
@@ -4937,7 +4969,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         field_rows.push((idx, lines.len() as u16));
         lines.push(Line::from(spans));
     }
-    let fields_h = inner.height.saturating_sub(3);
+    let fields_h = inner.height.saturating_sub(btn_rows + 1 + status_h);
     f.render_widget(
         Paragraph::new(Text::from(lines)),
         Rect::new(inner.x, inner.y, inner.width, fields_h),
@@ -4969,26 +5001,6 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             }
         }
     }
-    let buttons = [
-        (
-            Btn::SettingsCancel,
-            t!("panel.modal.settings_cancel").to_string(),
-            state.focus == S_BTN_CANCEL,
-            false,
-        ),
-        (
-            Btn::SettingsReset,
-            t!("panel.modal.settings_reset").to_string(),
-            state.focus == S_BTN_RESET,
-            false,
-        ),
-        (
-            Btn::SettingsSave,
-            t!("panel.modal.settings_save").to_string(),
-            state.focus == S_BTN_SAVE,
-            false,
-        ),
-    ];
     let btn_rows = button_rows_needed(inner.width, &buttons);
     // Keep the buttons on the last inner rows so one blank row stays above the border.
     let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
@@ -8743,6 +8755,64 @@ mod tests {
         press_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let text = render_text(&mut app, 100, 32);
         assert!(text.contains(hint_prefix), "{text}");
+    }
+
+    fn inner_blank(line: &str) -> bool {
+        line.trim()
+            .trim_matches(|c| c == '│' || c == '╭' || c == '╮' || c == '╰' || c == '╯')
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .is_empty()
+    }
+
+    #[test]
+    fn inline_messages_keep_one_blank_row_above_and_below() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        let mut form = FormState::new_blank(None, true);
+        form.error = Some("bad alias".into());
+        app.modal = Some(Modal::Form(form));
+        let text = render_text(&mut app, 100, 32);
+        let lines: Vec<&str> = text.lines().collect();
+        let err_idx = lines
+            .iter()
+            .position(|l| l.contains("bad alias"))
+            .expect("form error line");
+        assert!(inner_blank(lines[err_idx - 1]), "blank above error:\n{text}");
+        assert!(inner_blank(lines[err_idx + 1]), "blank below error:\n{text}");
+
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        open_settings_modal(&mut app);
+        if let Some(Modal::Settings(st)) = &mut app.modal {
+            st.error = Some("bad ratio".into());
+        }
+        let text = render_text(&mut app, 100, 26);
+        let lines: Vec<&str> = text.lines().collect();
+        let err_idx = lines
+            .iter()
+            .position(|l| l.contains("bad ratio"))
+            .expect("settings error line");
+        assert!(inner_blank(lines[err_idx - 1]), "blank above error:\n{text}");
+        assert!(inner_blank(lines[err_idx + 1]), "blank below error:\n{text}");
+
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        app.modal = Some(Modal::GroupInput {
+            form: None,
+            rename_from: None,
+            value: "ops".into(),
+            error: Some("dup".into()),
+        });
+        let text = render_text(&mut app, 100, 22);
+        let lines: Vec<&str> = text.lines().collect();
+        let err_idx = lines
+            .iter()
+            .position(|l| l.contains("dup"))
+            .expect("group error line");
+        assert!(inner_blank(lines[err_idx - 1]), "blank above error:\n{text}");
+        assert!(inner_blank(lines[err_idx + 1]), "blank below error:\n{text}");
     }
 
     #[test]
