@@ -1,3 +1,4 @@
+pub mod clipboard;
 pub mod fs;
 pub mod ipc;
 pub mod process;
@@ -6,9 +7,10 @@ pub mod terminal;
 
 use crate::platform::native_keyring::{KeyringProbePolicy, NativeCredentialStore};
 use crate::platform::traits::{
-    CredentialStore, FileSystem, LocalIpc, Platform, ProcessManager, SignalHandler, TerminalInput,
-    UrlOpener,
+    Clipboard, CredentialStore, FileSystem, LocalIpc, Platform, ProcessManager, SignalHandler,
+    TerminalInput, UrlOpener,
 };
+use clipboard::WindowsClipboard;
 use fs::WindowsFileSystem;
 use ipc::WindowsLocalIpc;
 use process::WindowsProcessManager;
@@ -47,6 +49,7 @@ pub struct WindowsPlatform {
     terminal: WindowsTerminal,
     ipc: WindowsLocalIpc,
     urls: WindowsUrlOpener,
+    clipboard: WindowsClipboard,
     signals: WindowsSignalHandler,
 }
 
@@ -59,6 +62,7 @@ impl WindowsPlatform {
             terminal: WindowsTerminal::new(),
             ipc: WindowsLocalIpc::new(),
             urls: WindowsUrlOpener,
+            clipboard: WindowsClipboard::new(),
             signals: WindowsSignalHandler::new(),
         }
     }
@@ -87,6 +91,10 @@ impl Platform for WindowsPlatform {
 
     fn urls(&self) -> &dyn UrlOpener {
         &self.urls
+    }
+
+    fn clipboard(&self) -> &dyn Clipboard {
+        &self.clipboard
     }
 
     fn signals(&self) -> &dyn SignalHandler {

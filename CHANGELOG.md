@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Failed Test Connection results keep the full multi-line ssh stderr (bounded to
+  20 lines / 2000 chars, known-hosts advisory filtered) and show up to two
+  wrapped detail lines under the summary, plus a "Copy error" button that copies
+  the complete summary + stderr to the clipboard.
 - Inline status lines (form validation errors, settings errors, ssh group input
   errors, test results) keep one blank row above and below, and every dialog
   keeps exactly one blank row between its content and the button row.

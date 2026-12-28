@@ -316,6 +316,7 @@ panel:
     form_testing: "Testing..."
     form_test: "Test Connection"
     form_cancel: "Cancel"
+    form_copy_error: "Copy error"
     settings_title: "Settings"
     settings_save: "Save"
     settings_reset: "Reset"
@@ -332,6 +333,8 @@ panel:
   toast:
     copy_host_done: "copied host as %{alias}"
     copy_host_failed: "could not copy host: %{error}"
+    copy_error_done: "Error copied"
+    copy_error_failed: "Copy failed: %{error}"
     copied_managed: "Imported as managed host: %{alias}"
     copy_failed: "Import failed: %{error}"
     external_missing: "External host no longer exists"

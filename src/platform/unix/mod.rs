@@ -1,3 +1,4 @@
+pub mod clipboard;
 pub mod fs;
 pub mod ipc;
 
@@ -7,9 +8,10 @@ pub mod terminal;
 
 use crate::platform::native_keyring::{KeyringProbePolicy, NativeCredentialStore};
 use crate::platform::traits::{
-    CredentialStore, FileSystem, LocalIpc, Platform, ProcessManager, SignalHandler, TerminalInput,
-    UrlOpener,
+    Clipboard, CredentialStore, FileSystem, LocalIpc, Platform, ProcessManager, SignalHandler,
+    TerminalInput, UrlOpener,
 };
+use clipboard::UnixClipboard;
 use fs::UnixFileSystem;
 use ipc::UnixLocalIpc;
 use process::UnixProcessManager;
@@ -46,6 +48,7 @@ pub struct UnixPlatform {
     terminal: UnixTerminal,
     ipc: UnixLocalIpc,
     urls: Box<dyn UrlOpener>,
+    clipboard: UnixClipboard,
     signals: UnixSignalHandler,
 }
 
@@ -58,6 +61,7 @@ impl UnixPlatform {
             terminal: UnixTerminal::new(),
             ipc: UnixLocalIpc::new(),
             urls,
+            clipboard: UnixClipboard::new(),
             signals: UnixSignalHandler::new(),
         }
     }
@@ -86,6 +90,10 @@ impl Platform for UnixPlatform {
 
     fn urls(&self) -> &dyn UrlOpener {
         self.urls.as_ref()
+    }
+
+    fn clipboard(&self) -> &dyn Clipboard {
+        &self.clipboard
     }
 
     fn signals(&self) -> &dyn SignalHandler {

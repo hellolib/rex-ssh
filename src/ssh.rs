@@ -552,15 +552,39 @@ pub fn trust_host_keys(paths: &Paths, prompt: &HostKeyPrompt) -> Result<(), Stri
     Ok(())
 }
 
+/// Maximum number of stderr lines kept in `TestResult.detail`.
+const DETAIL_MAX_LINES: usize = 20;
+/// Maximum number of characters kept in `TestResult.detail`.
+const DETAIL_MAX_CHARS: usize = 2000;
+
+/// Trim stderr and keep it multi-line (bounded) so the panel can show and copy
+/// the full failure reason instead of a single truncated line.
+fn bounded_detail(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        // The known-hosts advisory is noise; the real failure follows it.
+        .filter(|l| !l.starts_with("Warning: Permanently added"))
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut kept: Vec<&str> = lines;
+    if kept.len() > DETAIL_MAX_LINES {
+        kept = kept[kept.len() - DETAIL_MAX_LINES..].to_vec();
+    }
+    let mut out = kept.join("\n");
+    if out.chars().count() > DETAIL_MAX_CHARS {
+        let cut: String = out.chars().take(DETAIL_MAX_CHARS).collect();
+        out = cut;
+    }
+    out
+}
+
 pub fn classify_ssh_error(stderr: &str, timed_out: bool) -> (String, String) {
     let lower = stderr.to_ascii_lowercase();
-    let detail = stderr
-        .trim()
-        .lines()
-        .last()
-        .unwrap_or("")
-        .trim()
-        .to_string();
+    let detail = bounded_detail(stderr);
     if timed_out {
         return (
             t!("ssh.connection_timeout_summary").to_string(),

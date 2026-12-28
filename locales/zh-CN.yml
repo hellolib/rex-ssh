@@ -316,6 +316,7 @@ panel:
     form_testing: "测试中..."
     form_test: "测试连接"
     form_cancel: "取消"
+    form_copy_error: "复制错误"
     settings_title: "设置"
     settings_save: "保存"
     settings_reset: "重置"
@@ -332,6 +333,8 @@ panel:
   toast:
     copy_host_done: "已复制主机为 %{alias}"
     copy_host_failed: "复制主机失败：%{error}"
+    copy_error_done: "已复制错误信息"
+    copy_error_failed: "复制失败：%{error}"
     copied_managed: "已导入为受管主机：%{alias}"
     copy_failed: "导入失败：%{error}"
     external_missing: "外部主机已不存在"

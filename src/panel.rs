@@ -273,6 +273,7 @@ enum Btn {
     Close,
     FormSave,
     FormTest,
+    FormCopyError,
     FormCancel,
     SettingsSave,
     SettingsReset,
@@ -4558,6 +4559,34 @@ fn draw_host_key_confirm(
     );
 }
 
+/// Lines rendered for a test result: the summary line plus wrapped detail
+/// lines capped at two (the rest is reachable via the copy button).
+fn test_result_lines(result: &crate::ssh::TestResult, width: usize) -> Vec<String> {
+    let mut first = format!("{} ({} ms)", result.summary, result.elapsed_ms);
+    if result.timed_out {
+        first.push_str(&format!(" {}", t!("panel.form.timeout")));
+    }
+    let mut lines = vec![first];
+    let detail = result.detail.trim();
+    if result.ok || detail.is_empty() || detail == result.summary {
+        return lines;
+    }
+    let wrapped: Vec<String> = detail
+        .lines()
+        .flat_map(|l| wrap_width(l.trim(), width.max(4)))
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let cap = 2usize;
+    for (i, line) in wrapped.iter().take(cap).enumerate() {
+        if i + 1 == cap && wrapped.len() > cap {
+            lines.push(format!("{}…", line));
+        } else {
+            lines.push(line.clone());
+        }
+    }
+    lines
+}
+
 fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormState) {
     let title = if form.existing_id.is_some() {
         t!("panel.modal.form_title_edit")
@@ -4565,7 +4594,14 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         t!("panel.modal.form_title_new")
     };
     let error_h: u16 = if form.error.is_some() { 1 } else { 0 };
-    let result_h: u16 = if form.test_result.is_some() { 1 } else { 0 };
+    // Failed test results show the summary line plus up to two wrapped detail
+    // lines; the full text stays available through the copy button.
+    let result_lines: Vec<String> = form
+        .test_result
+        .as_ref()
+        .map(|r| test_result_lines(r, modal_width(MODAL_WIDTH_PERCENT, full_area).saturating_sub(4) as usize))
+        .unwrap_or_default();
+    let result_h: u16 = result_lines.len() as u16;
     let keyring_h: u16 = if form.keyring_available { 0 } else { 1 };
     let field_rows = FORM_ORDER.len() as u16;
     let width = modal_width(MODAL_WIDTH_PERCENT, full_area);
@@ -4594,7 +4630,23 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             false,
         ),
     ];
-    let all = [buttons[0].clone(), test_button.clone(), buttons[1].clone()];
+    let copy_button = (
+        Btn::FormCopyError,
+        t!("panel.modal.form_copy_error").to_string(),
+        false,
+        false,
+    );
+    let show_copy = form.test_result.as_ref().is_some_and(|r| !r.ok);
+    let all: Vec<(Btn, String, bool, bool)> = if show_copy {
+        vec![
+            buttons[0].clone(),
+            test_button.clone(),
+            copy_button.clone(),
+            buttons[1].clone(),
+        ]
+    } else {
+        vec![buttons[0].clone(), test_button.clone(), buttons[1].clone()]
+    };
     let btn_rows = button_rows_needed(inner_w_est, &all);
     let status_lines = error_h + keyring_h + result_h;
     let status_block = if status_lines > 0 {
@@ -4756,22 +4808,16 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         } else {
             theme::error()
         };
-        let mut line = format!("{} ({} ms)", result.summary, result.elapsed_ms);
-        if result.timed_out {
-            line.push_str(&format!(" {}", t!("panel.form.timeout")));
+        for line in &result_lines {
+            f.render_widget(
+                Paragraph::new(truncate_width(line, inner.width as usize)).style(style),
+                Rect::new(inner.x, y, inner.width, 1),
+            );
+            y += 1;
         }
-        let detail = result.detail.trim().replace('\n', " ");
-        if !detail.is_empty() && detail != result.summary {
-            line.push_str(&format!(" — {detail}"));
-        }
-        f.render_widget(
-            Paragraph::new(truncate_width(&line, inner.width as usize)).style(style),
-            Rect::new(inner.x, y, inner.width, 1),
-        );
     }
     // Bottom-align the action rows: Cancel, Test Connection, Save, right-aligned.
     let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
-    let all = [buttons[0].clone(), test_button.clone(), buttons[1].clone()];
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &all);
     draw_modal_hint(
         f,
@@ -5889,6 +5935,36 @@ fn delete_confirmed(app: &mut App, host_id: &str, alias: &str) {
     }
 }
 
+fn test_error_text(result: &crate::ssh::TestResult) -> String {
+    let mut text = format!("{} ({} ms)", result.summary, result.elapsed_ms);
+    if result.timed_out {
+        text.push_str(&format!(" {}", t!("panel.form.timeout")));
+    }
+    let detail = result.detail.trim();
+    if !detail.is_empty() && detail != result.summary {
+        text.push('\n');
+        text.push_str(detail);
+    }
+    text
+}
+
+fn copy_test_error(app: &mut App, form: &FormState) {
+    let Some(result) = form.test_result.as_ref() else {
+        return;
+    };
+    let text = test_error_text(result);
+    match current().clipboard().write(&text) {
+        Ok(()) => app.toast(
+            ToastLevel::Ok,
+            t!("panel.toast.copy_error_done").to_string(),
+        ),
+        Err(e) => app.toast(
+            ToastLevel::Error,
+            t!("panel.toast.copy_error_failed", error = e).to_string(),
+        ),
+    }
+}
+
 fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
     match modal {
         Modal::GroupInput {
@@ -6034,6 +6110,10 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
                 if let Some(err) = start_test_connection(app, &mut form) {
                     return Some(err);
                 }
+                Some(Modal::Form(form))
+            }
+            Btn::FormCopyError => {
+                copy_test_error(app, &form);
                 Some(Modal::Form(form))
             }
             Btn::FormCancel => {
@@ -8262,6 +8342,64 @@ mod tests {
         handle_mouse(&mut app, MouseEventKind::Down(MouseButton::Left), x, y);
         let text = render_text(&mut app, 100, 34);
         assert!(text.contains("staging"), "expanded: {text}");
+    }
+
+    #[test]
+    fn failed_test_result_shows_detail_lines_and_copy_button() {
+        let (_dir, paths) = temp_paths();
+        let mut app = test_app(paths);
+        let mut form = FormState::new_blank(None, true);
+        form.test_result = Some(crate::ssh::TestResult {
+            ok: false,
+            summary: "Permission denied".into(),
+            detail: "Permission denied (publickey,password).\nConnection closed by 10.0.0.1 port 22".into(),
+            timed_out: false,
+            elapsed_ms: 42,
+            host_key: None,
+        });
+        app.modal = Some(Modal::Form(form));
+        let text = render_text(&mut app, 100, 32);
+        assert!(text.contains("Permission denied (42 ms)"), "{text}");
+        assert!(
+            text.contains("Permission denied (publickey,password)."),
+            "detail line: {text}"
+        );
+        assert!(
+            text.contains("Connection closed by 10.0.0.1 port 22"),
+            "second detail line: {text}"
+        );
+        assert!(
+            text.contains(t!("panel.modal.form_copy_error").as_ref()),
+            "copy button: {text}"
+        );
+
+        crate::platform::testing::TestClipboard::reset();
+        let hit = app
+            .hits
+            .iter()
+            .find(|(_, action)| matches!(action, HitAction::Button(Btn::FormCopyError)))
+            .cloned()
+            .expect("copy error button hit");
+        handle_mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            hit.0.x,
+            hit.0.y,
+        );
+        let copied = crate::platform::testing::TestClipboard::last_written()
+            .expect("clipboard written");
+        assert!(copied.contains("Permission denied (42 ms)"), "{copied}");
+        assert!(copied.contains("Connection closed by 10.0.0.1 port 22"), "{copied}");
+    }
+
+    #[test]
+    fn classify_ssh_error_keeps_multiline_detail_without_known_hosts_noise() {
+        let stderr = "Warning: Permanently added '10.0.0.1' (ED25519) to the list of known hosts.\nPermission denied (publickey,password).\nConnection closed by 10.0.0.1 port 22\n";
+        let (summary, detail) = crate::ssh::classify_ssh_error(stderr, false);
+        assert_eq!(summary, t!("ssh.permission_denied").to_string());
+        assert!(!detail.contains("Permanently added"), "{detail}");
+        assert!(detail.contains("Permission denied (publickey,password)."), "{detail}");
+        assert!(detail.contains("Connection closed by 10.0.0.1 port 22"), "{detail}");
     }
 
     #[test]

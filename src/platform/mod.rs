@@ -13,7 +13,7 @@ mod macos;
 mod windows;
 
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 pub use traits::*;
 

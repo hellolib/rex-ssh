@@ -1,7 +1,7 @@
 use crate::keyring_store::{CredentialKind, KeyringError, KeyringStatus};
 use crate::platform::traits::{
-    CredentialStore, FileSystem, LocalIpc, Platform, ProcessManager, SignalHandler, TerminalInput,
-    UrlOpener,
+    Clipboard, CredentialStore, FileSystem, LocalIpc, Platform, ProcessManager, SignalHandler,
+    TerminalInput, UrlOpener,
 };
 #[cfg(unix)]
 use crate::platform::unix::fs::UnixFileSystem as PlatformFileSystem;
@@ -81,6 +81,38 @@ impl UrlOpener for TestUrlOpener {
     }
 }
 
+#[derive(Default)]
+pub struct TestClipboard {
+    last: Mutex<Option<String>>,
+}
+
+impl TestClipboard {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn last_written() -> Option<String> {
+        TEST_CLIPBOARD_LAST.lock().unwrap().clone()
+    }
+
+    pub fn reset() {
+        *TEST_CLIPBOARD_LAST.lock().unwrap() = None;
+    }
+}
+
+static TEST_CLIPBOARD_LAST: Mutex<Option<String>> = Mutex::new(None);
+
+impl Clipboard for TestClipboard {
+    fn write(&self, text: &str) -> Result<(), String> {
+        self.last.lock().unwrap().replace(text.to_string());
+        TEST_CLIPBOARD_LAST
+            .lock()
+            .unwrap()
+            .replace(text.to_string());
+        Ok(())
+    }
+}
+
 struct TestPlatform {
     credentials: MemoryCredentialStore,
     fs: PlatformFileSystem,
@@ -88,6 +120,7 @@ struct TestPlatform {
     terminal: PlatformTerminal,
     ipc: PlatformLocalIpc,
     urls: TestUrlOpener,
+    clipboard: TestClipboard,
     signals: PlatformSignalHandler,
 }
 
@@ -100,6 +133,7 @@ impl TestPlatform {
             terminal: PlatformTerminal::new(),
             ipc: PlatformLocalIpc::new(),
             urls: TestUrlOpener,
+            clipboard: TestClipboard::new(),
             signals: PlatformSignalHandler::new(),
         }
     }
@@ -128,6 +162,10 @@ impl Platform for TestPlatform {
 
     fn urls(&self) -> &dyn UrlOpener {
         &self.urls
+    }
+
+    fn clipboard(&self) -> &dyn Clipboard {
+        &self.clipboard
     }
 
     fn signals(&self) -> &dyn SignalHandler {

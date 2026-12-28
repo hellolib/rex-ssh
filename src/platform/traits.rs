@@ -134,6 +134,11 @@ pub trait UrlOpener: Send + Sync {
     fn open(&self, url: &str) -> Result<(), String>;
 }
 
+/// Text clipboard writer used by the panel (e.g. copying a test error).
+pub trait Clipboard: Send + Sync {
+    fn write(&self, text: &str) -> Result<(), String>;
+}
+
 pub trait SignalHandler: Send + Sync {
     fn install_shutdown_handlers(&self);
     fn shutdown_requested(&self) -> bool;
@@ -148,6 +153,7 @@ pub trait Platform: Send + Sync {
     fn terminal(&self) -> &dyn TerminalInput;
     fn ipc(&self) -> &dyn LocalIpc;
     fn urls(&self) -> &dyn UrlOpener;
+    fn clipboard(&self) -> &dyn Clipboard;
     fn signals(&self) -> &dyn SignalHandler;
     fn runtime_dir(&self, xdg_runtime_dir: Option<&Path>, home: &Path) -> PathBuf;
 }
