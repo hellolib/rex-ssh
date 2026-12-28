@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Modal key hints share one line in the bottom-left corner of the dialog, with
+  buttons always right-aligned (wrapped rows included) so the hint never has to
+  wrap or push the dialog taller.
+- Every dialog keeps one blank row between its content and the bottom button row.
+- New `show_key_hints` setting (Behavior section, default on) toggles all key
+  hints: the main bottom bar, header hover hints and dialog hints. The bottom
+  `i` help icon stays visible.
+- rex-ssh: the Settings dialog's bottom-left `i` help overlay is removed; the
+  Test Connection button now sits between Cancel and Save.
+- rex-snippets: the delete confirmation drops the "cannot be undone" line; the
+  y/n/Esc hint now lives in the dialog corner.
+
 ## v0.4.0
 
 - Windows support: native named-pipe IPC, loopback TCP fallback, Credential

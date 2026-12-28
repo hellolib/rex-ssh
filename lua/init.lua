@@ -328,6 +328,7 @@ local function settings_file_patch()
     "auto_import_external",
     "jump_on_open",
     "confirm_delete",
+    "show_key_hints",
     "language",
   }) do
     if data[field] ~= nil then
@@ -347,6 +348,7 @@ local function setup_patch(opts)
     "auto_import_external",
     "jump_on_open",
     "confirm_delete",
+    "show_key_hints",
     "language",
   }) do
     if opts[field] ~= nil then

@@ -756,6 +756,9 @@ pub fn save_settings(paths: &Paths, patch: &SettingsPatch) -> Result<(), String>
     if patch.confirm_delete.is_some() {
         merged.confirm_delete = patch.confirm_delete;
     }
+    if patch.show_key_hints.is_some() {
+        merged.show_key_hints = patch.show_key_hints;
+    }
     if patch.language.is_some() {
         merged.language = patch.language.clone();
     }

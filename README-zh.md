@@ -74,6 +74,7 @@ require("rex-ssh").setup{
   auto_import_external = false, -- 打开时自动导入未托管的 ~/.ssh/config 主机
   jump_on_open = true,          -- false：保持焦点在后台连接
   language = "auto",            -- "auto"、"zh-CN" 或 "en-US"
+  show_key_hints = true,        -- false：隐藏底栏与弹窗的快捷键提示
 }
 ```
 

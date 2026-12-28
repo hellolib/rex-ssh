@@ -96,6 +96,7 @@ require("rex-ssh").setup{
   auto_import_external = false, -- import unmanaged ~/.ssh/config hosts on open
   jump_on_open = true,          -- false: keep focus on background connect
   language = "auto",            -- "auto", "zh-CN", or "en-US"
+  show_key_hints = true,        -- false: hide bottom-bar and dialog key hints
 }
 ```
 
