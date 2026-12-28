@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.0
 
 - Failed Test Connection results keep the full multi-line ssh stderr (bounded to
   20 lines / 2000 chars, known-hosts advisory filtered) and show up to two
